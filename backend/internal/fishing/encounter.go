@@ -19,6 +19,7 @@ const (
 	PhaseNone      FightPhase = "none"
 	PhaseStrike    FightPhase = "strike"
 	PhaseRun       FightPhase = "fish_run"
+	PhaseMudDive   FightPhase = "mud_dive"
 	PhasePumpReel  FightPhase = "pump_and_reel"
 	PhaseExhausted FightPhase = "exhausted"
 	PhaseNettable  FightPhase = "nettable"
@@ -44,9 +45,13 @@ type GearStats struct {
 	HookID            string
 	BaitID            string
 	MaxTensionKg      float64
+	RodPowerKg        float64
 	CastDistanceM     float64
 	DragSmoothness    float64
 	LineAeroFactor    float64
+	LineVisibility    float64 // 0.12 (stealth 6lb) .. 0.55 (thick rope)
+	LineStretch       float64 // 0.14 (monofilament) | 0.07 (fluorocarbon) | 0.02 (PE braided)
+	IsBarbless        bool
 	BaitWeightRatio   float64
 	DurabilityRatio   float64
 	HookExposure      float64
@@ -63,6 +68,7 @@ type CastInput struct {
 	DirX            float64
 	DirZ            float64
 	ReleaseAngleDeg float64
+	RigType         string // "float" | "glosor"
 	Gear            GearStats
 	WindDirX        float64
 	WindDirZ        float64
@@ -198,8 +204,11 @@ func ValidateAndComputeCastWithEnv(in CastInput) (CastValidation, error) {
 	nx := latX / norm
 	nz := forwardZ / norm
 
-	// Wind vector influence (heavier oplosan bait resists wind drift slightly better)
+	// Wind vector influence (heavier oplosan bait & sunken Glosor sinkers resist wind drift)
 	windResist := 1.0 / clampFloat(baitWeight, 0.85, 1.20)
+	if in.RigType == "glosor" {
+		windResist *= 0.42
+	}
 	windAlong := (in.WindDirX*nx + in.WindDirZ*nz) * in.WindSpeedMPS
 	windCrossX := in.WindDirX * in.WindSpeedMPS
 	carryDist += windAlong * 0.28 * clampedPower * windResist
@@ -256,11 +265,18 @@ type Encounter struct {
 	HookedAt          time.Time            `json:"-"`
 	BiteAnnounced     bool                 `json:"-"`
 	LastCueState      fishai.BehaviorState `json:"-"`
+	FalseRubDone      bool                 `json:"-"`
+	FalseRubUntil     time.Time            `json:"-"`
 	PendingRejection  bool                 `json:"-"`
 	RejectionCount    int                  `json:"-"`
 	RunBurstTimer     float64              `json:"-"`
 	OverTensionSec    float64              `json:"-"`
 	SlackSec          float64              `json:"-"`
+	PrevRodAngleDeg   float64              `json:"-"`
+	LineOutSpeedMPS   float64              `json:"line_out_speed"`
+	RodLoadRatio      float64              `json:"rod_load"`
+	HeadshakePulse    bool                 `json:"headshake"`
+	FishPullDir       string               `json:"fish_pull_dir,omitempty"`
 	FightDuration     time.Duration        `json:"-"`
 	ResultState       string               `json:"result_state"`
 }
@@ -275,6 +291,12 @@ func NewEncounter(playerID string, stationID int, cast CastValidation, gear Gear
 
 	if gear.MaxTensionKg <= 0 {
 		gear.MaxTensionKg = 6.0
+	}
+	if gear.RodPowerKg <= 0 {
+		gear.RodPowerKg = gear.MaxTensionKg + 0.5
+	}
+	if gear.LineStretch <= 0 {
+		gear.LineStretch = 0.12
 	}
 	if gear.DragSmoothness <= 0 {
 		gear.DragSmoothness = 0.75
@@ -386,6 +408,14 @@ func (e *Encounter) Step(now time.Time, dtSec float64, rng *mrand.Rand) StepEven
 			nextState := fishai.PreBiteStateForProgress(progress)
 			e.AIState = nextState
 
+			// Authentic Galatama "Gesrek Senar" (catfish whiskers/body brushing line before eating):
+			// impatient strikes during this window risk empty pull or foul-hooking body/tail!
+			if e.Rolled.HasFalseRub && !e.FalseRubDone && progress >= 0.66 && progress < 0.82 {
+				e.FalseRubDone = true
+				e.FalseRubUntil = now.Add(650 * time.Millisecond)
+				return StepEvent{Type: "feeding_cue", Cue: "false_line_rub"}
+			}
+
 			// Emit subtle anticipation cues as fish approaches & nibbles
 			if nextState != e.LastCueState {
 				e.LastCueState = nextState
@@ -415,12 +445,25 @@ func (e *Encounter) Step(now time.Time, dtSec float64, rng *mrand.Rand) StepEven
 		return StepEvent{Type: "bite_missed", PublicEvent: "bite_missed"}
 	}
 
-	// 2. Active fight physics solver (10 Hz authoritative step)
+	// 2. Active fight physics solver (10 Hz authoritative step — Balanced Tackle & Tarik-Ulur)
 	e.FightDuration = now.Sub(e.HookedAt)
 	prevPhase := e.FightPhase
+	e.LineOutSpeedMPS = 0.0
+	e.HeadshakePulse = false
+
+	if e.PrevRodAngleDeg <= 0 {
+		e.PrevRodAngleDeg = e.RodAngleDeg
+	}
+	rodPumpVelocity := math.Max(0.0, (e.RodAngleDeg-e.PrevRodAngleDeg)/math.Max(0.05, dtSec))
+	e.PrevRodAngleDeg = e.RodAngleDeg
 
 	e.RunBurstTimer -= dtSec
 	staminaRatio := clamp01(e.FishStamina / math.Max(1.0, e.MaxStamina))
+
+	// High rod pump (>= 58 deg) breaks a Lele Babon's mud-dive ("ngebor lumpur") faster!
+	if e.FightPhase == PhaseMudDive && e.RodAngleDeg >= 58.0 {
+		e.RunBurstTimer -= dtSec * 1.35
+	}
 
 	if staminaRatio <= 0.16 {
 		e.AIState = fishai.StateExhausted
@@ -432,26 +475,52 @@ func (e *Encounter) Step(now time.Time, dtSec float64, rng *mrand.Rand) StepEven
 	} else {
 		e.AIState = fishai.StateFighting
 		if e.RunBurstTimer <= 0 {
-			// Decide next behavioral burst between fish_run and pump_and_reel
+			// Decide next behavioral burst: fish_run, mud_dive (heavy catfish), or pump_and_reel
 			runChance := 0.30 * staminaRatio * e.Rolled.Profile.BurstStrength
-			if rng.Float64() < runChance {
+			isHeavyCatfish := (e.SpeciesID == "lele_master" || e.SpeciesID == "patin") && e.FishWeightKg >= 4.8
+			rollBurst := rng.Float64()
+			if rollBurst < runChance {
 				e.FightPhase = PhaseRun
 				e.RunBurstTimer = 0.9 + rng.Float64()*1.3
+				if rng.Float64() < 0.5 {
+					e.FishPullDir = "left"
+				} else {
+					e.FishPullDir = "right"
+				}
+			} else if isHeavyCatfish && staminaRatio > 0.30 && rollBurst < runChance+0.18 {
+				e.FightPhase = PhaseMudDive
+				e.RunBurstTimer = 0.85 + rng.Float64()*1.05
+				e.FishPullDir = "down"
 			} else {
 				e.FightPhase = PhasePumpReel
 				e.RunBurstTimer = 1.1 + rng.Float64()*1.5
+				e.FishPullDir = "center"
 			}
 		}
-		if e.FishDistanceM <= 2.5 && e.FightPhase != PhaseRun {
+		if e.FishDistanceM <= 2.5 && e.FightPhase != PhaseRun && e.FightPhase != PhaseMudDive {
 			e.FightPhase = PhaseNettable
 		}
 	}
 
-	// Compute fish pull force in kg vs angler gear max tension (foul-hooked fish pull sideways with heavier erratic drag!)
+	if (e.FightPhase == PhaseRun || e.FightPhase == PhaseMudDive) && staminaRatio > 0.25 && rng.Float64() < 0.24 {
+		e.HeadshakePulse = true
+	}
+
+	// Compute fish pull force vs angler gear max tension & rod lifting power
 	loadRatio := e.FishWeightKg / math.Max(2.0, e.Gear.MaxTensionKg)
+	rodLoad := e.FishWeightKg / math.Max(2.5, e.Gear.RodPowerKg)
+	e.RodLoadRatio = clampFloat(0.25+rodLoad*0.62*(0.45+0.55*staminaRatio), 0.15, 1.20)
+	// Light starter rod "bottoms out" slightly under massive Babon weight, requiring patient drag & pump
+	rodLiftEfficiency := 1.0
+	if rodLoad > 1.15 {
+		rodLiftEfficiency = clampFloat(1.18-0.24*rodLoad, 0.64, 1.0)
+	}
+
 	fishPull := 0.24 + 0.38*math.Min(1.6, loadRatio)*staminaRatio
 	if e.FightPhase == PhaseRun {
 		fishPull += 0.30 * e.Rolled.Profile.BurstStrength
+	} else if e.FightPhase == PhaseMudDive {
+		fishPull += 0.22 * e.Rolled.Profile.BurstStrength
 	}
 	foulTearFactor := 1.0
 	if !e.HookLocation.IsMouthValid() && e.HookLocation != rules.HookNone {
@@ -459,33 +528,57 @@ func (e *Encounter) Step(now time.Time, dtSec float64, rng *mrand.Rand) StepEven
 		foulTearFactor = 1.45
 	}
 
-	// Optimal rod angle is 40..65 degrees; extreme low (<15) or vertical (>82) increases shock stress
+	// Optimal rod angle is 40..68 degrees; extreme low (<18) or vertical (>80) increases shock stress
 	angleShock := 1.0
 	if e.RodAngleDeg < 18.0 || e.RodAngleDeg > 80.0 {
 		angleShock = 1.18
 	}
+	// Monofilament stretch cushions shock spikes; zero-stretch PE braid transfers sharp spikes & crisp pump power
+	stretchCushion := 1.0 - clampFloat(e.Gear.LineStretch, 0.0, 0.20)*0.40
+	braidDirectBonus := 1.0 + clampFloat(0.12-e.Gear.LineStretch, 0.0, 0.10)*0.75
+
+	// Tarik-Ulur penalty: forcing fast reeling against an active fish_run with heavy drag spikes tension!
+	againstRunPenalty := 0.0
+	if e.FightPhase == PhaseRun && e.ReelRate > 0.72 && e.DragConfiguration > 0.65 {
+		againstRunPenalty = (e.ReelRate - 0.60) * (e.DragConfiguration - 0.50) * 0.65
+	}
 
 	reelStress := e.ReelRate * (0.28 + 0.30*e.DragConfiguration)
-	rawTension := (fishPull*e.DragConfiguration*1.15 + reelStress) * angleShock / math.Max(0.65, e.Gear.DragSmoothness)
-	// Smooth tension response
+	rawTension := ((fishPull*e.DragConfiguration*1.15 + reelStress + againstRunPenalty) * angleShock * stretchCushion) / math.Max(0.65, e.Gear.DragSmoothness)
 	e.LineTension = clampFloat(e.LineTension*0.45+rawTension*0.55, 0.03, 1.20)
 
-	// Distance & Stamina progression
-	if e.FightPhase == PhaseRun && e.LineTension > e.DragConfiguration*0.95 {
-		// Fish strips line off the reel drag safely instead of instant snap if drag is properly set
+	// Distance & Stamina progression (Tarik-Ulur: Give Line on Run, Lift on MudDive, Pump & Wind on PumpReel)
+	if e.FightPhase == PhaseRun && (e.LineTension > e.DragConfiguration*0.92 || e.ReelRate < 0.30) {
+		// Fish strips line off the spinning reel spool -> drag clicker screams & drains burst stamina safely!
 		pullSpeed := (1.4 + 2.2*e.Rolled.Profile.BurstStrength) * (1.05 - 0.55*e.DragConfiguration)
+		e.LineOutSpeedMPS = round2(pullSpeed)
 		e.FishDistanceM = math.Min(30.0, e.FishDistanceM+pullSpeed*dtSec)
-		e.FishStamina = math.Max(0.0, e.FishStamina-(11.0+7.0*e.DragConfiguration)*dtSec)
+		ulurBonus := 1.0
+		if e.ReelRate <= 0.28 {
+			ulurBonus = 1.22 // Releasing reel during fish_run tires fish faster with lower snap risk!
+		}
+		e.FishStamina = math.Max(0.0, e.FishStamina-(11.0+7.5*e.DragConfiguration)*ulurBonus*dtSec)
+	} else if e.FightPhase == PhaseMudDive {
+		// Heavy Lele holds bottom mud unless angler lifts rod angle (>= 56 deg)
+		if e.RodAngleDeg >= 56.0 {
+			liftGain := (0.9 + 0.025*(e.RodAngleDeg-56.0)) * rodLiftEfficiency * braidDirectBonus
+			e.FishDistanceM = math.Max(1.1, e.FishDistanceM-liftGain*dtSec)
+			e.FishStamina = math.Max(0.0, e.FishStamina-(13.5+6.0*e.DragConfiguration)*dtSec)
+		} else {
+			e.FishStamina = math.Max(0.0, e.FishStamina-5.5*dtSec)
+		}
 	} else {
-		// Angler gains line proportional to reel rate
-		reelSpeedMPS := e.ReelRate * (2.6 + 1.4*e.DragConfiguration) * (1.15 - 0.35*staminaRatio)
+		pumpBonus := 1.0 + math.Min(0.24, rodPumpVelocity*0.008)
+		if e.RodAngleDeg >= 52.0 && e.RodAngleDeg <= 72.0 {
+			pumpBonus += 0.10
+		}
+		reelSpeedMPS := e.ReelRate * (2.6 + 1.4*e.DragConfiguration) * (1.15 - 0.35*staminaRatio) * rodLiftEfficiency * braidDirectBonus * pumpBonus
 		if e.ReelRate < 0.05 && staminaRatio > 0.3 {
-			// Idle rod lets fish drift slightly outward
 			e.FishDistanceM = math.Min(28.0, e.FishDistanceM+0.35*dtSec)
 		} else {
 			e.FishDistanceM = math.Max(1.1, e.FishDistanceM-reelSpeedMPS*dtSec)
 		}
-		staminaDrain := (7.5 + 12.5*e.ReelRate + 6.0*e.DragConfiguration) * dtSec
+		staminaDrain := (7.5 + 12.5*e.ReelRate + 6.0*e.DragConfiguration) * pumpBonus * dtSec
 		e.FishStamina = math.Max(0.0, e.FishStamina-staminaDrain)
 	}
 
@@ -549,6 +642,18 @@ func (e *Encounter) AttemptHookWithRng(now time.Time, rng *mrand.Rand) (bool, ru
 
 	// Premature strike BEFORE fish actually bites:
 	if now.Before(e.BiteAt) {
+		// Strike triggered impulsively during a "Gesrek Senar" (false line rub)!
+		if !e.FalseRubUntil.IsZero() && now.Before(e.FalseRubUntil) {
+			if roll >= 0.48 {
+				foulRegions := []rules.HookLocation{rules.HookBody, rules.HookTail, rules.HookFin}
+				chosenLoc := foulRegions[int(roll*100)%len(foulRegions)]
+				return e.engageHook(now, chosenLoc, "foul_hook_"+string(chosenLoc))
+			}
+			e.AIState = fishai.StateEscaping
+			e.FightPhase = PhaseResolved
+			e.ResultState = "missed_hook"
+			return false, rules.HookNone, "false_rub_missed"
+		}
 		leadSec := e.BiteAt.Sub(now).Seconds()
 		// If player jerks right while the fish is testing/brushing the bait (<= 0.45s before bite),
 		// hook usually pulls free ("early_strike") or occasionally foul-snags pectoral fin / gill / head!
@@ -673,6 +778,8 @@ type FinalizedCatch struct {
 	ReleasedAlive     bool               `json:"released_alive"`
 	IsBabon           bool               `json:"is_babon"`
 	IsJackpot         bool               `json:"is_jackpot"`
+	HasJackpotRibbon  bool               `json:"has_jackpot_ribbon"`
+	RibbonBonusGold   int64              `json:"ribbon_bonus_gold,omitempty"`
 	IsTrophy          bool               `json:"is_trophy"`
 	GoldAwarded       int64              `json:"gold_awarded"`
 	XPAwarded         int                `json:"xp_awarded"`
@@ -746,13 +853,23 @@ func (e *Encounter) FinalizeLandingWithRules(
 	if isJackpot && pondRules.JackpotBonusGold > 0 {
 		gold += pondRules.JackpotBonusGold
 	}
+	var ribbonGold int64
+	if e.Rolled.HasJackpotRibbon {
+		ribbonGold = e.Rolled.RibbonBonusGold
+		if ribbonGold <= 0 {
+			ribbonGold = 250
+		}
+		gold += ribbonGold
+	}
 	if vipActive {
 		gold = int64(math.Round(float64(gold) * 1.15))
 		xp = int(math.Round(float64(xp) * 1.15))
 	}
 
 	notes := "SAH MAKAN DI MULUT — Ditimbang resmi oleh Panitia & dilepas kembali ke kolam."
-	if isJackpot {
+	if e.Rolled.HasJackpotRibbon {
+		notes = "IKAN BERPITA JACKPOT PANITIA SAH DI MULUT! Bonus Pita +" + "250 Gold cair & ikan dilepas kembali!"
+	} else if isJackpot {
 		notes = "JACKPOT INDUKAN SAH DI MULUT! Hadiah Jackpot cair & ikan dilepas kembali!"
 	} else if isBabon {
 		notes = "BABON SAH DI MULUT! Masuk klasemen Indukan Terberat & dilepas kembali!"
@@ -774,6 +891,8 @@ func (e *Encounter) FinalizeLandingWithRules(
 		ReleasedAlive:     pondRules.MandatoryCatchRelease,
 		IsBabon:           isBabon,
 		IsJackpot:         isJackpot,
+		HasJackpotRibbon:  e.Rolled.HasJackpotRibbon,
+		RibbonBonusGold:   ribbonGold,
 		IsTrophy:          isTrophy,
 		GoldAwarded:       gold,
 		XPAwarded:         xp,
@@ -783,19 +902,48 @@ func (e *Encounter) FinalizeLandingWithRules(
 
 // ClientFightSnapshot exposes safe fight telemetry to the active angler without leaking hidden fish weight before weighing.
 func (e *Encounter) ClientFightSnapshot() map[string]any {
+	hint := "pompa_gulung"
+	switch e.FightPhase {
+	case PhaseRun:
+		hint = "ulur_senar"
+	case PhaseMudDive:
+		hint = "angkat_joran"
+	case PhaseNettable:
+		hint = "serok_sekarang"
+	case PhaseExhausted:
+		hint = "gulung_pelan"
+	}
+	hsVal := 0.0
+	if e.HeadshakePulse {
+		hsVal = 0.85
+	}
+	pullDir := e.FishPullDir
+	if pullDir == "" {
+		pullDir = "center"
+	}
 	return map[string]any{
-		"encounter_id":   e.EncounterID,
-		"tension":        round2(math.Min(1.0, e.LineTension)),
-		"stamina_ratio":  round2(clamp01(e.FishStamina / math.Max(1.0, e.MaxStamina))),
-		"distance_m":     round2(e.FishDistanceM),
-		"rod_angle":      round2(e.RodAngleDeg),
-		"drag":           round2(e.DragConfiguration),
-		"hook_integrity": round2(clamp01(e.HookIntegrity)),
-		"hook_location":  string(e.HookLocation),
-		"foul_hooked":    !e.HookLocation.IsMouthValid() && e.HookLocation != rules.HookNone,
-		"size_tier":      e.Rolled.SizeTier,
-		"phase":          e.FightPhase,
-		"can_land":       e.FishDistanceM <= 2.6,
+		"encounter_id":        e.EncounterID,
+		"tension":             round2(math.Min(1.0, e.LineTension)),
+		"stamina_ratio":       round2(clamp01(e.FishStamina / math.Max(1.0, e.MaxStamina))),
+		"distance_m":          round2(e.FishDistanceM),
+		"rod_angle":           round2(e.RodAngleDeg),
+		"drag":                round2(e.DragConfiguration),
+		"hook_integrity":      round2(clamp01(e.HookIntegrity)),
+		"hook_location":       string(e.HookLocation),
+		"foul_hooked":         !e.HookLocation.IsMouthValid() && e.HookLocation != rules.HookNone,
+		"size_tier":           e.Rolled.SizeTier,
+		"phase":               e.FightPhase,
+		"line_out_speed":      e.LineOutSpeedMPS,
+		"line_out_speed_mps":  e.LineOutSpeedMPS,
+		"rod_load":            round2(e.RodLoadRatio),
+		"rod_load_ratio":      round2(e.RodLoadRatio),
+		"headshake":           e.HeadshakePulse,
+		"headshake_pulse":     hsVal,
+		"fish_pull_dir":       pullDir,
+		"has_jackpot_ribbon":  e.Rolled.HasJackpotRibbon,
+		"rig_type":            e.Rolled.RigType,
+		"tackle_hint":         hint,
+		"can_land":            e.FishDistanceM <= 2.6,
 	}
 }
 

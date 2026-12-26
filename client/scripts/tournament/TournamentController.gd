@@ -1,10 +1,13 @@
 extends Node
-## Tracks server-controlled tournament lifecycle state and remaining session countdown (Phase 4).
+## Tracks server-controlled tournament lifecycle state, remaining session countdown, and final Galatama podium results.
 
 signal tournament_state_changed(state: String, remaining_sec: int)
+signal tournament_ended(results: Array, categories: Dictionary)
 
 var state: String = "WAITING"
 var remaining_seconds: int = 0
+var last_results: Array = []
+var last_categories: Dictionary = {}
 
 
 func _ready() -> void:
@@ -16,3 +19,8 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _env: Dictionary) -> 
 		state = String(payload.get("state", state))
 		remaining_seconds = int(payload.get("remaining_sec", remaining_seconds))
 		tournament_state_changed.emit(state, remaining_seconds)
+		if state == "ENDING" and typeof(payload.get("results")) == TYPE_ARRAY:
+			last_results = payload["results"]
+			if typeof(payload.get("categories")) == TYPE_DICTIONARY:
+				last_categories = payload["categories"]
+			tournament_ended.emit(last_results, last_categories)

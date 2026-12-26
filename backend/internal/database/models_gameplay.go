@@ -46,11 +46,14 @@ type InventoryStack struct {
 type BaitRecipe struct {
 	ID               string         `json:"id"`
 	UserID           string         `json:"user_id"`
+	BaitItemID       string         `json:"bait_item_id,omitempty"`
 	RecipeName       string         `json:"recipe_name"`
 	IngredientRatios map[string]int `json:"ingredients"` // ingredient_id -> count per batch
 	TargetSpecies    string         `json:"target_species"`
 	LiquidRatio      float64        `json:"liquid_ratio,omitempty"`
+	KneadLevel       float64        `json:"knead_level,omitempty"`
 	Firmness         float64        `json:"firmness,omitempty"`
+	BaitSize         string         `json:"bait_size,omitempty"`
 	TextureClass     string         `json:"texture_class,omitempty"`
 	AromaLabel       string         `json:"aroma_label,omitempty"`
 	QualityTier      string         `json:"quality_tier,omitempty"`

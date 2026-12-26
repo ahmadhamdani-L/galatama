@@ -6,6 +6,7 @@ const FishingStateMachineScript := preload("res://scripts/fishing/FishingStateMa
 
 signal bait_attached(payload: Dictionary)
 signal cast_accepted(player_id: String, bobber_pos: Vector3, encounter_id: String, distance_m: float, zone: String)
+signal cast_tactical_feedback(payload: Dictionary)
 signal feeding_cue_received(cue: String, ai_state: String, bait_condition: float)
 signal bite_detected(encounter_id: String, intensity: String, window_ms: int)
 signal hook_resolved(player_id: String, hooked: bool, reason: String, hook_location: String, foul_hooked: bool)
@@ -13,6 +14,46 @@ signal landing_completed(payload: Dictionary)
 signal rule_violation_received(verdict: Dictionary)
 signal catch_announced(payload: Dictionary)
 signal line_cleared(player_id: String, reason: String)
+signal fishdex_updated(entries: Dictionary)
+
+const FISHDEX_SAVE_PATH := "user://galatama_fishdex.cfg"
+const FISHDEX_SPECIES := [
+	{
+		"id": "lele_master",
+		"name": "Lele Galatama Sangkuriang",
+		"family": "catfish",
+		"habitat": "Kolam Jakarta & Bekasi · Aktif Malam & Dasar Lumpur",
+		"tip": "Gunakan Glosor / Stoper Dasar dengan oplosan Amis Gurih + Vanili.",
+	},
+	{
+		"id": "ikan_mas",
+		"name": "Ikan Mas Rame Galatama",
+		"family": "carp",
+		"habitat": "Kolam Subang & Cikole · Zona Pinggir s.d. Tengah",
+		"tip": "Pelampung Stoper Tengah dengan umpan Lembut Gurih Manis / Jagung.",
+	},
+	{
+		"id": "ikan_mas_babon",
+		"name": "Ikan Mas Indukan Babon",
+		"family": "carp",
+		"habitat": "Subang & Telaga Bogor VIP · Zona Dalam",
+		"tip": "Lemparan Nitik Zona Dalam dengan oplosan Pandan Wangi / Kroto (jika diizinkan).",
+	},
+	{
+		"id": "patin_galatama",
+		"name": "Patin Jambal Galatama",
+		"family": "catfish",
+		"habitat": "Bogor VIP & Bekasi · Sesi Senja/Malam Stoper Tengah-Gantung",
+		"tip": "Suka melayang di Stoper Tengah/Gantung dengan aroma Manis Wangi.",
+	},
+	{
+		"id": "bawal_monster",
+		"name": "Bawal Merah Monster",
+		"family": "pacu",
+		"habitat": "Arena Monster Bekasi & Jakarta · Tarikan Agresif",
+		"tip": "Siapkan senar PE Braid & kendurkan Drag saat ikan ngamuk lari!",
+	},
+]
 
 var state_machine: Node
 var active_encounter_id: String = ""
@@ -21,15 +62,35 @@ var current_bait_id: String = "bait_pelet_standar"
 var current_bait_size: String = "medium"
 var current_bait_condition: float = 0.0
 var current_bait_label: String = "Belum Dipasang"
+var current_rig_type: String = "float" # "float" | "glosor"
+var current_depth_setting: String = "mid" # "shallow" | "mid" | "bottom"
 var last_cast_distance_m: float = 0.0
 var last_cast_zone: String = "mid_zone"
 var active_hook_location: String = ""
 var active_foul_hooked: bool = false
 var active_size_tier: String = "medium"
+var active_fish_family: String = "catfish"
+var fishdex_entries: Dictionary = {}
 
 var _practice_distance := 0.0
 var _practice_idle := 0.0
+var _practice_cast_elapsed := 0.0
+var _practice_wait_total := 2.6
+var _practice_cue_stage := 0
+var _practice_pending_reject := false
+var _practice_bite_elapsed := 0.0
+var _practice_rolled_fish: Dictionary = {}
+var _offline_catches: Array[Dictionary] = []
+var _offline_bait_profile: Dictionary = {
+	"aroma_label": "Gurih Manis",
+	"texture_label": "Lembut",
+	"water_stability_sec": 54.0,
+	"hook_exposure": 0.68,
+	"rejection_chance": 0.0,
+	"ingredient_ids": ["ing_pelet_halus"],
+}
 @onready var _fight = get_node("../FightController")
+@onready var _lb_ctrl = get_node_or_null("../LeaderboardController")
 var _offline_timer: float = 0.0
 var _offline_phase: String = ""
 
@@ -37,6 +98,7 @@ var _offline_phase: String = ""
 func _ready() -> void:
 	state_machine = FishingStateMachineScript.new()
 	add_child(state_machine)
+	_load_fishdex()
 	NetworkManager.message_received.connect(_on_ws_message)
 	RoomManager.station_occupancy_changed.connect(func(_owners):
 		if RoomManager.current_mode == RoomManager.GameMode.SINGLEPLAYER_PRACTICE and RoomManager.local_station_id == 0:
@@ -46,6 +108,8 @@ func _ready() -> void:
 
 
 func _reset_local_state() -> void:
+	AudioManager.stop_fight_loops()
+	HapticManager.update_fight_haptics(0.0, false, 0.0, 0.0, 0.0, 0.0)
 	if not _offline_phase.is_empty():
 		if RoomManager._arena_node != null:
 			RoomManager._arena_node.fish_visuals.hide_active_fight_fish()
@@ -106,6 +170,9 @@ func estimate_cast_landing(power: float, lateral_aim: float = 0.0, release_angle
 	var w_dz: float = float(RoomManager.pond_conditions.get("wind_dir_z", 0.35))
 	var w_spd: float = float(RoomManager.pond_conditions.get("wind_speed_mps", 1.8))
 	var wind_resist: float = 1.0 / bait_weight
+	if current_rig_type == "glosor":
+		wind_resist *= 0.58
+		carry_dist *= 1.04
 	var wind_along: float = (w_dx * nx + w_dz * nz) * w_spd
 
 	carry_dist = clampf(carry_dist + wind_along * 0.28 * clamped_p * wind_resist, 3.6, 23.8)
@@ -134,24 +201,190 @@ static func format_zone_indonesia(zone_id: String) -> String:
 			return "Zona Tengah"
 
 
+func set_rig_type(rt: String) -> void:
+	current_rig_type = "glosor" if rt == "glosor" else "float"
+	if current_rig_type == "glosor":
+		current_depth_setting = "bottom"
+
+
+func cycle_rig_type() -> String:
+	set_rig_type("glosor" if current_rig_type == "float" else "float")
+	return current_rig_type
+
+
+func set_depth_setting(ds: String) -> void:
+	if current_rig_type == "glosor":
+		current_depth_setting = "bottom"
+		return
+	if ds in ["shallow", "mid", "bottom"]:
+		current_depth_setting = ds
+
+
+func cycle_depth_setting() -> String:
+	if current_rig_type == "glosor":
+		current_depth_setting = "bottom"
+		return current_depth_setting
+	if current_depth_setting == "shallow":
+		current_depth_setting = "mid"
+	elif current_depth_setting == "mid":
+		current_depth_setting = "bottom"
+	else:
+		current_depth_setting = "shallow"
+	return current_depth_setting
+
+
+static func format_rig_indonesia(rt: String) -> String:
+	return "Glosor 🔔" if rt == "glosor" else "Pelampung"
+
+
+static func format_depth_indonesia(ds: String) -> String:
+	match ds:
+		"shallow":
+			return "Gantung"
+		"bottom":
+			return "Dasar"
+		_:
+			return "Tengah"
+
+
+func _load_fishdex() -> void:
+	fishdex_entries.clear()
+	var cfg := ConfigFile.new()
+	if cfg.load(FISHDEX_SAVE_PATH) != OK:
+		return
+	for sp in FISHDEX_SPECIES:
+		var sid: String = String(sp["id"])
+		if cfg.has_section(sid):
+			fishdex_entries[sid] = {
+				"caught_count": int(cfg.get_value(sid, "caught_count", 0)),
+				"best_weight_kg": float(cfg.get_value(sid, "best_weight_kg", 0.0)),
+				"best_length_cm": float(cfg.get_value(sid, "best_length_cm", 0.0)),
+				"ribbon_caught": bool(cfg.get_value(sid, "ribbon_caught", false)),
+				"last_pond_id": String(cfg.get_value(sid, "last_pond_id", "")),
+			}
+
+
+func record_fishdex_catch(payload: Dictionary) -> void:
+	if not bool(payload.get("is_valid_catch", false)):
+		return
+	var raw_id: String = String(payload.get("species_id", "lele_master"))
+	var sid: String = raw_id
+	var known_ids := ["lele_master", "ikan_mas", "ikan_mas_babon", "patin_galatama", "bawal_monster"]
+	if not (sid in known_ids):
+		var lower_nm := String(payload.get("species_name", "")).to_lower()
+		if "patin" in lower_nm or "patin" in sid:
+			sid = "patin_galatama"
+		elif "bawal" in lower_nm or "bawal" in sid:
+			sid = "bawal_monster"
+		elif "mas" in lower_nm and ("babon" in lower_nm or float(payload.get("weight_kg", 0.0)) >= 4.5):
+			sid = "ikan_mas_babon"
+		elif "mas" in lower_nm or "carp" in sid:
+			sid = "ikan_mas"
+		else:
+			sid = "lele_master"
+	var prev: Dictionary = fishdex_entries.get(sid, {
+		"caught_count": 0,
+		"best_weight_kg": 0.0,
+		"best_length_cm": 0.0,
+		"ribbon_caught": false,
+		"last_pond_id": "",
+	})
+	var wt: float = float(payload.get("weight_kg", 0.0))
+	var ln: float = float(payload.get("length_cm", 0.0))
+	prev["caught_count"] = int(prev.get("caught_count", 0)) + 1
+	if wt > float(prev.get("best_weight_kg", 0.0)):
+		prev["best_weight_kg"] = wt
+		prev["best_length_cm"] = maxf(ln, float(prev.get("best_length_cm", 0.0)))
+	if bool(payload.get("has_jackpot_ribbon", false)):
+		prev["ribbon_caught"] = true
+	prev["last_pond_id"] = RoomManager.current_pond_id
+	fishdex_entries[sid] = prev
+
+	var cfg := ConfigFile.new()
+	for k in fishdex_entries.keys():
+		var rec: Dictionary = fishdex_entries[k]
+		cfg.set_value(String(k), "caught_count", int(rec.get("caught_count", 0)))
+		cfg.set_value(String(k), "best_weight_kg", float(rec.get("best_weight_kg", 0.0)))
+		cfg.set_value(String(k), "best_length_cm", float(rec.get("best_length_cm", 0.0)))
+		cfg.set_value(String(k), "ribbon_caught", bool(rec.get("ribbon_caught", false)))
+		cfg.set_value(String(k), "last_pond_id", String(rec.get("last_pond_id", "")))
+	cfg.save(FISHDEX_SAVE_PATH)
+	fishdex_updated.emit(fishdex_entries)
+
+
+func apply_offline_crafted_profile(profile: Dictionary, _ingredients: Dictionary) -> void:
+	_offline_bait_profile = profile.duplicate(true)
+
+
+func _roll_offline_galatama_fish(zone_id: String) -> Dictionary:
+	var pond := RoomManager.current_pond_id
+	var use_carp := pond in ["pond_subang", "pond_cikole"]
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	var u := rng.randf()
+	var rib := rng.randf() < 0.22
+	if use_carp:
+		if zone_id == "far_deep" and u > 0.35:
+			var w := snappedf(rng.randf_range(4.6, 7.8), 0.01)
+			return {"species_id": "ikan_mas_babon", "species_name": "Ikan Mas Indukan Babon", "family": "carp", "size_tier": "babon" if w >= 5.2 else "large", "rarity": "epic", "weight_kg": w, "length_cm": snappedf(38.0 + w * 4.2, 0.1), "has_jackpot_ribbon": rib}
+		var wm := snappedf(rng.randf_range(2.1, 4.4), 0.01)
+		return {"species_id": "ikan_mas", "species_name": "Ikan Mas Rame Galatama", "family": "carp", "size_tier": "medium" if wm < 3.4 else "large", "rarity": "common", "weight_kg": wm, "length_cm": snappedf(28.0 + wm * 4.5, 0.1), "has_jackpot_ribbon": false}
+	if pond == "pond_bogor_vip" or (u > 0.68 and u <= 0.84):
+		var wp := snappedf(rng.randf_range(4.2, 9.4), 0.01)
+		return {"species_id": "patin", "species_name": "Patin Jambal Galatama", "family": "patin", "size_tier": "babon" if wp >= 6.5 else "large", "rarity": "rare", "weight_kg": wp, "length_cm": snappedf(42.0 + wp * 3.9, 0.1), "has_jackpot_ribbon": rib}
+	if pond == "pond_bekasi" or u > 0.84:
+		var wbw := snappedf(rng.randf_range(3.6, 7.6), 0.01)
+		return {"species_id": "bawal", "species_name": "Bawal Merah Monster", "family": "bawal", "size_tier": "babon" if wbw >= 5.8 else "large", "rarity": "uncommon", "weight_kg": wbw, "length_cm": snappedf(30.0 + wbw * 3.4, 0.1), "has_jackpot_ribbon": rib}
+	if zone_id == "far_deep" and u > 0.42:
+		var wb := snappedf(rng.randf_range(5.6, 9.8), 0.01)
+		return {"species_id": "lele_master", "species_name": "Lele Galatama Sangkuriang", "family": "catfish", "size_tier": "rare_trophy" if wb >= 8.2 else "babon", "rarity": "legendary" if wb >= 8.2 else "rare", "weight_kg": wb, "length_cm": snappedf(46.0 + wb * 3.8, 0.1), "has_jackpot_ribbon": rib}
+	var wl := snappedf(rng.randf_range(2.6, 5.4), 0.01)
+	return {"species_id": "lele_master", "species_name": "Lele Galatama Sangkuriang", "family": "catfish", "size_tier": "small" if wl < 3.0 else ("medium" if wl < 4.4 else "large"), "rarity": "rare", "weight_kg": wl, "length_cm": snappedf(36.0 + wl * 4.0, 0.1), "has_jackpot_ribbon": rib and wl >= 4.4}
+
+
 func request_attach_bait(bait_id: String = "", bait_size: String = "medium") -> void:
 	var chosen_id := bait_id if not bait_id.is_empty() else String(InventoryController.equipped_loadout.get("bait_id", "bait_pelet_standar"))
 	if chosen_id.is_empty():
 		chosen_id = "bait_pelet_standar"
 
 	if RoomManager.current_mode == RoomManager.GameMode.SINGLEPLAYER_PRACTICE:
+		if chosen_id != "bait_pelet_standar":
+			var banned_arr: Array = RoomManager.active_pond_rules.get("prohibited_ingredients", [])
+			var used_ings: Array = _offline_bait_profile.get("ingredient_ids", [])
+			for bid in banned_arr:
+				if bid in used_ings:
+					var msg := "Pelanggaran Aturan %s: Bahan '%s' dilarang keras digunakan!" % [
+						String(RoomManager.active_pond_rules.get("venue_name", "Kolam")),
+						String(bid).replace("ing_", ""),
+					]
+					AudioManager.play_rule_violation()
+					rule_violation_received.emit({"violated": true, "violation": "illegal_bait", "penalty": "warning", "message": msg})
+					RoomManager.room_status_message.emit(msg)
+					return
+		else:
+			_offline_bait_profile = {
+				"aroma_label": "Gurih Manis",
+				"texture_label": "Lembut",
+				"water_stability_sec": 54.0,
+				"hook_exposure": 0.82 if bait_size == "small" else (0.44 if bait_size == "large" else 0.68),
+				"rejection_chance": 0.0,
+				"ingredient_ids": ["ing_pelet_halus"],
+			}
 		hook_baited = true
 		current_bait_id = chosen_id
 		current_bait_size = bait_size
 		current_bait_condition = 1.0
-		current_bait_label = "Umpan Siap (100%)"
+		var ar := String(_offline_bait_profile.get("aroma_label", "Gurih Manis"))
+		var tx := String(_offline_bait_profile.get("texture_label", "Lembut"))
+		current_bait_label = "%s (%s)" % [ar, tx]
 		state_machine.transition_to(FishingStateMachineScript.State.SEATED_READY)
+		AudioManager.play_ui_tap()
 		bait_attached.emit({
 			"player_id": "offline_local",
 			"bait_id": chosen_id,
 			"bait_size": bait_size,
-			"aroma_label": "Gurih Manis",
-			"texture_label": "Lembut",
+			"aroma_label": ar,
+			"texture_label": tx,
 		})
 		return
 
@@ -181,12 +414,21 @@ func request_cast(power: float, lateral_aim: float = 0.0, release_angle_deg: flo
 		hook_baited = false
 		active_encounter_id = "offline_enc"
 		_offline_phase = "waiting_bite"
-		_offline_timer = 2.8
+		_practice_wait_total = 2.65
+		_offline_timer = _practice_wait_total
+		_practice_cast_elapsed = 0.0
+		_practice_cue_stage = 0
+		_practice_rolled_fish = _roll_offline_galatama_fish(z_id)
+		active_size_tier = String(_practice_rolled_fish.get("size_tier", "large"))
+		active_fish_family = String(_practice_rolled_fish.get("family", "catfish"))
+		var rej_p := float(_offline_bait_profile.get("rejection_chance", 0.0))
+		_practice_pending_reject = (rej_p >= 0.45 and randf() < rej_p)
 		last_cast_distance_m = dist_m
 		last_cast_zone = z_id
 		state_machine.transition_to(FishingStateMachineScript.State.WAITING_BITE)
+		HapticManager.play_cast_release(clamped_p)
 		if RoomManager._local_player != null:
-			RoomManager._local_player.on_cast_accepted(bpos, f_ms, dist_m)
+			RoomManager._local_player.on_cast_accepted(bpos, f_ms, dist_m, current_rig_type)
 		cast_accepted.emit("offline_local", bpos, active_encounter_id, dist_m, z_id)
 		return
 
@@ -199,6 +441,8 @@ func request_cast(power: float, lateral_aim: float = 0.0, release_angle_deg: flo
 		"dir_z": 1.0,
 		"distance": snappedf(float(est["distance_m"]), 0.01),
 		"angle_deg": snappedf(release_angle_deg, 0.5),
+		"rig_type": current_rig_type,
+		"depth_setting": "bottom" if current_rig_type == "glosor" else current_depth_setting,
 	})
 
 
@@ -214,6 +458,7 @@ func request_cancel_cast() -> void:
 
 
 func request_hook() -> void:
+	AudioManager.play_hook_set()
 	if RoomManager._local_player != null:
 		RoomManager._local_player.on_hook_attempt()
 
@@ -225,9 +470,20 @@ func request_hook() -> void:
 			_offline_timer = 0.0
 			_fight.can_land = false
 			_fight.current_reel_rate = 0.0
+			# Authentic 6-region hook-location solver: prompt strike with exposed hook sets cleanly in mouth;
+			# very late (>1.85s) strike or buried sticky bait (<0.36 exposure) risks foul-hooking body/gill/fin!
+			var h_exp := float(_offline_bait_profile.get("hook_exposure", 0.68))
+			var h_loc := "mouth"
+			if _practice_bite_elapsed > 1.85 or (h_exp < 0.36 and randf() < 0.55):
+				var foul_opts := ["body", "gill", "fin", "tail"]
+				h_loc = foul_opts[randi() % foul_opts.size()]
+			active_hook_location = h_loc
+			active_foul_hooked = (h_loc != "mouth")
+			HapticManager.play_strike(true, not active_foul_hooked)
 			state_machine.transition_to(FishingStateMachineScript.State.FIGHTING)
-			hook_resolved.emit("offline_local", true, "", "mouth", false)
+			hook_resolved.emit("offline_local", true, "foul_hooked" if active_foul_hooked else "mouth_hooked", h_loc, active_foul_hooked)
 		elif _offline_phase == "waiting_bite":
+			HapticManager.play_strike(false, false)
 			_end_practice_loss("bite_missed")
 		return
 
@@ -240,27 +496,76 @@ func request_hook() -> void:
 func request_landing() -> void:
 	if RoomManager.current_mode == RoomManager.GameMode.SINGLEPLAYER_PRACTICE:
 		if _offline_phase == "fight" and _fight.can_land:
+			var h_loc := active_hook_location if not active_hook_location.is_empty() else "mouth"
+			var is_valid := (h_loc == "mouth")
+			var fish := _practice_rolled_fish if not _practice_rolled_fish.is_empty() else _roll_offline_galatama_fish(last_cast_zone)
+			var wt := float(fish.get("weight_kg", 4.85))
+			var babon_th := float(RoomManager.active_pond_rules.get("babon_threshold_kg", 5.5))
+			var is_babon := is_valid and wt >= babon_th
+			var loc_labels := {
+				"mouth": "Mulut Ikan (SAH)",
+				"body": "Badan Ikan (FOUL HOOK - TIDAK SAH)",
+				"gill": "Area Insang (FOUL HOOK - TIDAK SAH)",
+				"fin": "Sirip Ikan (FOUL HOOK - TIDAK SAH)",
+				"tail": "Pangkal Ekor (FOUL HOOK - TIDAK SAH)",
+			}
+			var notes := "SAH MAKAN DI MULUT — Masuk klasemen latihan & dilepas kembali (Catch & Release)." if is_valid else "DISKUALIFIKASI TANGKAPAN (FOUL HOOK): Kail menancap di luar mulut (%s) — Skor 0 & ikan dilepas kembali!" % h_loc.to_upper()
+
 			_reset_local_state()
-			state_machine.transition_to(FishingStateMachineScript.State.SEATED_READY)
-			if RoomManager._local_player != null:
-				RoomManager._local_player.on_fish_landed(true)
-			landing_completed.emit({
+			state_machine.transition_to(FishingStateMachineScript.State.WEIGHING_VALIDATION)
+			AudioManager.play_net_land(false)
+			AudioManager.play_weigh_verdict(is_valid, is_babon)
+			HapticManager.play_land_verdict(is_valid, is_babon)
+			var sp_id := String(fish.get("species_id", "lele_master"))
+			var has_rib := bool(fish.get("has_jackpot_ribbon", false))
+			var payload := {
 				"player_id": "offline_local",
-				"display_name": "Latihan Offline",
-				"species_id": "lele_master",
-				"species_name": "Lele Galatama Sangkuriang",
-				"size_tier": "large",
-				"hook_location": "mouth",
-				"hook_location_label": "Mulut Ikan (SAH)",
-				"is_valid_catch": true,
-				"validation_status": "VALID_MOUTH_HOOK",
-				"referee_notes": "SAH MAKAN DI MULUT — Latihan Offline & Ikan Dilepas.",
+				"display_name": "Pemancing",
+				"species_id": sp_id,
+				"species_name": String(fish.get("species_name", "Lele Galatama Sangkuriang")),
+				"size_tier": String(fish.get("size_tier", "large")),
+				"hook_location": h_loc,
+				"hook_location_label": String(loc_labels.get(h_loc, h_loc)),
+				"is_valid_catch": is_valid,
+				"validation_status": "VALID_MOUTH_HOOK" if is_valid else "INVALID_FOUL_HOOK",
+				"referee_notes": notes,
 				"released_alive": true,
-				"rarity": "rare",
-				"weight_kg": 4.85,
+				"is_babon": is_babon,
+				"has_jackpot_ribbon": has_rib,
+				"ribbon_bonus_gold": 250 if (is_valid and has_rib) else 0,
+				"rarity": String(fish.get("rarity", "rare")),
+				"weight_kg": wt,
+				"length_cm": float(fish.get("length_cm", 52.0)),
 				"gold_awarded": 0,
 				"xp_awarded": 0,
-			})
+			}
+			record_fishdex_catch(payload)
+			if RoomManager._local_player != null:
+				RoomManager._local_player.on_fish_landed(is_valid, sp_id)
+				if RoomManager._arena_node != null and RoomManager._arena_node.get("fish_visuals") != null:
+					RoomManager._arena_node.fish_visuals.show_landed_fish_inspection(RoomManager._local_player.get_camera_3d(), payload)
+			if is_valid and _lb_ctrl != null:
+				_offline_catches.append(payload)
+				var best_w := 0.0
+				var tot_w := 0.0
+				for c in _offline_catches:
+					var cw := float(c.get("weight_kg", 0.0))
+					tot_w += cw
+					if cw > best_w:
+						best_w = cw
+				_lb_ctrl.entries = [{
+					"rank": 1,
+					"player_id": "offline_local",
+					"display_name": "Pemancing (Latihan)",
+					"best_fish_kg": best_w,
+					"total_weight_kg": tot_w,
+					"total_catch_count": _offline_catches.size(),
+					"tournament_points": int(round(best_w * 100.0)),
+				}]
+				_lb_ctrl.leaderboard_updated.emit("heaviest_single", _lb_ctrl.entries)
+			elif not is_valid:
+				rule_violation_received.emit({"violated": true, "violation": "foul_hook", "penalty": "invalid_catch", "message": notes})
+			landing_completed.emit(payload)
 			line_cleared.emit("offline_local", "landed")
 		return
 	if RoomManager.current_mode != RoomManager.GameMode.ONLINE_MULTIPLAYER:
@@ -282,24 +587,68 @@ func _end_practice_loss(reason: String) -> void:
 func _practice_fight(delta: float) -> void:
 	_offline_timer += delta
 	var reeling: bool = _fight.current_reel_rate > 0.4
-	_practice_idle = 0.0 if reeling and not _fight.can_land else _practice_idle + delta
+	var rod_ang: float = _fight.current_rod_angle
+	_practice_idle = 0.0 if (reeling or rod_ang >= 56.0) and not _fight.can_land else _practice_idle + delta
 	if _practice_idle > 8.0:
 		_end_practice_loss("fish_escaped")
 		return
-	var pull := 0.5 + 0.5 * sin(_offline_timer * 3.6)
-	if reeling:
-		_practice_distance = maxf(1.6, _practice_distance - delta * (4.2 - 1.7 * pull))
-	_fight.can_land = _practice_distance <= 1.8
-	var tension := 0.28 + pull * 0.42 + (0.16 if reeling else 0.0)
+	var foul_mult := 1.22 if active_foul_hooked else 1.0
+	var cycle := fmod(_offline_timer, 5.4)
+	var sim_phase := "pump_and_reel"
+	var line_out_spd := 0.0
+	var hint := ""
+	if cycle > 2.2 and cycle < 3.1 and _practice_distance > 3.2:
+		sim_phase = "fish_run"
+		line_out_spd = 1.45 if not reeling else 0.45
+		_practice_distance = minf(22.5, _practice_distance + delta * (0.65 if not reeling else 0.15))
+		hint = "IKAN NGAMUK LARI — LEPAS GULUNGAN (ULUR SENAR)!"
+	elif cycle >= 3.1 and cycle < 4.1 and active_fish_family == "catfish" and _practice_distance > 2.8 and rod_ang < 56.0:
+		sim_phase = "mud_dive"
+		if reeling:
+			_practice_distance = maxf(1.6, _practice_distance - delta * 1.35)
+		hint = "LELE NGEBOR LUMPUR — TAHAN TOMBOL ANGKAT JORAN!"
+	else:
+		if reeling:
+			var pump_gain := 1.28 if rod_ang >= 56.0 else 1.05
+			_practice_distance = maxf(1.6, _practice_distance - delta * 3.4 * pump_gain)
+	_fight.can_land = _practice_distance <= 1.85
+	if _fight.can_land:
+		sim_phase = "net_ready"
+		hint = "IKAN DEKAT LAPAK — TEKAN SEROK!"
+	var pull := (0.5 + 0.5 * sin(_offline_timer * 3.6)) * foul_mult
+	var tension := clampf(0.26 + pull * 0.38 + (0.20 if reeling else 0.0) + (0.14 if sim_phase == "fish_run" and reeling else 0.0), 0.1, 0.96)
+	var headshake := clampf(absf(sin(_offline_timer * 6.5)) * (0.85 if sim_phase == "fish_run" else 0.45), 0.0, 1.0)
+	var pull_dir := sin(_offline_timer * 2.15)
+	_fight.current_tension = tension
+	_fight.current_phase = sim_phase
+	_fight.current_line_out_speed = line_out_spd
+	_fight.current_fish_pull_dir = pull_dir
+	_fight.current_tackle_hint = hint
+	HapticManager.update_fight_haptics(delta, true, tension, line_out_spd, headshake, tension)
 	if RoomManager._local_player != null:
-		RoomManager._local_player.on_fight_state(_practice_distance, tension, 50.0, reeling, _fight.can_land)
+		RoomManager._local_player.on_fight_state(_practice_distance, tension, rod_ang, reeling, _fight.can_land, line_out_spd, pull_dir, headshake)
 		if RoomManager._arena_node != null:
 			RoomManager._arena_node.fish_visuals.update_active_fight_fish(
 				RoomManager._local_player.get_bobber_world_position(),
-				RoomManager._local_player.global_position, "large", "mouth", _practice_distance)
-	_fight.fight_state_updated.emit({"distance_m":_practice_distance, "tension":tension,
-		"stamina_ratio":_practice_distance / maxf(last_cast_distance_m, 1.0),
-		"can_land":_fight.can_land, "drag":_fight.current_drag})
+				RoomManager._local_player.global_position,
+				active_size_tier,
+				active_hook_location if not active_hook_location.is_empty() else "mouth",
+				_practice_distance,
+				active_fish_family,
+				bool(_practice_rolled_fish.get("has_jackpot_ribbon", false)))
+	_fight.fight_state_updated.emit({
+		"distance_m": _practice_distance,
+		"tension": tension,
+		"phase": sim_phase,
+		"line_out_speed_mps": line_out_spd,
+		"fish_pull_dir": pull_dir,
+		"tackle_hint": hint,
+		"rod_angle": rod_ang,
+		"stamina_ratio": _practice_distance / maxf(last_cast_distance_m, 1.0),
+		"can_land": _fight.can_land,
+		"drag": _fight.current_drag,
+		"foul_hooked": active_foul_hooked,
+	})
 
 
 func _process(delta: float) -> void:
@@ -308,14 +657,60 @@ func _process(delta: float) -> void:
 	if _offline_phase == "fight":
 		_practice_fight(delta)
 		return
+	if _offline_phase == "waiting_bite":
+		_practice_cast_elapsed += delta
+		var stab := maxf(14.0, float(_offline_bait_profile.get("water_stability_sec", 54.0)))
+		current_bait_condition = clampf(1.0 - (_practice_cast_elapsed / stab), 0.0, 1.0)
+		if current_bait_condition <= 0.02:
+			feeding_cue_received.emit("bait_dissolved", "idle", 0.0)
+			AudioManager.play_rule_violation()
+			_end_practice_loss("bait_dissolved")
+			return
+		var prog := clampf(_practice_cast_elapsed / maxf(0.5, _practice_wait_total), 0.0, 1.0)
+		if prog >= 0.30 and _practice_cue_stage < 1:
+			_practice_cue_stage = 1
+			if RoomManager._local_player != null:
+				RoomManager._local_player.on_feeding_cue("water_ripple")
+			AudioManager.play_feeding_nibble("water_ripple")
+			feeding_cue_received.emit("water_ripple", "approaching_bait", current_bait_condition)
+		elif prog >= 0.58 and _practice_cue_stage < 2:
+			_practice_cue_stage = 2
+			if RoomManager._local_player != null:
+				RoomManager._local_player.on_feeding_cue("line_movement")
+			feeding_cue_received.emit("line_movement", "investigating_bait", current_bait_condition)
+		elif prog >= 0.82 and _practice_cue_stage < 3:
+			_practice_cue_stage = 3
+			if _practice_pending_reject:
+				_practice_pending_reject = false
+				_offline_timer += 1.6
+				_practice_wait_total += 1.6
+				AudioManager.play_feeding_nibble("fish_rejected_bait")
+				feeding_cue_received.emit("fish_rejected_bait", "rejecting_bait", current_bait_condition)
+			else:
+				if RoomManager._local_player != null:
+					RoomManager._local_player.on_feeding_cue("subtle_nibble")
+				if current_rig_type == "glosor":
+					AudioManager.play_glosor_bell()
+				else:
+					AudioManager.play_feeding_nibble("subtle_nibble")
+				HapticManager.play_nibble()
+				feeding_cue_received.emit("subtle_nibble", "testing_bait", current_bait_condition)
+	elif _offline_phase == "biting":
+		_practice_bite_elapsed += delta
+
 	_offline_timer -= delta
 	if _offline_timer <= 0.0:
 		if _offline_phase == "waiting_bite":
 			_offline_phase = "biting"
+			_practice_bite_elapsed = 0.0
 			_offline_timer = 2.2
 			state_machine.transition_to(FishingStateMachineScript.State.BITING)
 			if RoomManager._local_player != null:
 				RoomManager._local_player.on_bite_detected()
+			if current_rig_type == "glosor":
+				AudioManager.play_glosor_bell()
+			AudioManager.play_bite_alert("normal")
+			HapticManager.play_bite_alert()
 			bite_detected.emit("offline_enc", "normal", 2200)
 		elif _offline_phase == "biting":
 			_end_practice_loss("bite_missed")
@@ -349,7 +744,9 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _env: Dictionary) -> 
 				last_cast_distance_m = dist_m
 				last_cast_zone = z_id
 				current_bait_condition = float(payload.get("bait_condition", 1.0))
+				HapticManager.play_cast_release(clampf(dist_m / 22.0, 0.2, 1.0))
 				state_machine.transition_to(FishingStateMachineScript.State.WAITING_BITE)
+				cast_tactical_feedback.emit(payload)
 			cast_accepted.emit(pid, bpos, enc_id, dist_m, z_id)
 
 		"FEEDING_CUE":
@@ -360,6 +757,19 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _env: Dictionary) -> 
 				current_bait_condition = float(payload.get("bait_condition", current_bait_condition))
 				if RoomManager._local_player != null:
 					RoomManager._local_player.on_feeding_cue(cue)
+				if cue == "false_line_rub":
+					AudioManager.play_feeding_nibble("line_movement")
+					HapticManager.play_false_rub()
+				elif cue in ["water_ripple", "subtle_nibble"]:
+					if cue == "subtle_nibble" and current_rig_type == "glosor":
+						AudioManager.play_glosor_bell()
+					else:
+						AudioManager.play_feeding_nibble(cue)
+					HapticManager.play_nibble()
+				elif cue == "fish_rejected_bait":
+					AudioManager.play_feeding_nibble(cue)
+				elif cue == "bait_dissolved":
+					AudioManager.play_rule_violation()
 				feeding_cue_received.emit(cue, ai_st, current_bait_condition)
 
 		"BITE_EVENT":
@@ -368,9 +778,14 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _env: Dictionary) -> 
 				active_encounter_id = String(payload.get("encounter_id", active_encounter_id))
 				current_bait_condition = float(payload.get("bait_condition", current_bait_condition))
 				state_machine.transition_to(FishingStateMachineScript.State.BITING)
+				var inten := String(payload.get("intensity", "normal"))
+				if current_rig_type == "glosor":
+					AudioManager.play_glosor_bell()
+				AudioManager.play_bite_alert(inten)
+				HapticManager.play_bite_alert()
 				bite_detected.emit(
 					active_encounter_id,
-					String(payload.get("intensity", "normal")),
+					inten,
 					int(payload.get("window_ms", 2200))
 				)
 
@@ -386,9 +801,13 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _env: Dictionary) -> 
 				active_hook_location = h_loc
 				active_foul_hooked = is_foul
 				active_size_tier = String(payload.get("size_tier", "medium"))
+				active_fish_family = String(payload.get("fish_family", "catfish"))
+				HapticManager.play_strike(hooked, not is_foul)
 				if hooked:
 					state_machine.transition_to(FishingStateMachineScript.State.FIGHTING)
 				else:
+					AudioManager.stop_fight_loops()
+					HapticManager.update_fight_haptics(0.0, false, 0.0, 0.0, 0.0, 0.0)
 					active_encounter_id = ""
 					state_machine.transition_to(FishingStateMachineScript.State.SEATED_READY)
 			if not hooked:
@@ -400,6 +819,7 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _env: Dictionary) -> 
 			var ev := String(payload.get("event", ""))
 			if ev in ["bite_missed", "line_snapped", "fish_escaped", "line_retrieved"]:
 				if pid == AuthenticationManager.player_id:
+					AudioManager.stop_fight_loops()
 					active_encounter_id = ""
 					hook_baited = false
 					current_bait_condition = 0.0
@@ -409,6 +829,13 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _env: Dictionary) -> 
 		"LANDING_RESULT":
 			var pid := String(payload.get("player_id", ""))
 			if pid == AuthenticationManager.player_id:
+				var ok_c := bool(payload.get("is_valid_catch", true))
+				var ok_b := bool(payload.get("is_babon", false))
+				record_fishdex_catch(payload)
+				AudioManager.play_net_land(false)
+				AudioManager.play_weigh_verdict(ok_c, ok_b)
+				HapticManager.update_fight_haptics(0.0, false, 0.0, 0.0, 0.0, 0.0)
+				HapticManager.play_land_verdict(ok_c, ok_b)
 				active_encounter_id = ""
 				hook_baited = false
 				current_bait_condition = 0.0
@@ -422,7 +849,9 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _env: Dictionary) -> 
 			landing_completed.emit(payload)
 
 		"RULE_VIOLATION":
+			AudioManager.play_rule_violation()
 			rule_violation_received.emit(payload)
 
 		"CATCH_ANNOUNCEMENT":
+			AudioManager.play_toa_announcement()
 			catch_announced.emit(payload)

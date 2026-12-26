@@ -61,10 +61,10 @@ func run():
 			assert(anim.assigned_animation == "lost_fish")
 			await pause(1.25)
 		else:
-			for frame in 500:
-				if hud.fight_ctrl.can_land:
-					break
-				await process_frame
+			var waited := 0.0
+			while waited < 9.5 and not hud.fight_ctrl.can_land:
+				await pause(0.05)
+				waited += 0.05
 			assert(hud.fight_ctrl.can_land)
 			hud._on_primary_gold_up()
 			await pause(0.6)

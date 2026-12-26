@@ -319,7 +319,15 @@ func TestShopBaitCraftingSocialFriendsClanAndMonetizationSecurity(t *testing.T) 
 	if craftResp.StatusCode != http.StatusOK {
 		t.Fatalf("craft oplosan failed: %d", craftResp.StatusCode)
 	}
-	eqBait := postJSON(t, ts.URL+"/api/v1/inventory/equip-bait", tokA, map[string]any{"bait_id": "bait_oplosan_pandan_babon_juara"})
+	var craftBody struct {
+		CraftedBait struct {
+			ItemID string `json:"item_id"`
+		} `json:"crafted_bait"`
+	}
+	if err := json.NewDecoder(craftResp.Body).Decode(&craftBody); err != nil || !strings.HasPrefix(craftBody.CraftedBait.ItemID, "bait_oplosan_pandan_babon_juara_") {
+		t.Fatalf("unexpected crafted bait item_id: %q (err=%v)", craftBody.CraftedBait.ItemID, err)
+	}
+	eqBait := postJSON(t, ts.URL+"/api/v1/inventory/equip-bait", tokA, map[string]any{"bait_id": craftBody.CraftedBait.ItemID})
 	if eqBait.StatusCode != http.StatusOK {
 		t.Fatalf("equip crafted oplosan failed: %d", eqBait.StatusCode)
 	}

@@ -2,12 +2,24 @@ package shop
 
 import (
 	"context"
+	"crypto"
+	"crypto/ecdsa"
 	"crypto/hmac"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/subtle"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"galatama/backend/internal/database"
@@ -20,11 +32,11 @@ var (
 )
 
 type IAPProduct struct {
-	SKU            string `json:"sku"`
-	Title          string `json:"title"`
-	PriceIDR       int64  `json:"price_idr"`
-	GrantDiamonds  int64  `json:"grant_diamonds"`
-	GrantVIPDays   int    `json:"grant_vip_days"`
+	SKU           string `json:"sku"`
+	Title         string `json:"title"`
+	PriceIDR      int64  `json:"price_idr"`
+	GrantDiamonds int64  `json:"grant_diamonds"`
+	GrantVIPDays  int    `json:"grant_vip_days"`
 }
 
 var GooglePlayCatalog = map[string]IAPProduct{
@@ -64,7 +76,6 @@ func (v *HMACReceiptVerifier) VerifyGooglePlayPurchase(_ context.Context, produc
 	if v.ServerSecret == "" {
 		return "", ErrReceiptVerification
 	}
-	// Expected signed test token format: "<orderID>.<hmac_hex(orderID:productSKU)>"
 	trimmed := strings.TrimSpace(purchaseToken)
 	lastDot := strings.LastIndex(trimmed, ".")
 	if lastDot <= 0 || lastDot >= len(trimmed)-1 {
@@ -81,10 +92,193 @@ func (v *HMACReceiptVerifier) VerifyGooglePlayPurchase(_ context.Context, produc
 	return orderID, nil
 }
 
+// GooglePlayAndroidPublisherVerifier validates live Android purchases directly against Google Play's
+// official AndroidPublisher v3 REST API using OAuth2 Service Account RS256 JWT authentication.
+type GooglePlayAndroidPublisherVerifier struct {
+	PackageName  string
+	ClientEmail  string
+	PrivateKey   *rsa.PrivateKey
+	TokenURL     string
+	APIBaseURL   string
+	HTTPClient   *http.Client
+	mu           sync.Mutex
+	cachedBearer string
+	bearerExpiry time.Time
+}
+
+func NewGooglePlayVerifierFromServiceAccountJSON(packageName string, rawJSON []byte) (*GooglePlayAndroidPublisherVerifier, error) {
+	var sa struct {
+		ClientEmail string `json:"client_email"`
+		PrivateKey  string `json:"private_key"`
+		TokenURI    string `json:"token_uri"`
+	}
+	if err := json.Unmarshal(rawJSON, &sa); err != nil {
+		return nil, fmt.Errorf("parse service account json: %w", err)
+	}
+	if sa.ClientEmail == "" || sa.PrivateKey == "" || strings.TrimSpace(packageName) == "" {
+		return nil, errors.New("service account json missing client_email, private_key, or packageName")
+	}
+	block, _ := pem.Decode([]byte(sa.PrivateKey))
+	if block == nil {
+		return nil, errors.New("invalid PEM in service account private_key")
+	}
+	var rsaKey *rsa.PrivateKey
+	if k8, err := x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
+		var ok bool
+		rsaKey, ok = k8.(*rsa.PrivateKey)
+		if !ok {
+			return nil, errors.New("service account private_key is not RSA")
+		}
+	} else if k1, err1 := x509.ParsePKCS1PrivateKey(block.Bytes); err1 == nil {
+		rsaKey = k1
+	} else {
+		return nil, fmt.Errorf("parse RSA private key: %w", err)
+	}
+	tokURI := sa.TokenURI
+	if tokURI == "" {
+		tokURI = "https://oauth2.googleapis.com/token"
+	}
+	return &GooglePlayAndroidPublisherVerifier{
+		PackageName: strings.TrimSpace(packageName),
+		ClientEmail: sa.ClientEmail,
+		PrivateKey:  rsaKey,
+		TokenURL:    tokURI,
+		APIBaseURL:  "https://androidpublisher.googleapis.com",
+		HTTPClient:  &http.Client{Timeout: 8 * time.Second},
+	}, nil
+}
+
+func (g *GooglePlayAndroidPublisherVerifier) signServiceAccountJWT(now time.Time) (string, error) {
+	hdrJSON := `{"alg":"RS256","typ":"JWT"}`
+	claims := map[string]any{
+		"iss":   g.ClientEmail,
+		"scope": "https://www.googleapis.com/auth/androidpublisher",
+		"aud":   g.TokenURL,
+		"iat":   now.Unix(),
+		"exp":   now.Add(55 * time.Minute).Unix(),
+	}
+	claimsRaw, err := json.Marshal(claims)
+	if err != nil {
+		return "", err
+	}
+	enc := base64.RawURLEncoding
+	unsigned := enc.EncodeToString([]byte(hdrJSON)) + "." + enc.EncodeToString(claimsRaw)
+	digest := sha256.Sum256([]byte(unsigned))
+	sig, err := rsa.SignPKCS1v15(rand.Reader, g.PrivateKey, crypto.SHA256, digest[:])
+	if err != nil {
+		return "", err
+	}
+	return unsigned + "." + enc.EncodeToString(sig), nil
+}
+
+func (g *GooglePlayAndroidPublisherVerifier) getAccessToken(ctx context.Context) (string, error) {
+	g.mu.Lock()
+	if g.cachedBearer != "" && time.Now().Before(g.bearerExpiry) {
+		tok := g.cachedBearer
+		g.mu.Unlock()
+		return tok, nil
+	}
+	g.mu.Unlock()
+
+	now := time.Now().UTC()
+	assertion, err := g.signServiceAccountJWT(now)
+	if err != nil {
+		return "", err
+	}
+	form := url.Values{}
+	form.Set("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer")
+	form.Set("assertion", assertion)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.TokenURL, strings.NewReader(form.Encode()))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	hc := g.HTTPClient
+	if hc == nil {
+		hc = &http.Client{Timeout: 8 * time.Second}
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", ErrReceiptVerification
+	}
+	var tokResp struct {
+		AccessToken string `json:"access_token"`
+		ExpiresIn   int    `json:"expires_in"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&tokResp); err != nil || tokResp.AccessToken == "" {
+		return "", ErrReceiptVerification
+	}
+	ttl := time.Duration(tokResp.ExpiresIn-60) * time.Second
+	if ttl < time.Minute {
+		ttl = 5 * time.Minute
+	}
+	g.mu.Lock()
+	g.cachedBearer = tokResp.AccessToken
+	g.bearerExpiry = time.Now().Add(ttl)
+	g.mu.Unlock()
+	return tokResp.AccessToken, nil
+}
+
+func (g *GooglePlayAndroidPublisherVerifier) VerifyGooglePlayPurchase(ctx context.Context, productSKU, purchaseToken string) (string, error) {
+	if g == nil || g.PrivateKey == nil || g.PackageName == "" || strings.TrimSpace(purchaseToken) == "" {
+		return "", ErrReceiptVerification
+	}
+	bearer, err := g.getAccessToken(ctx)
+	if err != nil {
+		return "", ErrReceiptVerification
+	}
+	base := strings.TrimRight(g.APIBaseURL, "/")
+	if base == "" {
+		base = "https://androidpublisher.googleapis.com"
+	}
+	endpoint := fmt.Sprintf("%s/androidpublisher/v3/applications/%s/purchases/products/%s/tokens/%s",
+		base,
+		url.PathEscape(g.PackageName),
+		url.PathEscape(strings.TrimSpace(productSKU)),
+		url.PathEscape(strings.TrimSpace(purchaseToken)),
+	)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return "", ErrReceiptVerification
+	}
+	req.Header.Set("Authorization", "Bearer "+bearer)
+
+	hc := g.HTTPClient
+	if hc == nil {
+		hc = &http.Client{Timeout: 8 * time.Second}
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return "", ErrReceiptVerification
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", ErrReceiptVerification
+	}
+	var body struct {
+		OrderID       string `json:"orderId"`
+		PurchaseState int    `json:"purchaseState"` // 0 = Purchased, 1 = Canceled, 2 = Pending
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		return "", ErrReceiptVerification
+	}
+	if body.PurchaseState != 0 || strings.TrimSpace(body.OrderID) == "" {
+		return "", ErrReceiptVerification
+	}
+	return strings.TrimSpace(body.OrderID), nil
+}
+
 type MonetizationService struct {
 	store           database.Store
 	receiptVerifier ReceiptVerifier
 	admobSecret     string
+	admobPubKey     *ecdsa.PublicKey
 }
 
 func NewMonetizationService(store database.Store, verifier ReceiptVerifier, admobSecret string) *MonetizationService {
@@ -96,6 +290,28 @@ func NewMonetizationService(store database.Store, verifier ReceiptVerifier, admo
 		receiptVerifier: verifier,
 		admobSecret:     admobSecret,
 	}
+}
+
+// SetAdMobECDSAPublicKeyPEM configures production Google AdMob Server-Side Verification (ECDSA P-256 SHA-256).
+func (m *MonetizationService) SetAdMobECDSAPublicKeyPEM(pemBytes string) error {
+	trimmed := strings.TrimSpace(pemBytes)
+	if trimmed == "" {
+		return nil
+	}
+	block, _ := pem.Decode([]byte(trimmed))
+	if block == nil {
+		return errors.New("invalid AdMob ECDSA public key PEM")
+	}
+	pub, err := x509.ParsePKIXPublicKey(block.Bytes)
+	if err != nil {
+		return fmt.Errorf("parse AdMob PKIX public key: %w", err)
+	}
+	ecPub, ok := pub.(*ecdsa.PublicKey)
+	if !ok {
+		return errors.New("AdMob public key is not ECDSA")
+	}
+	m.admobPubKey = ecPub
+	return nil
 }
 
 func (m *MonetizationService) VerifyAndFulfillGooglePlay(
@@ -152,18 +368,80 @@ func (m *MonetizationService) VerifyAndFulfillGooglePlay(
 	return pur, curr, prof, nil
 }
 
-// VerifyAndFulfillAdMobSSV verifies a server-signed AdMob Rewarded Video callback and prevents replay via external_order_id uniqueness.
+func decodeBase64Flexible(sig string) ([]byte, error) {
+	s := strings.TrimSpace(sig)
+	for _, enc := range []*base64.Encoding{base64.RawURLEncoding, base64.URLEncoding, base64.StdEncoding, base64.RawStdEncoding} {
+		if b, err := enc.DecodeString(s); err == nil && len(b) > 0 {
+			return b, nil
+		}
+	}
+	return nil, ErrInvalidAdMobReward
+}
+
+// VerifyAdMobQueryURL validates an official Google AdMob SSV callback query string signed with ECDSA P-256 SHA-256.
+// Per Google AdMob SSV specification, the signed message consists of all query parameters appearing before `&signature=`.
+func (m *MonetizationService) VerifyAdMobQueryURL(rawQuery string) error {
+	if m.admobPubKey == nil {
+		return ErrInvalidAdMobReward
+	}
+	sigIdx := strings.Index(rawQuery, "&signature=")
+	if sigIdx <= 0 {
+		return ErrInvalidAdMobReward
+	}
+	signedContent := rawQuery[:sigIdx]
+	vals, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return ErrInvalidAdMobReward
+	}
+	sigBytes, err := decodeBase64Flexible(vals.Get("signature"))
+	if err != nil {
+		return ErrInvalidAdMobReward
+	}
+	digest := sha256.Sum256([]byte(signedContent))
+	if !ecdsa.VerifyASN1(m.admobPubKey, digest[:], sigBytes) {
+		return ErrInvalidAdMobReward
+	}
+	return nil
+}
+
+// VerifyAndFulfillAdMobSSV verifies a server-signed AdMob Rewarded Video callback (supporting production ECDSA P-256
+// and staging HMAC-SHA256) and prevents replay via external_order_id uniqueness.
 func (m *MonetizationService) VerifyAndFulfillAdMobSSV(
 	ctx context.Context,
 	userID, transactionID, rewardType, signature string,
 ) (*database.PurchaseRecord, *database.Currencies, error) {
-	if m.admobSecret == "" || strings.TrimSpace(transactionID) == "" {
+	return m.VerifyAndFulfillAdMobSSVWithQuery(ctx, userID, transactionID, rewardType, signature, "")
+}
+
+func (m *MonetizationService) VerifyAndFulfillAdMobSSVWithQuery(
+	ctx context.Context,
+	userID, transactionID, rewardType, signature, rawQuery string,
+) (*database.PurchaseRecord, *database.Currencies, error) {
+	if strings.TrimSpace(userID) == "" || strings.TrimSpace(transactionID) == "" {
 		return nil, nil, ErrInvalidAdMobReward
 	}
-	mac := hmac.New(sha256.New, []byte(m.admobSecret))
-	_, _ = mac.Write([]byte(userID + ":" + transactionID + ":" + rewardType))
-	expected := hex.EncodeToString(mac.Sum(nil))
-	if subtle.ConstantTimeCompare([]byte(strings.TrimSpace(signature)), []byte(expected)) != 1 {
+
+	verified := false
+	canonicalMsg := userID + ":" + transactionID + ":" + rewardType
+	if m.admobPubKey != nil {
+		if rawQuery != "" && m.VerifyAdMobQueryURL(rawQuery) == nil {
+			verified = true
+		} else if sigBytes, err := decodeBase64Flexible(signature); err == nil {
+			digest := sha256.Sum256([]byte(canonicalMsg))
+			if ecdsa.VerifyASN1(m.admobPubKey, digest[:], sigBytes) {
+				verified = true
+			}
+		}
+	}
+	if !verified && m.admobSecret != "" {
+		mac := hmac.New(sha256.New, []byte(m.admobSecret))
+		_, _ = mac.Write([]byte(canonicalMsg))
+		expected := hex.EncodeToString(mac.Sum(nil))
+		if subtle.ConstantTimeCompare([]byte(strings.TrimSpace(signature)), []byte(expected)) == 1 {
+			verified = true
+		}
+	}
+	if !verified {
 		return nil, nil, ErrInvalidAdMobReward
 	}
 

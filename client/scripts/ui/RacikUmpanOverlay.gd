@@ -23,6 +23,34 @@ const GRID_INGREDIENTS := [
 	{"id": "ing_vanili_wangi", "name": "Vanili", "price_str": "40 Gold"},
 ]
 
+const PRESET_SAVE_PATH := "user://saved_oplosan_presets.cfg"
+const BUILTIN_PRESETS := [
+	{
+		"id": "hujan_amis",
+		"label": "🌧 Amis Hujan",
+		"qty": {"ing_pelet_halus": 2, "ing_tepung_pengikat": 1, "ing_essen_lele": 2, "ing_kroto_kristal": 0, "ing_jagung_manis": 0, "ing_vanili_wangi": 0},
+		"liquid": 0.48,
+		"knead": 0.58,
+		"size": "medium",
+	},
+	{
+		"id": "terik_pandan",
+		"label": "☀ Gurih Terik",
+		"qty": {"ing_pelet_halus": 2, "ing_tepung_pengikat": 1, "ing_essen_lele": 0, "ing_kroto_kristal": 0, "ing_jagung_manis": 1, "ing_vanili_wangi": 1},
+		"liquid": 0.50,
+		"knead": 0.54,
+		"size": "medium",
+	},
+	{
+		"id": "malam_babon",
+		"label": "🌙 Babon Malam",
+		"qty": {"ing_pelet_halus": 2, "ing_tepung_pengikat": 1, "ing_essen_lele": 1, "ing_kroto_kristal": 0, "ing_jagung_manis": 1, "ing_vanili_wangi": 1},
+		"liquid": 0.52,
+		"knead": 0.64,
+		"size": "large",
+	},
+]
+
 var fishing_ctrl: Node = null
 var _selected_qty: Dictionary = {
 	"ing_pelet_halus": 2,
@@ -45,6 +73,17 @@ var _last_profile: Dictionary = {
 	"attraction_label": "Tinggi",
 	"target_display": "Lele, Bawal",
 	"hook_exposure": 0.68,
+	"water_stability_sec": 56.0,
+	"rejection_chance": 0.08,
+	"ingredient_ids": ["ing_pelet_halus", "ing_tepung_pengikat", "ing_essen_lele", "ing_vanili_wangi"],
+}
+var _offline_stock: Dictionary = {
+	"ing_pelet_halus": 6,
+	"ing_tepung_pengikat": 5,
+	"ing_essen_lele": 4,
+	"ing_kroto_kristal": 3,
+	"ing_jagung_manis": 4,
+	"ing_vanili_wangi": 4,
 }
 var _rule_compliant: bool = true
 var _rule_warning: String = ""
@@ -60,6 +99,9 @@ var _rule_lbl: Label
 var _campur_btn: Button
 var _pasang_btn: Button
 var _size_btn: Button
+var _liq_slider: HSlider
+var _knd_slider: HSlider
+var _custom_preset_btn: Button
 var _help_toast: PanelContainer
 var _help_lbl: Label
 
@@ -73,11 +115,13 @@ func _ready() -> void:
 	InventoryController.bait_recipe_tested.connect(_on_recipe_tested)
 	InventoryController.bait_crafted_success.connect(_on_bait_crafted)
 	InventoryController.inventory_loaded.connect(func(_i, _p): _refresh_ingredient_cards())
+	InventoryController.action_feedback.connect(_on_inventory_feedback)
 
 
 func open_racik_mode(p_fishing: Node) -> void:
 	fishing_ctrl = p_fishing
 	visible = true
+	create_tween().tween_property(self,"modulate:a",1.0,0.15).from(0.0)
 	_has_mixed_current = false
 	InventoryController.fetch_inventory()
 
@@ -155,6 +199,41 @@ func _build_ui() -> void:
 	_help_lbl.text = "Tips Racik Galatama: Padukan Pelet + Tepung (pengikat) + Essen + Vanili/Jagung dengan takaran Air ~50% untuk adonan Lembut Gurih Manis yang awet di kail. Hindari bahan yang dilarang aturan kolam!"
 	_help_toast.add_child(_help_lbl)
 
+	# 1B. Top-Center 1-Tap Saved Oplosan Recipe Presets Bar ("Buku Resep Cepat")
+	var preset_pill := PanelContainer.new()
+	preset_pill.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.07, 0.11, 0.15, 0.88), 18, Color(0.96, 0.80, 0.24, 0.38), 1))
+	preset_pill.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	preset_pill.offset_left = -280
+	preset_pill.offset_top = 16
+	preset_pill.offset_right = 335
+	preset_pill.offset_bottom = 58
+	add_child(preset_pill)
+
+	var pr_row := HBoxContainer.new()
+	pr_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	pr_row.add_theme_constant_override("separation", 6)
+	preset_pill.add_child(pr_row)
+
+	for pr in BUILTIN_PRESETS:
+		var p_dict: Dictionary = pr
+		var pb := Button.new()
+		pb.text = String(p_dict["label"])
+		pb.add_theme_font_size_override("font_size", 12)
+		pb.pressed.connect(func(): apply_recipe_preset(p_dict))
+		pr_row.add_child(pb)
+
+	_custom_preset_btn = Button.new()
+	_custom_preset_btn.text = "★ Resepku"
+	_custom_preset_btn.add_theme_font_size_override("font_size", 12)
+	_custom_preset_btn.pressed.connect(_load_custom_saved_preset)
+	pr_row.add_child(_custom_preset_btn)
+
+	var save_pr_btn := Button.new()
+	save_pr_btn.text = "💾 Simpan"
+	save_pr_btn.add_theme_font_size_override("font_size", 12)
+	save_pr_btn.pressed.connect(save_current_recipe_preset)
+	pr_row.add_child(save_pr_btn)
+
 	# 2. Left Card: 2x3 Illustrated Ingredient Grid + Air & Kepadatan Sliders
 	var left_card := PanelContainer.new()
 	left_card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.07, 0.10, 0.14, 0.86), 16, Color(0.85, 0.90, 0.96, 0.22), 1))
@@ -229,7 +308,7 @@ func _build_ui() -> void:
 		b_btn.text = "Beli"
 		b_btn.custom_minimum_size = Vector2(36, 22)
 		b_btn.add_theme_font_size_override("font_size", 10)
-		b_btn.pressed.connect(func(): InventoryController.buy_ingredient(ing_id, 3))
+		b_btn.pressed.connect(func(): _buy_single_ingredient(ing_id))
 		step_row.add_child(b_btn)
 
 	# Water/Liquid & Kneading Sliders + Hook Bait Size selector
@@ -240,14 +319,14 @@ func _build_ui() -> void:
 	liq_l.custom_minimum_size = Vector2(92, 0)
 	liq_l.add_theme_font_size_override("font_size", 12)
 	liq_row.add_child(liq_l)
-	var liq_s := HSlider.new()
-	liq_s.min_value = 0.15
-	liq_s.max_value = 0.88
-	liq_s.step = 0.03
-	liq_s.value = _liquid_ratio
-	liq_s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	liq_s.value_changed.connect(func(v): _liquid_ratio = v; _has_mixed_current = false; _evaluate_live_preview())
-	liq_row.add_child(liq_s)
+	_liq_slider = HSlider.new()
+	_liq_slider.min_value = 0.15
+	_liq_slider.max_value = 0.88
+	_liq_slider.step = 0.03
+	_liq_slider.value = _liquid_ratio
+	_liq_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_liq_slider.value_changed.connect(func(v): _liquid_ratio = v; _has_mixed_current = false; _evaluate_live_preview())
+	liq_row.add_child(_liq_slider)
 
 	var knd_row := HBoxContainer.new()
 	left_v.add_child(knd_row)
@@ -256,14 +335,14 @@ func _build_ui() -> void:
 	knd_l.custom_minimum_size = Vector2(92, 0)
 	knd_l.add_theme_font_size_override("font_size", 12)
 	knd_row.add_child(knd_l)
-	var knd_s := HSlider.new()
-	knd_s.min_value = 0.15
-	knd_s.max_value = 0.90
-	knd_s.step = 0.03
-	knd_s.value = _knead_level
-	knd_s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	knd_s.value_changed.connect(func(v): _knead_level = v; _has_mixed_current = false; _evaluate_live_preview())
-	knd_row.add_child(knd_s)
+	_knd_slider = HSlider.new()
+	_knd_slider.min_value = 0.15
+	_knd_slider.max_value = 0.90
+	_knd_slider.step = 0.03
+	_knd_slider.value = _knead_level
+	_knd_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_knd_slider.value_changed.connect(func(v): _knead_level = v; _has_mixed_current = false; _evaluate_live_preview())
+	knd_row.add_child(_knd_slider)
 
 	_size_btn = Button.new()
 	_size_btn.add_theme_font_size_override("font_size", 12)
@@ -356,28 +435,128 @@ func _adjust_ing(ing_id: String, delta_q: int) -> void:
 	var next_q: int = clampi(cur + delta_q, 0, 4)
 	_selected_qty[ing_id] = next_q
 	_has_mixed_current = false
+	if delta_q > 0 and next_q > cur:
+		AudioManager.play_ui_tap()
+		var stage := _get_stage_3d()
+		if stage != null and stage.has_method("trigger_ingredient_drop_vfx"):
+			stage.trigger_ingredient_drop_vfx(ing_id)
 	_refresh_ingredient_cards()
 	_evaluate_live_preview()
+
+
+func apply_recipe_preset(preset: Dictionary) -> void:
+	AudioManager.play_ui_tap()
+	var q_map: Dictionary = preset.get("qty", {})
+	var stage := _get_stage_3d()
+	var banned_arr: Array = RoomManager.active_pond_rules.get("prohibited_ingredients", [])
+	for item in GRID_INGREDIENTS:
+		var iid: String = String(item["id"])
+		var q: int = int(q_map.get(iid, 0))
+		if iid in banned_arr:
+			q = 0
+		_selected_qty[iid] = clampi(q, 0, 4)
+		if q > 0 and stage != null and stage.has_method("trigger_ingredient_drop_vfx"):
+			stage.trigger_ingredient_drop_vfx(iid)
+	_liquid_ratio = clampf(float(preset.get("liquid", 0.50)), 0.15, 0.88)
+	_knead_level = clampf(float(preset.get("knead", 0.54)), 0.15, 0.90)
+	var target_sz: String = String(preset.get("size", "medium"))
+	_bait_size = target_sz if target_sz in ["small", "medium", "large"] else "medium"
+	_sync_size_btn_label()
+	if _liq_slider != null:
+		_liq_slider.value = _liquid_ratio
+	if _knd_slider != null:
+		_knd_slider.value = _knead_level
+	_has_mixed_current = false
+	_refresh_ingredient_cards()
+	_evaluate_live_preview()
+
+
+func save_current_recipe_preset() -> void:
+	AudioManager.play_ui_tap()
+	var cfg := ConfigFile.new()
+	cfg.set_value("custom", "qty", _selected_qty.duplicate())
+	cfg.set_value("custom", "liquid", _liquid_ratio)
+	cfg.set_value("custom", "knead", _knead_level)
+	cfg.set_value("custom", "size", _bait_size)
+	cfg.save(PRESET_SAVE_PATH)
+	_rule_lbl.text = "✓ Resep favorit disimpan ke [★ Resepku]!"
+	_rule_lbl.modulate = Color(1.0, 0.88, 0.36)
+
+
+func _load_custom_saved_preset() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(PRESET_SAVE_PATH) != OK or not cfg.has_section("custom"):
+		_rule_lbl.text = "Belum ada resep tersimpan — atur takaran lalu klik [💾 Simpan]."
+		_rule_lbl.modulate = Color(1.0, 0.80, 0.34)
+		return
+	apply_recipe_preset({
+		"qty": cfg.get_value("custom", "qty", _selected_qty),
+		"liquid": float(cfg.get_value("custom", "liquid", 0.50)),
+		"knead": float(cfg.get_value("custom", "knead", 0.54)),
+		"size": String(cfg.get_value("custom", "size", "medium")),
+	})
+	_rule_lbl.text = "✓ [★ Resepku] dimuat ke mangkuk racikan!"
+	_rule_lbl.modulate = Color(0.45, 0.98, 0.68)
+
+
+func _sync_size_btn_label() -> void:
+	if _size_btn == null:
+		return
+	if _bait_size == "small":
+		_size_btn.text = "Ukuran Umpan di Kail: Kecil (Sensitif Ikan Rame)"
+	elif _bait_size == "large":
+		_size_btn.text = "Ukuran Umpan di Kail: Besar (Berat Lempar Jauh)"
+	else:
+		_size_btn.text = "Ukuran Umpan di Kail: Sedang (Ujung Kail Terbuka)"
 
 
 func _cycle_bait_size() -> void:
 	if _bait_size == "small":
 		_bait_size = "medium"
-		_size_btn.text = "Ukuran Umpan di Kail: Sedang (Ujung Kail Terbuka)"
 	elif _bait_size == "medium":
 		_bait_size = "large"
-		_size_btn.text = "Ukuran Umpan di Kail: Besar (Berat Lempar Jauh)"
 	else:
 		_bait_size = "small"
-		_size_btn.text = "Ukuran Umpan di Kail: Kecil (Sensitif Ikan Rame)"
+	_sync_size_btn_label()
 	_evaluate_live_preview()
 
 
-func _refresh_ingredient_cards() -> void:
+func _buy_single_ingredient(ing_id: String) -> void:
+	AudioManager.play_ui_tap()
+	if RoomManager.current_mode == RoomManager.GameMode.SINGLEPLAYER_PRACTICE:
+		_offline_stock[ing_id] = int(_offline_stock.get(ing_id, 0)) + 2
+		_refresh_ingredient_cards()
+		_rule_lbl.text = "✓ Stok latihan ditambah (+2 unit)."
+		_rule_lbl.modulate = Color(0.45, 0.96, 0.65)
+		return
+	InventoryController.buy_ingredient(ing_id, 1)
+
+
+func _on_inventory_feedback(msg: String) -> void:
+	if not visible:
+		return
+	_refresh_ingredient_cards()
+	if msg.begins_with("Gagal"):
+		_rule_lbl.text = "✕ " + msg
+		_rule_lbl.modulate = Color(1.0, 0.40, 0.38)
+		AudioManager.play_rule_violation()
+	elif not _has_mixed_current:
+		_rule_lbl.text = "✓ " + msg
+		_rule_lbl.modulate = Color(0.45, 0.98, 0.66)
+
+
+func _get_current_stock_map() -> Dictionary:
+	if RoomManager.current_mode == RoomManager.GameMode.SINGLEPLAYER_PRACTICE:
+		return _offline_stock.duplicate()
 	var stock_map: Dictionary = {}
 	for st in InventoryController.inventory_items:
 		if typeof(st) == TYPE_DICTIONARY and String(st.get("item_type", "")) == "bait_ingredient":
 			stock_map[String(st.get("item_id", ""))] = int(st.get("quantity", 0))
+	return stock_map
+
+
+func _refresh_ingredient_cards() -> void:
+	var stock_map := _get_current_stock_map()
 
 	var banned_arr: Array = RoomManager.active_pond_rules.get("prohibited_ingredients", [])
 	var sel_style := Widgets.make_glass_pill(Color(0.18, 0.16, 0.08, 0.90), 12, Color(0.98, 0.78, 0.20, 0.95), 2)
@@ -436,24 +615,85 @@ func _apply_local_chemistry_fallback(active_ings: Dictionary, total_u: int) -> v
 		_rule_lbl.text = "Pilih minimal 2 takaran bahan untuk dicampur."
 		_rule_lbl.modulate = Color(1.0, 0.80, 0.32)
 		return
+	var pelet_u: int = int(active_ings.get("ing_pelet_halus", 0))
+	var binder_u: int = int(active_ings.get("ing_tepung_pengikat", 0))
+	var essen_u: int = int(active_ings.get("ing_essen_lele", 0))
+	var kroto_u: int = int(active_ings.get("ing_kroto_kristal", 0))
+	var jagung_u: int = int(active_ings.get("ing_jagung_manis", 0))
+	var vanili_u: int = int(active_ings.get("ing_vanili_wangi", 0))
+	var grain_u: int = jagung_u + kroto_u
+	var sweet_u: int = jagung_u + vanili_u
+	var base_solid: int = pelet_u + binder_u + grain_u
+
+	var binder_ratio: float = float(binder_u) / float(total_u)
+	var pellet_ratio: float = float(pelet_u) / float(total_u)
+	var grain_ratio: float = float(grain_u) / float(total_u)
+	var stickiness: float = clampf(0.26 + binder_ratio * 0.85 + _liquid_ratio * 0.32 - grain_ratio * 0.18, 0.12, 0.98)
+	var firmness: float = clampf(0.32 + _knead_level * 0.42 + binder_ratio * 0.34 - (_liquid_ratio - 0.48) * 0.48, 0.12, 0.96)
+
 	var tex := "soft_dough"
 	var tex_l := "Lembut"
-	if _liquid_ratio < 0.26:
+	if _liquid_ratio < 0.26 or base_solid == 0 or (binder_u == 0 and _liquid_ratio < 0.36):
 		tex = "crumbly_bait"
 		tex_l = "Remah Mudah Hancur"
-	elif _liquid_ratio > 0.74:
+		firmness = minf(firmness, 0.28)
+		stickiness = minf(stickiness, 0.26)
+	elif _liquid_ratio > 0.74 or (stickiness > 0.78 and _liquid_ratio > 0.60):
 		tex = "sticky_bait"
 		tex_l = "Lengket Liat"
-	elif _knead_level >= 0.72:
+	elif grain_ratio >= 0.42 and binder_u == 0:
+		tex = "grain_texture"
+		tex_l = "Bulir Kasar"
+	elif pellet_ratio >= 0.58 and binder_u == 0 and _knead_level < 0.52:
+		tex = "pellet_texture"
+		tex_l = "Butiran Pelet"
+	elif firmness >= 0.68:
 		tex = "firm_dough"
 		tex_l = "Kalis Padat"
 
+	var overdosed: bool = essen_u >= 4 or (base_solid == 0 and essen_u >= 2)
+	var aroma_l := "Gurih Standar"
+	if overdosed:
+		aroma_l = "Overdosis Essen (Terlalu Menyengat)"
+	elif (pelet_u > 0 or essen_u > 0) and sweet_u > 0:
+		aroma_l = "Gurih Manis"
+	elif essen_u > 0:
+		aroma_l = "Amis Gurih Tajam"
+	elif sweet_u > 0 and pelet_u == 0:
+		aroma_l = "Manis Wangi"
+	elif pelet_u > 0:
+		aroma_l = "Hambar Pelet Polos"
+
+	var water_stab: float = clampf(15.0 if tex == "crumbly_bait" else (24.0 + stickiness * 36.0 + firmness * 28.0 - absf(_liquid_ratio - 0.48) * 26.0), 14.0, 92.0)
+	var hook_exp: float = 0.82 if _bait_size == "small" else ((0.44 - stickiness * 0.14) if _bait_size == "large" else (0.66 - maxf(0.0, stickiness - 0.75) * 0.25))
+	hook_exp = clampf(hook_exp, 0.20, 0.90)
+	var rej: float = 0.58 if (overdosed or tex == "crumbly_bait" or base_solid == 0) else (0.08 if active_ings.size() >= 3 else 0.18)
+
+	var ing_ids: Array = active_ings.keys()
+	var banned_arr: Array = RoomManager.active_pond_rules.get("prohibited_ingredients", [])
+	_rule_compliant = true
+	_rule_warning = ""
+	for bid in banned_arr:
+		if bid in ing_ids:
+			_rule_compliant = false
+			_rule_warning = "Bahan '%s' dilarang keras oleh aturan kolam ini!" % String(bid).replace("ing_", "")
+			break
+
+	_last_profile["aroma_label"] = aroma_l
 	_last_profile["texture_class"] = tex
 	_last_profile["texture_label"] = tex_l
+	_last_profile["binding_label"] = "Sangat Kuat" if water_stab >= 66.0 else ("Rapuh" if water_stab < 26.0 else "Baik")
+	_last_profile["attraction_label"] = "Rendah" if overdosed or tex == "crumbly_bait" else ("Tinggi (Spesialis)" if active_ings.size() >= 3 else "Sedang")
+	_last_profile["target_display"] = "Ikan Mas, Babon" if kroto_u > 0 else ("Lele, Bawal" if essen_u > 0 else "Lele, Ikan Mas")
+	_last_profile["hook_exposure"] = hook_exp
+	_last_profile["water_stability_sec"] = water_stab
+	_last_profile["rejection_chance"] = rej
+	_last_profile["ingredient_ids"] = ing_ids
+
 	_update_detail_labels()
 	var stage := _get_stage_3d()
 	if stage != null:
-		stage.apply_recipe_visuals(tex, active_ings, _liquid_ratio, _knead_level, _bait_size, 0.68)
+		stage.apply_recipe_visuals(tex, active_ings, _liquid_ratio, firmness, _bait_size, hook_exp)
 
 
 func _on_recipe_tested(res: Dictionary) -> void:
@@ -494,24 +734,40 @@ func _update_detail_labels() -> void:
 func _on_campur_pressed() -> void:
 	var active_ings: Dictionary = {}
 	var total_u: int = 0
+	var stock_map := _get_current_stock_map()
 	for k in _selected_qty.keys():
 		var q: int = int(_selected_qty[k])
 		if q > 0:
+			var owned: int = int(stock_map.get(k, 0))
+			if owned < q:
+				var friendly: String = String(k).replace("ing_", "").replace("_", " ").capitalize()
+				_rule_lbl.text = "✕ Stok %s kurang (%d/%d) — klik Beli pada kartu bahan!" % [friendly, owned, q]
+				_rule_lbl.modulate = Color(1.0, 0.38, 0.36)
+				AudioManager.play_rule_violation()
+				return
 			active_ings[k] = q
 			total_u += q
 	if total_u < 2 or total_u > 8:
 		_rule_lbl.text = "Takaran bahan harus antara 2 s.d. 8 unit!"
 		_rule_lbl.modulate = Color(1.0, 0.72, 0.25)
+		AudioManager.play_rule_violation()
 		return
 
+	AudioManager.play_bait_mix()
 	var stage := _get_stage_3d()
 	if stage != null:
 		stage.play_mix_animation()
 
 	if RoomManager.current_mode == RoomManager.GameMode.SINGLEPLAYER_PRACTICE:
+		for k in active_ings.keys():
+			_offline_stock[k] = maxi(0, int(_offline_stock.get(k, 0)) - int(active_ings[k]))
+		_apply_local_chemistry_fallback(active_ings, total_u)
+		_refresh_ingredient_cards()
 		_has_mixed_current = true
-		_mixed_bait_id = "bait_pelet_standar"
-		_rule_lbl.text = "✓ Adonan tercampur merata! Klik Pasang Umpan ke Kail."
+		_mixed_bait_id = "bait_oplosan_offline"
+		if fishing_ctrl != null and fishing_ctrl.has_method("apply_offline_crafted_profile"):
+			fishing_ctrl.apply_offline_crafted_profile(_last_profile, active_ings)
+		_rule_lbl.text = "✓ Adonan tercampur merata (5 porsi)! Klik Pasang Umpan ke Kail."
 		_rule_lbl.modulate = Color(0.45, 1.0, 0.65)
 		return
 
@@ -535,6 +791,7 @@ func _on_pasang_kail_pressed() -> void:
 		chosen_id = "bait_pelet_standar"
 	_mixed_bait_id = chosen_id
 
+	AudioManager.play_bait_mix()
 	# Play 7-step 3D close-up camera animation of hands pressing bait onto metallic Galatama hook!
 	var stage := _get_stage_3d()
 	if stage != null:

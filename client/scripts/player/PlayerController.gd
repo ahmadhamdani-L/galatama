@@ -31,6 +31,12 @@ var _humanoid: Node3D
 var _fishing_rig: Node3D
 var _name_label: Label3D
 var _emote_label: Label3D
+var _breath_time := 0.0
+var _strike_kick := 0.0
+var _cast_punch := 0.0
+var _fight_tension_cam := 0.0
+var _fight_rod_lift_cam := 0.0
+var _is_fighting_cam := false
 var _camera_pivot: Node3D
 var _camera_3d: Camera3D
 
@@ -120,8 +126,12 @@ func get_bobber_world_position() -> Vector3:
 	return global_position
 
 
-func on_cast_accepted(bobber_pos: Vector3, flight_ms: int = 650, dist_m: float = 0.0) -> void:
+func on_cast_accepted(bobber_pos: Vector3, flight_ms: int = 650, dist_m: float = 0.0, rig_type: String = "float") -> void:
 	_is_charging_cast = false
+	_is_fighting_cam = false
+	_fight_tension_cam = 0.0
+	if flight_ms > 0:
+		_cast_punch = 1.0
 	rod_equipped = true
 	if _humanoid != null:
 		_humanoid.set_rod_visible(true)
@@ -131,12 +141,13 @@ func on_cast_accepted(bobber_pos: Vector3, flight_ms: int = 650, dist_m: float =
 		else:
 			_humanoid.play_blended("waiting_bite")
 	if _fishing_rig != null and _humanoid != null:
+		_fishing_rig.rig_mode = rig_type
 		_fishing_rig.launch_ballistic_cast(_humanoid.get_rod_tip_world_position(), bobber_pos, flight_ms)
 		if dist_m > 0.5:
 			_fishing_rig.set_distance_badge(dist_m, true)
 	get_tree().create_timer(0.45).timeout.connect(func():
 		if _humanoid != null and _fishing_rig.has_bobber and not _fishing_rig.is_fighting:
-			_humanoid.set_rod_bend(0.06)
+			_humanoid.set_rod_bend(0.11 if rig_type == "glosor" else 0.06)
 	)
 
 
@@ -162,24 +173,39 @@ func on_bite_detected() -> void:
 
 
 func on_hook_attempt() -> void:
+	_strike_kick = 1.0
 	if _humanoid != null:
 		_humanoid.set_rod_bend(0.65)
 		_humanoid.play_one_shot("hook_setting", 0.50, "fish_fight", 0.08)
 
 
-func on_fight_state(distance_m: float, tension: float, _rod_angle_deg: float, is_reeling: bool = false, can_land: bool = false) -> void:
+func on_fight_state(distance_m: float, tension: float, rod_angle_deg: float, is_reeling: bool = false, can_land: bool = false, line_out_speed: float = 0.0, pull_dir: float = 0.0, headshake: float = 0.0) -> void:
+	_is_fighting_cam = true
+	_fight_tension_cam = clampf(tension, 0.0, 1.0)
+	_fight_rod_lift_cam = clampf((rod_angle_deg - 45.0) / 30.0, -0.5, 1.0)
+	if tension > 0.85:
+		_strike_kick = maxf(_strike_kick, tension * 0.46)
 	if _humanoid != null:
 		_humanoid.set_rod_visible(true)
-		_humanoid.set_rod_bend(0.22 + tension * 0.88)
+		var pump_bonus: float = maxf(0.0, _fight_rod_lift_cam) * 0.16
+		_humanoid.set_rod_bend(0.22 + tension * 0.86 + pump_bonus)
+		if _humanoid.has_method("set_fight_physics"):
+			_humanoid.set_fight_physics(line_out_speed, pull_dir, headshake)
 		if can_land and distance_m <= 2.6:
 			_humanoid.set_landing_net_visible(true)
 			_humanoid.play_blended("landing_net_use", 0.18)
+		elif rod_angle_deg >= 62.0:
+			_humanoid.set_landing_net_visible(false)
+			_humanoid.play_blended("rod_pump_lift", 0.14)
+		elif line_out_speed > 0.18 and not is_reeling:
+			_humanoid.set_landing_net_visible(false)
+			_humanoid.play_blended("line_pay_out", 0.16)
 		elif tension > 0.78:
 			_humanoid.set_landing_net_visible(false)
 			_humanoid.play_blended("rod_bending_heavy", 0.16)
 		elif is_reeling:
 			_humanoid.set_landing_net_visible(false)
-			_humanoid.play_blended("reeling", 0.16, 1.35)
+			_humanoid.play_blended("reeling", 0.16, 1.38)
 		else:
 			_humanoid.set_landing_net_visible(false)
 			_humanoid.play_blended("fish_fight", 0.20)
@@ -200,6 +226,9 @@ func on_fish_landed(is_valid_catch: bool = true, species := "lele_master") -> vo
 
 func on_line_cleared(reason: String = "") -> void:
 	_is_charging_cast = false
+	_is_fighting_cam = false
+	_fight_tension_cam = 0.0
+	_fight_rod_lift_cam = 0.0
 	if _humanoid != null:
 		_humanoid.set_rod_bend(0.0)
 		_humanoid.set_landing_net_visible(false)
@@ -362,8 +391,29 @@ func _physics_process(delta: float) -> void:
 			var to_center := Vector3.ZERO - global_position
 			if to_center.length_squared() > 4.0:
 				target_cam_yaw = atan2(to_center.x, to_center.z) + PI
+		_breath_time += delta
+		_strike_kick = move_toward(_strike_kick, 0.0, delta * 2.6)
+		_cast_punch = move_toward(_cast_punch, 0.0, delta * 2.8)
+		var breath_y: float = 0.008 * sin(_breath_time * 1.65)
+		var breath_x: float = 0.005 * cos(_breath_time * 0.95)
+		var tension_tremor: float = 0.0
+		if _is_fighting_cam and _fight_tension_cam > 0.58:
+			tension_tremor = (_fight_tension_cam - 0.58) * 0.032 * sin(_breath_time * 42.0)
+		target_cam_pos.x += breath_x + tension_tremor * 0.55
+		target_cam_pos.y += breath_y + 0.038 * _strike_kick * sin(_breath_time * 36.0) + tension_tremor
+		if _is_fighting_cam:
+			target_look.y += _fight_rod_lift_cam * 0.34
+			target_cam_pos.z -= maxf(0.0, _fight_rod_lift_cam) * 0.06
+		var target_fov: float = 60.0
+		if _is_charging_cast:
+			target_fov = 56.2
+		elif _is_fighting_cam:
+			target_fov = 58.6 - _fight_tension_cam * 1.6 + _strike_kick * 1.8
+		else:
+			target_fov = 60.0 + _cast_punch * 2.8 + _strike_kick * 2.2
+		_camera_3d.fov = lerpf(_camera_3d.fov, target_fov, minf(1.0, delta * 6.5))
 		_camera_pivot.rotation.y = lerp_angle(_camera_pivot.rotation.y, target_cam_yaw, minf(1.0, delta * 5.5))
-		_camera_3d.position = _camera_3d.position.lerp(target_cam_pos, minf(1.0, delta * 6.5))
+		_camera_3d.position = _camera_3d.position.lerp(target_cam_pos, minf(1.0, delta * 6.8))
 		_camera_3d.look_at(_camera_pivot.to_global(target_look), Vector3.UP)
 
 	if seated_station_id > 0:

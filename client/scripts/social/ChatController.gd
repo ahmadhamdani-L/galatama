@@ -13,6 +13,8 @@ var clans_list: Array = []
 var _http_friends: HTTPRequest
 var _http_clans: HTTPRequest
 var _http_action: HTTPRequest
+var _social_queue: Array[Dictionary] = []
+var _social_inflight: bool = false
 
 
 func _ready() -> void:
@@ -113,14 +115,28 @@ func leave_clan() -> void:
 
 
 func _post_social(path: String, body: Dictionary) -> void:
-	if AuthenticationManager.access_token.is_empty() or _http_action.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
+	if AuthenticationManager.access_token.is_empty():
 		return
-	_http_action.request(
-		NetworkManager.http_base_url + path,
+	_social_queue.append({"path": path, "body": body})
+	_pump_social_queue()
+
+
+func _pump_social_queue() -> void:
+	if _social_inflight or _social_queue.is_empty() or AuthenticationManager.access_token.is_empty():
+		return
+	if _http_action.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
+		return
+	var next_req: Dictionary = _social_queue.pop_front()
+	_social_inflight = true
+	var err := _http_action.request(
+		NetworkManager.http_base_url + String(next_req["path"]),
 		_auth_headers(),
 		HTTPClient.METHOD_POST,
-		JSON.stringify(body)
+		JSON.stringify(next_req["body"])
 	)
+	if err != OK:
+		_social_inflight = false
+		call_deferred("_pump_social_queue")
 
 
 func _on_ws_message(msg_type: String, payload: Dictionary, _env: Dictionary) -> void:
@@ -155,12 +171,15 @@ func _on_clans_loaded(_res: int, code: int, _hdrs: PackedStringArray, body: Pack
 
 
 func _on_social_action_done(_res: int, code: int, _hdrs: PackedStringArray, body: PackedByteArray) -> void:
+	_social_inflight = false
 	var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
 	var d: Dictionary = parsed if typeof(parsed) == TYPE_DICTIONARY else {}
 	if code < 200 or code >= 300:
 		var err_obj: Dictionary = d.get("error", {}) if typeof(d.get("error")) == TYPE_DICTIONARY else {}
 		social_feedback.emit("Gagal: " + String(err_obj.get("message", "HTTP %d" % code)))
+		call_deferred("_pump_social_queue")
 		return
 	social_feedback.emit("Aksi sosial berhasil!")
 	fetch_friends()
 	fetch_clans()
+	call_deferred("_pump_social_queue")

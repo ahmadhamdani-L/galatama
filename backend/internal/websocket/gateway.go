@@ -62,8 +62,9 @@ func NewGateway(
 		logger:  logger,
 		metrics: metrics,
 		upgrader: gws.Upgrader{
-			ReadBufferSize:  4096,
-			WriteBufferSize: 4096,
+			ReadBufferSize:    4096,
+			WriteBufferSize:   4096,
+			EnableCompression: true, // RFC 7692 permessage-deflate cuts 50-player mobile JSON downlink bandwidth significantly
 			CheckOrigin: func(_ *http.Request) bool {
 				return true // Mobile Godot & local desktop clients connect without browser origin restrictions
 			},
@@ -187,6 +188,7 @@ func (g *Gateway) ServeWS(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
+	conn.EnableWriteCompression(true)
 
 	var sidBuf [8]byte
 	_, _ = rand.Read(sidBuf[:])
@@ -340,7 +342,11 @@ func (c *ClientSession) dispatchMessage(env *InboundEnvelope) {
 			c.sendError(env.ReqID, "ERR_BAD_PAYLOAD", "invalid STATION_ACTION payload")
 			return
 		}
-		curRoom.HandleStationAction(pid, env.ReqID, p.Action, p.StationID)
+		if p.Action == "set_time" {
+			curRoom.HandleSetTimeOfDay(pid, env.ReqID, p.TimeOfDay)
+		} else {
+			curRoom.HandleStationAction(pid, env.ReqID, p.Action, p.StationID)
+		}
 	case MsgPlayerMove:
 		if curRoom == nil {
 			return
@@ -416,7 +422,7 @@ func (c *ClientSession) dispatchMessage(env *InboundEnvelope) {
 			c.sendError(env.ReqID, "ERR_BAD_PAYLOAD", "invalid CAST_REQUEST payload")
 			return
 		}
-		curRoom.HandleCastRequest(pid, env.ReqID, p.Power, p.DirX, p.DirZ, p.Distance, p.AngleDeg, p.StandingCast)
+		curRoom.HandleCastRequestFull(pid, env.ReqID, p.Power, p.DirX, p.DirZ, p.Distance, p.AngleDeg, p.StandingCast, p.RigType, p.DepthSetting)
 	case MsgCastCancel:
 		if curRoom != nil {
 			curRoom.HandleCancelCast(pid, env.ReqID)

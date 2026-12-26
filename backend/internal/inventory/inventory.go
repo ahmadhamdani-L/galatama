@@ -2,12 +2,16 @@ package inventory
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"math"
 	"regexp"
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"galatama/backend/internal/database"
 )
@@ -318,13 +322,65 @@ func EvaluateBaitRecipe(catalog []database.BaitIngredient, ingredients map[strin
 }
 
 func (s *Service) LookupBaitProfile(baitItemID string) BaitPhysicsProfile {
+	return s.LookupBaitProfileForPlayer("", baitItemID)
+}
+
+// LookupBaitProfileForPlayer resolves a crafted bait's authoritative chemistry & ingredient list from cache,
+// seamlessly re-hydrating from persistent Store recipes if the server restarted since the bait was mixed.
+func (s *Service) LookupBaitProfileForPlayer(userID, baitItemID string) BaitPhysicsProfile {
+	cleanID := strings.TrimSpace(baitItemID)
+	if cleanID == "" || cleanID == "bait_pelet_standar" {
+		return DefaultStarterBaitProfile()
+	}
 	s.mu.RLock()
-	p, ok := s.craftedProfiles[baitItemID]
+	p, ok := s.craftedProfiles[cleanID]
 	s.mu.RUnlock()
 	if ok {
 		return p
 	}
+
+	if s.store != nil && strings.TrimSpace(userID) != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
+		defer cancel()
+		recipes, errR := s.store.ListBaitRecipes(ctx, userID)
+		catalog, errC := s.store.ListBaitIngredients(ctx)
+		if errR == nil && errC == nil {
+			for _, rec := range recipes {
+				matchID := rec.BaitItemID == cleanID
+				if !matchID && rec.BaitItemID == "" {
+					legacySlug := strings.Trim(slugRe.ReplaceAllString(strings.ToLower(rec.RecipeName), "_"), "_")
+					matchID = ("bait_oplosan_" + legacySlug) == cleanID
+				}
+				if matchID {
+					eval, errE := EvaluateBaitRecipe(catalog, rec.IngredientRatios, rec.LiquidRatio, rec.KneadLevel, rec.BaitSize)
+					if errE == nil {
+						s.mu.Lock()
+						s.craftedProfiles[cleanID] = eval
+						s.mu.Unlock()
+						return eval
+					}
+				}
+			}
+		}
+	}
 	return DefaultStarterBaitProfile()
+}
+
+func recipeChemistryFingerprint(ingredients map[string]int, liquidRatio, kneadLevel float64, baitSize string) string {
+	keys := make([]string, 0, len(ingredients))
+	for k, q := range ingredients {
+		if q > 0 {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		fmt.Fprintf(&b, "%s:%d;", k, ingredients[k])
+	}
+	fmt.Fprintf(&b, "liq=%.2f;knd=%.2f;sz=%s", round2(liquidRatio), round2(kneadLevel), baitSize)
+	sum := sha256.Sum256([]byte(b.String()))
+	return hex.EncodeToString(sum[:4])
 }
 
 // CraftOplosan preserves backward compatibility with balanced liquid/knead defaults.
@@ -401,7 +457,11 @@ func (s *Service) CraftOplosanWithParams(
 	if slug == "" {
 		slug = "oplosan"
 	}
-	baitItemID := "bait_oplosan_" + slug
+	if len(slug) > 28 {
+		slug = strings.TrimRight(slug[:28], "_")
+	}
+	chemHash := recipeChemistryFingerprint(filteredIngs, params.LiquidRatio, params.KneadLevel, params.BaitSize)
+	baitItemID := "bait_oplosan_" + slug + "_" + chemHash
 	s.mu.Lock()
 	s.craftedProfiles[baitItemID] = profile
 	s.mu.Unlock()
@@ -411,23 +471,31 @@ func (s *Service) CraftOplosanWithParams(
 		return nil, nil, BaitPhysicsProfile{}, err
 	}
 
-	var saved *database.BaitRecipe
-	if params.SaveRecipe {
-		saved, err = s.store.SaveBaitRecipe(ctx, database.BaitRecipe{
-			UserID:           userID,
-			RecipeName:       cleanName,
-			IngredientRatios: filteredIngs,
-			TargetSpecies:    strings.TrimSpace(params.TargetSpecies),
-			LiquidRatio:      profile.LiquidRatio,
-			Firmness:         profile.Firmness,
-			TextureClass:     profile.TextureClass,
-			AromaLabel:       profile.AromaLabel,
-			QualityTier:      profile.QualityTier,
-			TimesCrafted:     1,
-		})
-		if err != nil {
-			return craftedStack, nil, profile, err
-		}
+	// Always persist recipe chemistry metadata keyed to BaitItemID so physics & banned-ingredient checks survive server restarts!
+	persistName := cleanName
+	if !params.SaveRecipe {
+		persistName = cleanName + " [" + chemHash + "]"
+	}
+	saved, err := s.store.SaveBaitRecipe(ctx, database.BaitRecipe{
+		UserID:           userID,
+		BaitItemID:       baitItemID,
+		RecipeName:       persistName,
+		IngredientRatios: filteredIngs,
+		TargetSpecies:    strings.TrimSpace(params.TargetSpecies),
+		LiquidRatio:      profile.LiquidRatio,
+		KneadLevel:       round2(params.KneadLevel),
+		Firmness:         profile.Firmness,
+		BaitSize:         params.BaitSize,
+		TextureClass:     profile.TextureClass,
+		AromaLabel:       profile.AromaLabel,
+		QualityTier:      profile.QualityTier,
+		TimesCrafted:     1,
+	})
+	if err != nil {
+		return craftedStack, nil, profile, err
+	}
+	if !params.SaveRecipe {
+		saved = nil
 	}
 	return craftedStack, saved, profile, nil
 }

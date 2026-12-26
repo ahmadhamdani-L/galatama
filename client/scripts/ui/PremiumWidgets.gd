@@ -53,10 +53,7 @@ class AvatarBadge extends Panel:
 		frame.set_corner_radius_all(14)
 		add_theme_stylebox_override("panel", frame)
 		var photo := TextureRect.new()
-		var tile := AtlasTexture.new()
-		tile.atlas = preload("res://assets/venues.png")
-		tile.region = Rect2(1028, 516, 504, 504)
-		photo.texture = tile
+		photo.texture = preload("res://assets/angler_portrait.png")
 		photo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		photo.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		add_child(photo)
@@ -133,6 +130,44 @@ class VectorIcon extends Control:
 				draw_circle(c, r, Color(0.98, 0.78, 0.14))
 				draw_rect(Rect2(c.x - 1.6, c.y - r * 0.55, 3.2, r * 0.68), Color(0.10, 0.10, 0.12), true)
 				draw_circle(c + Vector2(0, r * 0.42), 2.0, Color(0.10, 0.10, 0.12))
+			"weather_sun":
+				draw_circle(c, r * 0.52, Color(1.0, 0.82, 0.22))
+				for i in range(8):
+					var a := float(i) * TAU / 8.0
+					draw_line(c + Vector2(cos(a), sin(a)) * (r * 0.66), c + Vector2(cos(a), sin(a)) * (r * 0.94), Color(1.0, 0.86, 0.34), 1.8, true)
+			"weather_cloud":
+				draw_circle(c + Vector2(-r * 0.28, r * 0.10), r * 0.42, Color(0.82, 0.88, 0.95))
+				draw_circle(c + Vector2(r * 0.08, -r * 0.12), r * 0.50, Color(0.90, 0.94, 0.99))
+				draw_circle(c + Vector2(r * 0.40, r * 0.12), r * 0.36, Color(0.80, 0.86, 0.94))
+			"weather_rain":
+				draw_circle(c + Vector2(-r * 0.22, -r * 0.12), r * 0.38, Color(0.74, 0.82, 0.92))
+				draw_circle(c + Vector2(r * 0.16, -r * 0.22), r * 0.44, Color(0.82, 0.89, 0.97))
+				for dx in [-0.32, 0.04, 0.38]:
+					draw_line(c + Vector2(r * dx, r * 0.28), c + Vector2(r * (dx - 0.14), r * 0.82), Color(0.38, 0.82, 1.0), 1.8, true)
+			"dusk":
+				draw_arc(c + Vector2(0, r * 0.22), r * 0.56, PI, TAU, 16, Color(1.0, 0.62, 0.20), 4.0, true)
+				draw_line(c + Vector2(-r * 0.85, r * 0.28), c + Vector2(r * 0.85, r * 0.28), Color(0.98, 0.82, 0.44), 2.0, true)
+			"moon":
+				draw_circle(c, r * 0.66, Color(0.96, 0.90, 0.52))
+				draw_circle(c + Vector2(r * 0.26, -r * 0.18), r * 0.54, Color(0.06, 0.10, 0.16))
+				draw_circle(c + Vector2(-r * 0.55, -r * 0.52), 1.6, Color(0.45, 1.0, 0.62))
+			"dice":
+				var dr := Rect2(c - Vector2(r * 0.78, r * 0.78), Vector2(r * 1.56, r * 1.56))
+				draw_rect(dr, Color(0.96, 0.84, 0.32), true)
+				for dp in [Vector2(-0.36, -0.36), Vector2(0.0, 0.0), Vector2(0.36, 0.36), Vector2(-0.36, 0.36), Vector2(0.36, -0.36)]:
+					draw_circle(c + dp * r, 1.7, Color(0.10, 0.12, 0.16))
+			"ribbon":
+				draw_colored_polygon(PackedVector2Array([
+					c + Vector2(-r * 0.22, -r * 0.15),
+					c + Vector2(-r * 0.68, r * 0.78),
+					c + Vector2(-r * 0.08, r * 0.52),
+				]), Color(0.92, 0.16, 0.18))
+				draw_colored_polygon(PackedVector2Array([
+					c + Vector2(r * 0.22, -r * 0.15),
+					c + Vector2(r * 0.08, r * 0.52),
+					c + Vector2(r * 0.68, r * 0.78),
+				]), Color(0.92, 0.16, 0.18))
+				draw_circle(c + Vector2(0, -r * 0.22), r * 0.44, Color(0.98, 0.80, 0.18))
 
 
 # ==============================================================================
@@ -372,6 +407,282 @@ class IngredientArtIcon extends Control:
 		const IDS := ["ing_pelet_halus", "ing_tepung_pengikat", "ing_essen_lele", "ing_kroto_kristal", "ing_jagung_manis", "ing_vanili_wangi"]
 		var index := IDS.find(ing_id)
 		if index < 0:
-			return
+			if "pelet" in ing_id:
+				index = 0
+			elif "essen" in ing_id or "pandan" in ing_id or "tenggiri" in ing_id:
+				index = 2
+			else:
+				index = 0
 		var src := Rect2(index % 3 * 512, floori(index / 3.0) * 512, 512, 512)
 		draw_texture_rect_region(preload("res://assets/racikan.png"), Rect2(Vector2.ZERO, size), src)
+
+
+# ==============================================================================
+# 7. PROJECTED 2D FLOATING DISTANCE CAPSULE BADGE ("14.8 m" / "± 16.5 m")
+# ==============================================================================
+class FloatingDistanceCapsule extends Control:
+	var label_text: String = "14.8 m"
+	var stem_offset: Vector2 = Vector2(-18.0, 34.0) # Vector from capsule center to projected water point
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(96, 32)
+		size = Vector2(96, 32)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _draw() -> void:
+		var c := size * 0.5
+		var target_pt := c + stem_offset
+		# Pointer stem + glowing cyan water anchor dot matching reference screenshot!
+		draw_line(c + Vector2(0, size.y * 0.36), target_pt, Color(0.72, 0.94, 1.0, 0.72), 1.6, true)
+		draw_circle(target_pt, 3.2, Color(0.38, 0.95, 1.0, 0.90))
+
+		var pill_h := 28.0
+		var pill_w := maxf(84.0, float(label_text.length()) * 8.6 + 24.0)
+		var rx := pill_h * 0.5
+		var left_c := Vector2(c.x - pill_w * 0.5 + rx, c.y)
+		var right_c := Vector2(c.x + pill_w * 0.5 - rx, c.y)
+		var bg := Color(0.06, 0.11, 0.18, 0.88)
+		var brd := Color(0.56, 0.86, 1.0, 0.58)
+
+		draw_circle(left_c, rx, bg)
+		draw_circle(right_c, rx, bg)
+		draw_rect(Rect2(left_c.x, c.y - rx, right_c.x - left_c.x, pill_h), bg, true)
+		draw_arc(left_c, rx, PI * 0.5, PI * 1.5, 14, brd, 1.5, true)
+		draw_arc(right_c, rx, -PI * 0.5, PI * 0.5, 14, brd, 1.5, true)
+		draw_line(Vector2(left_c.x, c.y - rx), Vector2(right_c.x, c.y - rx), brd, 1.5, true)
+		draw_line(Vector2(left_c.x, c.y + rx), Vector2(right_c.x, c.y + rx), brd, 1.5, true)
+
+		var font := ThemeDB.fallback_font
+		draw_string(font, Vector2(c.x - pill_w * 0.5, c.y + 5.0), label_text, HORIZONTAL_ALIGNMENT_CENTER, pill_w, 14, Color(0.95, 0.99, 1.0))
+
+
+# ==============================================================================
+# 8. ILLUSTRATED TACKLE & COSMETIC CARD ARTWORK FOR SHOP DRAWER
+# ==============================================================================
+class GearArtIcon extends Control:
+	var gear_kind: String = "rod" # rod | reel | line | bait | hat | skin | vip | ticket
+	var accent_col: Color = Color(0.96, 0.76, 0.22)
+
+	func _init(p_kind: String = "rod", p_accent: Color = Color(0.96, 0.76, 0.22), sz: Vector2 = Vector2(58, 58)) -> void:
+		gear_kind = p_kind
+		accent_col = p_accent
+		custom_minimum_size = sz
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _draw() -> void:
+		var c := size * 0.5
+		var r := minf(size.x, size.y) * 0.44
+		draw_circle(c, r + 2.0, Color(0.05, 0.09, 0.13, 0.82))
+		draw_arc(c, r + 2.0, 0.0, TAU, 28, Color(accent_col.r, accent_col.g, accent_col.b, 0.42), 1.6, true)
+
+		match gear_kind:
+			"rod":
+				var p0 := c + Vector2(-r * 0.68, r * 0.68)
+				var p1 := c + Vector2(r * 0.68, -r * 0.68)
+				draw_line(p0, p0.lerp(p1, 0.34), Color(0.18, 0.20, 0.24), 5.2, true)
+				draw_line(p0.lerp(p1, 0.28), p0.lerp(p1, 0.36), accent_col, 5.4, true)
+				draw_line(p0.lerp(p1, 0.36), p1, Color(0.82, 0.88, 0.96), 2.4, true)
+				for gt in [0.52, 0.72, 0.90]:
+					var gp := p0.lerp(p1, gt) + Vector2(2.5, 2.5)
+					draw_arc(gp, 2.6, 0.0, TAU, 10, accent_col, 1.3, true)
+				draw_arc(p1 + Vector2(3, 6), 5.0, -PI * 0.7, PI * 0.4, 10, Color(0.62, 0.90, 1.0, 0.85), 1.3, true)
+			"reel":
+				var sheet := preload("res://assets/tackle.png")
+				var ext := Vector2.ONE * r * 1.45
+				draw_texture_rect_region(sheet, Rect2(c - ext * 0.5, ext), Rect2(0, 580, 600, 674))
+			"line":
+				draw_circle(c, r * 0.66, Color(0.16, 0.22, 0.28))
+				draw_arc(c, r * 0.54, 0.0, TAU, 24, Color(0.45, 0.88, 1.0), 4.8, true)
+				draw_arc(c, r * 0.42, 0.0, TAU, 20, Color(0.76, 0.96, 1.0), 2.2, true)
+				draw_circle(c, r * 0.24, Color(0.08, 0.11, 0.15))
+				draw_line(c + Vector2(r * 0.45, -r * 0.32), c + Vector2(r * 0.82, -r * 0.65), Color(0.82, 0.97, 1.0), 1.6, true)
+			"bait":
+				var sheet_b := preload("res://assets/tackle.png")
+				var ext_b := Vector2.ONE * r * 1.45
+				draw_texture_rect_region(sheet_b, Rect2(c - ext_b * 0.5, ext_b), Rect2(0, 0, 620, 580))
+			"hook":
+				var eye_pt := c + Vector2(-r * 0.16, -r * 0.56)
+				draw_arc(eye_pt, 3.4, 0.0, TAU, 12, Color(0.88, 0.93, 0.98), 1.8, true)
+				draw_line(eye_pt + Vector2(0, 3.4), c + Vector2(-r * 0.16, r * 0.22), Color(0.88, 0.93, 0.98), 2.6, true)
+				draw_arc(c + Vector2(r * 0.10, r * 0.22), r * 0.26, 0.0, PI, 14, Color(0.88, 0.93, 0.98), 2.6, true)
+				draw_line(c + Vector2(r * 0.36, r * 0.22), c + Vector2(r * 0.32, -r * 0.08), accent_col, 2.4, true)
+			"hat", "cosmetic":
+				draw_arc(c + Vector2(-2, 4), r * 0.52, PI, TAU, 18, accent_col, 9.0, true)
+				draw_colored_polygon(PackedVector2Array([
+					c + Vector2(-r * 0.58, 4),
+					c + Vector2(r * 0.42, 4),
+					c + Vector2(r * 0.82, 9),
+					c + Vector2(-r * 0.54, 9),
+				]), accent_col.darkened(0.22))
+			"skin":
+				var torso := PackedVector2Array([
+					c + Vector2(-r * 0.36, -r * 0.56),
+					c + Vector2(r * 0.36, -r * 0.56),
+					c + Vector2(r * 0.68, -r * 0.22),
+					c + Vector2(r * 0.50, -r * 0.02),
+					c + Vector2(r * 0.38, -r * 0.14),
+					c + Vector2(r * 0.38, r * 0.62),
+					c + Vector2(-r * 0.38, r * 0.62),
+					c + Vector2(-r * 0.38, -r * 0.14),
+					c + Vector2(-r * 0.50, -r * 0.02),
+					c + Vector2(-r * 0.68, -r * 0.22),
+				])
+				draw_colored_polygon(torso, Color(0.14, 0.16, 0.22))
+				draw_line(c + Vector2(-r * 0.34, -r * 0.10), c + Vector2(r * 0.34, r * 0.34), accent_col, 3.2, true)
+			"vip":
+				var crown := PackedVector2Array([
+					c + Vector2(-r * 0.62, r * 0.38),
+					c + Vector2(-r * 0.68, -r * 0.32),
+					c + Vector2(-r * 0.24, r * 0.02),
+					c + Vector2(0, -r * 0.52),
+					c + Vector2(r * 0.24, r * 0.02),
+					c + Vector2(r * 0.68, -r * 0.32),
+					c + Vector2(r * 0.62, r * 0.38),
+				])
+				draw_colored_polygon(crown, Color(0.98, 0.80, 0.20))
+				draw_rect(Rect2(c.x - r * 0.62, c.y + r * 0.42, r * 1.24, r * 0.16), Color(0.86, 0.60, 0.10), true)
+			_:
+				draw_circle(c, r * 0.52, accent_col)
+
+
+# ==============================================================================
+# 9. SPINNING REEL SPOOL ROTATION & LIVE FISH PULL DIRECTION WIDGET
+# ==============================================================================
+class SpoolAndFishDirWidget extends Control:
+	var spool_angle: float = 0.0
+	var line_out_speed: float = 0.0
+	var reel_in_rate: float = 0.0
+	var fish_pull_dir: float = 0.0 # -1..+1 lateral pull
+	var fight_phase: String = "pump_and_reel"
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(168, 38)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _process(delta: float) -> void:
+		if line_out_speed > 0.12:
+			spool_angle -= delta * (5.5 + line_out_speed * 6.5)
+			queue_redraw()
+		elif reel_in_rate > 0.15:
+			spool_angle += delta * (3.5 + reel_in_rate * 4.5)
+			queue_redraw()
+
+	func _draw() -> void:
+		var sc := Vector2(20.0, size.y * 0.5)
+		var sr := 15.0
+		var peeling := line_out_speed > 0.12
+		var rim_col := Color(1.0, 0.42, 0.18) if peeling else (Color(0.34, 0.96, 0.66) if reel_in_rate > 0.15 else Color(0.76, 0.84, 0.92))
+
+		draw_circle(sc, sr, Color(0.08, 0.12, 0.16, 0.95))
+		draw_arc(sc, sr, 0.0, TAU, 24, rim_col, 2.2, true)
+		draw_arc(sc, sr * 0.66, 0.0, TAU, 20, Color(0.45, 0.84, 1.0, 0.70), 3.0, true)
+		for i in range(4):
+			var a := spool_angle + float(i) * PI * 0.5
+			var p0 := sc + Vector2(cos(a), sin(a)) * 4.0
+			var p1 := sc + Vector2(cos(a), sin(a)) * (sr - 2.2)
+			draw_line(p0, p1, rim_col, 2.0, true)
+		draw_circle(sc, 3.6, Color(0.96, 0.82, 0.28))
+
+		var font := ThemeDB.fallback_font
+		var dir_str := "▲ POMPA TARIK"
+		var dir_col := Color(0.56, 0.96, 0.74)
+		if fight_phase == "mud_dive":
+			dir_str = "▼ NGEBOR LUMPUR"
+			dir_col = Color(1.0, 0.82, 0.24)
+		elif peeling:
+			dir_str = ("◀ LARI KIRI" if fish_pull_dir < 0.0 else "▶ LARI KANAN")
+			dir_col = Color(1.0, 0.46, 0.24)
+		elif absf(fish_pull_dir) > 0.36:
+			dir_str = "◀ TARIK KIRI" if fish_pull_dir < 0.0 else "▶ TARIK KANAN"
+			dir_col = Color(0.86, 0.94, 1.0)
+		var sub_str := ("Ulur %.1f m/s" % line_out_speed) if peeling else ("Gulung Aktif" if reel_in_rate > 0.15 else "Tahan Senar")
+		draw_string(font, Vector2(42, 15), dir_str, HORIZONTAL_ALIGNMENT_LEFT, 126, 11, dir_col)
+		draw_string(font, Vector2(42, 30), sub_str, HORIZONTAL_ALIGNMENT_LEFT, 126, 10, Color(0.76, 0.86, 0.94))
+
+
+# ==============================================================================
+# 10. ANATOMICAL SPECIES VECTOR ARTWORK FOR FISHDEX & HALL OF FAME
+# ==============================================================================
+class FishSilhouetteIcon extends Control:
+	var family: String = "catfish" # catfish | carp | pacu
+	var unlocked: bool = true
+	var has_ribbon: bool = false
+
+	func _init(p_family: String = "catfish", p_unlocked: bool = true, p_ribbon: bool = false, sz: Vector2 = Vector2(76, 48)) -> void:
+		family = p_family
+		unlocked = p_unlocked
+		has_ribbon = p_ribbon
+		custom_minimum_size = sz
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _draw() -> void:
+		var c := size * 0.5
+		var w := size.x * 0.42
+		var h := size.y * 0.36
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0.05, 0.09, 0.13, 0.85), true)
+		var body_col := Color(0.16, 0.20, 0.26)
+		var belly_col := Color(0.20, 0.24, 0.30)
+		if unlocked:
+			if family == "carp":
+				body_col = Color(0.88, 0.54, 0.16)
+				belly_col = Color(0.98, 0.84, 0.42)
+			elif family == "pacu":
+				body_col = Color(0.32, 0.36, 0.40)
+				belly_col = Color(0.88, 0.30, 0.22)
+			else:
+				body_col = Color(0.28, 0.32, 0.28)
+				belly_col = Color(0.68, 0.66, 0.58)
+
+		if family == "carp" or family == "pacu":
+			var hh := h * (1.18 if family == "pacu" else 0.92)
+			# Forked tail
+			draw_colored_polygon(PackedVector2Array([
+				c + Vector2(w * 0.52, 0),
+				c + Vector2(w * 0.96, -hh * 0.85),
+				c + Vector2(w * 0.76, 0),
+				c + Vector2(w * 0.96, hh * 0.85),
+			]), body_col.darkened(0.15))
+			# Dorsal hump body
+			draw_colored_polygon(PackedVector2Array([
+				c + Vector2(-w * 0.86, 0),
+				c + Vector2(-w * 0.35, -hh * 0.95),
+				c + Vector2(w * 0.22, -hh * 0.80),
+				c + Vector2(w * 0.62, 0),
+				c + Vector2(w * 0.18, hh * 0.82),
+				c + Vector2(-w * 0.42, hh * 0.76),
+			]), body_col)
+			draw_colored_polygon(PackedVector2Array([
+				c + Vector2(-w * 0.78, hh * 0.08),
+				c + Vector2(w * 0.46, hh * 0.08),
+				c + Vector2(w * 0.18, hh * 0.80),
+				c + Vector2(-w * 0.42, hh * 0.74),
+			]), belly_col)
+		else:
+			# Clarias Lele / Patin: sleek torpedo + paddle tail + ribbon dorsal + barbels!
+			draw_circle(c + Vector2(w * 0.76, 0), h * 0.48, body_col.darkened(0.15))
+			draw_colored_polygon(PackedVector2Array([
+				c + Vector2(-w * 0.32, -h * 0.52),
+				c + Vector2(w * 0.62, -h * 0.62),
+				c + Vector2(w * 0.66, -h * 0.28),
+				c + Vector2(-w * 0.32, -h * 0.28),
+			]), body_col.lightened(0.12))
+			draw_colored_polygon(PackedVector2Array([
+				c + Vector2(-w * 0.88, 0),
+				c + Vector2(-w * 0.54, -h * 0.52),
+				c + Vector2(w * 0.64, -h * 0.34),
+				c + Vector2(w * 0.72, 0),
+				c + Vector2(w * 0.58, h * 0.40),
+				c + Vector2(-w * 0.52, h * 0.52),
+			]), body_col)
+			draw_line(c + Vector2(-w * 0.86, 1), c + Vector2(-w * 1.04, -h * 0.45), body_col.lightened(0.25), 1.6, true)
+			draw_line(c + Vector2(-w * 0.86, 2), c + Vector2(-w * 1.06, h * 0.48), body_col.lightened(0.25), 1.6, true)
+
+		if unlocked:
+			draw_circle(c + Vector2(-w * 0.62, -h * 0.14), 2.3, Color(0.98, 0.86, 0.28))
+			draw_circle(c + Vector2(-w * 0.62, -h * 0.14), 1.1, Color(0.05, 0.05, 0.06))
+			if has_ribbon:
+				draw_line(c + Vector2(-w * 0.12, -h * 0.72), c + Vector2(-w * 0.02, -h * 1.12), Color(0.95, 0.16, 0.18), 2.8, true)
+				draw_circle(c + Vector2(-w * 0.08, -h * 0.76), 2.2, Color(1.0, 0.84, 0.22))
+		else:
+			var font := ThemeDB.fallback_font
+			draw_string(font, Vector2(0, c.y + 5), "?", HORIZONTAL_ALIGNMENT_CENTER, size.x, 16, Color(0.68, 0.78, 0.88, 0.75))

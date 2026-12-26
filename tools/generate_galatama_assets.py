@@ -159,7 +159,10 @@ def build_angler_humanoid():
     print_node = jersey.node_tree.nodes.new("ShaderNodeTexImage")
     print_node.image = bpy.data.images.load(os.path.join(os.path.dirname(__file__), "jersey.png"))
     jersey.node_tree.links.new(print_node.outputs["Color"], jersey.node_tree.nodes.get("Principled BSDF").inputs["Base Color"])
-    all_mats.extend([jersey, make_mat("Mat_Ear",(.25,.084,.045),roughness=.8)])
+    mat_ear = make_mat("Mat_Ear", (0.25, 0.084, 0.045), roughness=0.8)
+    mat_lip = make_mat("Mat_Lip", (0.46, 0.21, 0.17), roughness=0.46)
+    mat_sole = make_mat("Mat_ShoeSole", (0.86, 0.86, 0.84), roughness=0.72)
+    all_mats.extend([jersey, mat_ear, mat_lip, mat_sole])
 
     # Create Armature
     arm_data = bpy.data.armatures.new("AnglerArmature")
@@ -277,28 +280,40 @@ def build_angler_humanoid():
                           (1.489,0,-.003,.067,.067),(1.54,0,-.014,.060,.066),
                           (1.576,0,-.02,.064,.071)],0))
     def face_planes(v,t):
-        if v.y < -.05:
-            sockets = math.exp(-((abs(v.x)-.034)/.022)**2 - ((v.z-1.638)/.012)**2)
-            v.y += sockets*.006 - .008*math.cos(t)**2
+        if v.y < -.045:
+            # Defined eye sockets, brow ridge, zygomatic cheekbones & subtle jawline plane
+            sockets = math.exp(-((abs(v.x)-.033)/.020)**2 - ((v.z-1.637)/.011)**2)
+            brow = math.exp(-((abs(v.x)-.028)/.030)**2 - ((v.z-1.654)/.009)**2)
+            cheeks = math.exp(-((abs(v.x)-.054)/.024)**2 - ((v.z-1.608)/.018)**2)
+            philtrum = math.exp(-(v.x/.007)**2 - ((v.z-1.578)/.009)**2)
+            v.y += sockets*.0075 - brow*.0045 - cheeks*.0048 + philtrum*.0022 - .0075*math.cos(t)**2
     head_section([(1.501,-.086,.024,.019),(1.508,-.077,.043,.037),
                   (1.528,-.044,.061,.071),(1.55,-.028,.071,.085),
                   (1.577,-.020,.076,.093),(1.602,-.018,.082,.100),
                   (1.626,-.016,.083,.100),(1.64,-.015,.081,.099),
                   (1.653,-.015,.082,.103),(1.68,-.012,.084,.104),
                   (1.713,-.006,.079,.093),(1.742,0,.060,.07),(1.756,0,.022,.03)],0,face_planes)
-    head_section([(1.59,-.114,.013,.01),(1.599,-.122,.016,.017),
-                  (1.609,-.122,.011,.019),(1.644,-.112,.008,.008)],0)
-    record("Head",add_part_sphere(bm,(0,-.113,1.565),(.023,.003,.002),mat_idx=1))
+    # Sculpted nose bridge, tip & subtle alar wings
+    head_section([(1.592,-.113,.014,.010),(1.600,-.123,.015,.016),
+                  (1.610,-.122,.011,.018),(1.632,-.115,.0085,.011),(1.646,-.110,.008,.008)],0)
+    # Natural contoured upper & lower lips (replacing flat dark line)
+    record("Head",add_part_sphere(bm,(0,-.111,1.568),(.022,.007,.0042),segments=14,ring_count=8,mat_idx=12))
+    record("Head",add_part_sphere(bm,(0,-.110,1.562),(.019,.007,.0048),segments=14,ring_count=8,mat_idx=12))
     for side in (-1,1):
         def detail(pos,scale,mat):
             record("Head",add_part_sphere(bm,(side*pos[0],pos[1],pos[2]),scale,mat_idx=mat))
-        detail((.034,-.103,1.636),(.014,.006,.005),6)
-        detail((.034,-.109,1.636),(.005,.002,.005),7)
-        detail((.036,-.111,1.651),(.021,.004,.004),1)
+        # Sclera, dark iris/pupil, subtle upper eyelid fold, sculpted brow, nostril & ear helix
+        detail((.033,-.103,1.636),(.0135,.0065,.0055),6)
+        detail((.033,-.109,1.636),(.0055,.0025,.0052),7)
+        detail((.033,-.104,1.641),(.015,.0075,.0032),0)
+        detail((.035,-.111,1.652),(.021,.0042,.0038),1)
+        detail((.009,-.118,1.597),(.006,.0055,.005),0)
         detail((.084,-.002,1.603),(.012,.018,.032),0)
         detail((.094,-.004,1.604),(.003,.010,.018),11)
         detail((.093,-.010,1.601),(.004,.005,.009),0)
         detail((.085,.006,1.618),(.011,.012,.019),0)
+        # Natural sideburn taper in front of ears
+        record("Head",add_part_Limb(bm,(side*.082,-.018,1.645),(side*.081,-.022,1.595),.006,.003,segments=6,mat_idx=1))
 
     def hairline(v,t):
         fade = max(0,(1.657-v.z)/.125)
@@ -334,24 +349,34 @@ def build_angler_humanoid():
         if side == "L":
             arm("ForeArm",[(.917,.358,-.056,.034,.03),(.945,.354,-.05,.035,.031)],8)
             record("ForeArm.L",add_part_Limb(bm,(.38,-.054,.932),(.395,-.054,.932),.02,.02,segments=16,mat_idx=8))
-        # Palm, Fingers & Thumb
-        record(f"Hand.{side}", add_part_sphere(bm, (sgn*.365,-.095,.874), (.027,.047,.033), mat_idx=0))
+        # Sculpted Palm, Knuckle Bridge, Articulated 3-Joint Fingers & Opposable Thumb
+        record(f"Hand.{side}", add_part_sphere(bm, (sgn*.365,-.094,.874), (.027,.048,.033), segments=14, ring_count=10, mat_idx=0))
+        record(f"Hand.{side}", add_part_sphere(bm, (sgn*.367,-.118,.874), (.022,.016,.028), segments=10, ring_count=8, mat_idx=0))
         for digit in range(4):
-            z = .889 - .014 * digit
-            reach = .153 - .004 * abs(digit-1)
-            record(f"Hand.{side}", add_part_Limb(bm,(sgn*.37,-.112,z),(sgn*.362,-reach,z),.009,.008,mat_idx=0))
-            record(f"Hand.{side}", add_part_Limb(bm,(sgn*.362,-reach,z),(sgn*.34,-reach+.006,z-.003),.008,.006,mat_idx=0))
-        record(f"Hand.{side}", add_part_Limb(bm, (sgn * 0.350, -0.085, 0.895), (sgn * 0.335, -0.125, 0.905), 0.015, 0.012, segments=6, mat_idx=0))
+            z = .892 - .0145 * digit
+            reach = .152 - .005 * abs(digit-1)
+            r_base = .0088 - .0006 * digit
+            # Proximal -> Middle -> Distal phalanges curling smoothly into a grip
+            p0 = (sgn*.370, -.112, z)
+            p1 = (sgn*.366, -(reach - .010), z + .001)
+            p2 = (sgn*.352, -reach, z - .002)
+            p3 = (sgn*.338, -(reach - .011), z - .004)
+            record(f"Hand.{side}", add_part_Limb(bm, p0, p1, r_base, r_base * 0.90, segments=8, mat_idx=0))
+            record(f"Hand.{side}", add_part_Limb(bm, p1, p2, r_base * 0.88, r_base * 0.78, segments=8, mat_idx=0))
+            record(f"Hand.{side}", add_part_Limb(bm, p2, p3, r_base * 0.76, r_base * 0.62, segments=8, mat_idx=0))
+        # Opposable 2-segment Thumb wrapping across the top of the grip
+        record(f"Hand.{side}", add_part_Limb(bm, (sgn * 0.352, -0.084, 0.892), (sgn * 0.340, -0.114, 0.904), 0.0135, 0.0105, segments=8, mat_idx=0))
+        record(f"Hand.{side}", add_part_Limb(bm, (sgn * 0.340, -0.114, 0.904), (sgn * 0.332, -0.132, 0.898), 0.0102, 0.0082, segments=8, mat_idx=0))
 
-    # Right & Left Legs + Outdoor Sandals/Sneakers
+    # Right & Left Legs + Detailed Outdoor Fishing Sneakers (Midsole + Upper + Heel Counter)
     for side, sgn in (("R", -1.0), ("L", 1.0)):
-        record(f"UpperLeg.{side}", add_part_Limb(bm, (sgn * 0.10, 0.0, 0.92), (sgn * 0.10, 0.0, 0.50), 0.088, 0.068, segments=12, mat_idx=4))
-        record(f"LowerLeg.{side}", add_part_sphere(bm, (sgn * 0.10, -0.01, 0.50), (0.068, 0.068, 0.068), mat_idx=4))
-        record(f"LowerLeg.{side}", add_part_Limb(bm, (sgn * 0.10, 0.0, 0.50), (sgn * 0.10, 0.0, 0.12), 0.066, 0.050, segments=12, mat_idx=4))
+        record(f"UpperLeg.{side}", add_part_Limb(bm, (sgn * 0.10, 0.0, 0.92), (sgn * 0.10, 0.0, 0.50), 0.089, 0.068, segments=14, mat_idx=4))
+        record(f"LowerLeg.{side}", add_part_sphere(bm, (sgn * 0.10, -0.012, 0.50), (0.069, 0.069, 0.069), segments=12, ring_count=8, mat_idx=4))
+        record(f"LowerLeg.{side}", add_part_Limb(bm, (sgn * 0.10, 0.0, 0.50), (sgn * 0.10, 0.0, 0.12), 0.066, 0.050, segments=14, mat_idx=4))
         record(f"LowerLeg.{side}", add_part_Limb(bm, (sgn * 0.10, 0.0, 0.12), (sgn * 0.10, 0.0, 0.08), 0.044, 0.042, segments=10, mat_idx=0))
-        # Realistic outdoor shoe/sandal sole + strap upper
-        record(f"Foot.{side}", add_part_box(bm, (sgn * 0.10, -0.055, 0.025), (0.092, 0.22, 0.042), mat_idx=5))
-        record(f"Foot.{side}", add_part_box(bm, (sgn * 0.10, -0.040, 0.062), (0.086, 0.14, 0.045), mat_idx=3))
+        record(f"Foot.{side}", add_part_box(bm, (sgn * 0.10, -0.058, 0.018), (0.095, 0.232, 0.028), mat_idx=13))
+        record(f"Foot.{side}", add_part_sphere(bm, (sgn * 0.10, -0.058, 0.050), (0.046, 0.108, 0.036), segments=14, ring_count=8, mat_idx=5))
+        record(f"Foot.{side}", add_part_box(bm, (sgn * 0.10, -0.045, 0.068), (0.084, 0.120, 0.022), mat_idx=3))
 
     # Pre-assign vertex indices before converting bmesh
     bm.verts.index_update()
@@ -393,7 +418,7 @@ def build_angler_humanoid():
             panels(v,t)
             points.append(v)
         for start,end in zip(points,points[1:]):
-            add_part_Limb(bm_cap,start,end,.001,.001,segments=5,mat_idx=12)
+            add_part_Limb(bm_cap,start,end,.001,.001,segments=5,mat_idx=14)
     # Curved sandwich visor with a red edge.
     previous = None
     for i in range(29):
@@ -409,7 +434,7 @@ def build_angler_humanoid():
                 f.material_index = 3 if k==1 else 8
                 f.smooth = k!=1
         previous = row
-    add_part_box(bm_cap,(0,.105,1.666),(.073,.005,.014),mat_idx=12)
+    add_part_box(bm_cap,(0,.105,1.666),(.073,.005,.014),mat_idx=14)
     add_part_box(bm_cap,(.024,.109,1.666),(.012,.004,.015),mat_idx=5)
     for i in range(5):
         add_part_sphere(bm_cap,(-.02+.007*i,.108,1.666),(.002,.002,.002),segments=6,ring_count=4,mat_idx=1)
@@ -646,40 +671,64 @@ def _author_humanoid_animations(arm_obj):
     _key_pose(arm_obj, 30, p_bo, seated_hips)
     _push_action_to_nla(arm_obj, "bobber_observation", 30)
 
-    # 11. hook_setting (sharp upward strike sweep - SENTAK KAIL!)
+    # 11. hook_setting (sharp upward strike sweep with anticipation & dampened whip follow-through - SENTAK KAIL!)
     _new_action(arm_obj, "hook_setting")
-    _key_pose(arm_obj, 1, p_bo, seated_hips)
-    p_hs = dict(seated_legs)
-    p_hs.update({
-        "Spine": (-8, 0, -4),
-        "Chest": (-12, 0, -6),
-        "Head": (8, 0, 4),
-        "UpperArm.R": (72, 0, 22),
-        "ForeArm.R": (34, -8, 13),
-        "Hand.R": (-16, 6, -32),
-        "UpperArm.L": (70, 0, -28),
-        "ForeArm.L": (38, 10, -19),
+    p_hs_ant = dict(p_bo)
+    p_hs_ant["Spine"] = (13, 0, 2)
+    p_hs_ant["UpperArm.R"] = (42, 0, 24)
+    p_hs_peak = dict(seated_legs)
+    p_hs_peak.update({
+        "Spine": (-11, 0, -5),
+        "Chest": (-15, 0, -7),
+        "Head": (10, 0, 5),
+        "UpperArm.R": (80, 0, 20),
+        "ForeArm.R": (30, -8, 12),
+        "Hand.R": (-20, 6, -30),
+        "UpperArm.L": (78, 0, -26),
+        "ForeArm.L": (34, 10, -18),
     })
-    _key_pose(arm_obj, 6, p_hs, seated_hips)
-    _key_pose(arm_obj, 18, p_hs, seated_hips)
+    p_hs = p_hs_peak
+    p_hs_settle = dict(p_hs_peak)
+    p_hs_settle["Spine"] = (-7, 0, -3)
+    p_hs_settle["Chest"] = (-10, 0, -4)
+    p_hs_settle["UpperArm.R"] = (70, 0, 22)
+    p_hs_settle["UpperArm.L"] = (68, 0, -28)
+    _key_pose(arm_obj, 1, p_bo, seated_hips)
+    _key_pose(arm_obj, 3, p_hs_ant, seated_hips)
+    _key_pose(arm_obj, 8, p_hs_peak, seated_hips)
+    _key_pose(arm_obj, 13, p_hs_settle, seated_hips)
+    _key_pose(arm_obj, 18, p_hs_settle, seated_hips)
     _push_action_to_nla(arm_obj, "hook_setting", 18)
 
-    # 12. fish_fight (two-handed pumping rod upward/forward against fighting fish)
+    # 12. fish_fight (dynamic two-handed rhythmic rod pumping & torso bracing against live fish)
     _new_action(arm_obj, "fish_fight")
     p_ff1 = dict(seated_legs)
     p_ff1.update({
-        "Spine": (-5, 0, -3),
-        "Chest": (-8, 0, -4),
-        "UpperArm.R": (60, 0, 23),
+        "Spine": (-7, 0, -4),
+        "Chest": (-10, 0, -5),
+        "Head": (5, 0, 3),
+        "UpperArm.R": (64, 0, 22),
         "ForeArm.R": (34, -8, 14),
-        "Hand.R": (-12, 6, -33),
-        "UpperArm.L": (58, 0, -29),
+        "Hand.R": (-14, 6, -32),
+        "UpperArm.L": (62, 0, -28),
         "ForeArm.L": (38, 10, -20),
+    })
+    p_ff_mid = dict(seated_legs)
+    p_ff_mid.update({
+        "Spine": (-1, 0, 2),
+        "Chest": (-2, 0, 3),
+        "Head": (-2, 0, -3),
+        "UpperArm.R": (56, 0, 25),
+        "ForeArm.R": (36, -6, 15),
+        "Hand.R": (-9, 6, -33),
+        "UpperArm.L": (52, 0, -33),
+        "ForeArm.L": (40, 11, -20),
     })
     p_ff2 = dict(seated_legs)
     p_ff2.update({
-        "Spine": (5, 0, 2),
-        "Chest": (4, 0, 0),
+        "Spine": (6, 0, 2),
+        "Chest": (5, 0, 0),
+        "Head": (-4, 0, 2),
         "UpperArm.R": (48, 0, 24),
         "ForeArm.R": (32, -8, 14),
         "Hand.R": (-6, 6, -34),
@@ -687,7 +736,9 @@ def _author_humanoid_animations(arm_obj):
         "ForeArm.L": (42, 12, -20),
     })
     _key_pose(arm_obj, 1, p_ff1, seated_hips)
-    _key_pose(arm_obj, 14, p_ff2, seated_hips)
+    _key_pose(arm_obj, 8, p_ff_mid, seated_hips)
+    _key_pose(arm_obj, 15, p_ff2, seated_hips)
+    _key_pose(arm_obj, 22, p_ff_mid, seated_hips)
     _key_pose(arm_obj, 28, p_ff1, seated_hips)
     # Diagnostic verification in Blender pose space before pushing to NLA
     bpy.context.scene.frame_set(1)
@@ -698,6 +749,50 @@ def _author_humanoid_animations(arm_obj):
     rg_t = arm_obj.pose.bones["RodGrip"].tail
     print(f"[RIG_VERIFY fish_fight f1] Hand.R={tuple(round(v,3) for v in hr)} Hand.L={tuple(round(v,3) for v in hl)} dist={round((hr-hl).length,3)}m RodDir={tuple(round(v,3) for v in (rg_t-rg_h).normalized())}")
     _push_action_to_nla(arm_obj, "fish_fight", 28)
+
+    # 12B. rod_pump_lift (high powerful rod lift to pry Babon Lele out of bottom mud!)
+    _new_action(arm_obj, "rod_pump_lift")
+    p_pump1 = dict(seated_legs)
+    p_pump1.update({
+        "Spine": (-13, 0, -4),
+        "Chest": (-15, 0, -6),
+        "Head": (10, 0, 4),
+        "UpperArm.R": (82, 0, 20),
+        "ForeArm.R": (32, -8, 12),
+        "Hand.R": (-18, 6, -30),
+        "UpperArm.L": (80, 0, -25),
+        "ForeArm.L": (36, 10, -18),
+    })
+    p_pump2 = dict(p_pump1)
+    p_pump2["Spine"] = (-10, 0, -2)
+    p_pump2["UpperArm.R"] = (77, 0, 21)
+    p_pump2["UpperArm.L"] = (75, 0, -26)
+    _key_pose(arm_obj, 1, p_pump1, seated_hips)
+    _key_pose(arm_obj, 10, p_pump2, seated_hips)
+    _key_pose(arm_obj, 20, p_pump1, seated_hips)
+    _push_action_to_nla(arm_obj, "rod_pump_lift", 20)
+
+    # 12C. line_pay_out (Ulur Senar: braced rod stance with left hand feathering off crank while drag screams!)
+    _new_action(arm_obj, "line_pay_out")
+    p_ulur1 = dict(seated_legs)
+    p_ulur1.update({
+        "Spine": (-6, 0, -3),
+        "Chest": (-8, 0, -4),
+        "Head": (4, 0, 3),
+        "UpperArm.R": (62, 0, 22),
+        "ForeArm.R": (35, -8, 14),
+        "Hand.R": (-12, 6, -32),
+        "UpperArm.L": (48, 0, -22),
+        "ForeArm.L": (28, 6, -12),
+        "Hand.L": (-10, 0, 12),
+    })
+    p_ulur2 = dict(p_ulur1)
+    p_ulur2["UpperArm.R"] = (65, 0, 23)
+    p_ulur2["Chest"] = (-10, 0, -2)
+    _key_pose(arm_obj, 1, p_ulur1, seated_hips)
+    _key_pose(arm_obj, 9, p_ulur2, seated_hips)
+    _key_pose(arm_obj, 18, p_ulur1, seated_hips)
+    _push_action_to_nla(arm_obj, "line_pay_out", 18)
 
     # 13. reeling (left hand cranks spinning reel in fast loop while right braces rod)
     _new_action(arm_obj, "reeling")
@@ -812,19 +907,22 @@ def _author_humanoid_animations(arm_obj):
 
 
 # ==============================================================================
-# 2. FLEXIBLE 5-BONE SPINNING ROD + SPINNING REEL + CERAMIC GUIDES
+# 2. FLEXIBLE 5-BONE SPINNING ROD + ANIMATED MECHANICAL REEL (CRANK, ROTOR, SPOOL) + CERAMIC GUIDES
 # ==============================================================================
 def build_fishing_rod_spinning():
     reset_scene()
 
-    mat_eva = make_mat("Mat_EVAGrip", (0.11, 0.11, 0.12), roughness=0.85)
-    mat_carbon = make_mat("Mat_CarbonBlank", (0.14, 0.16, 0.18), roughness=0.32, metallic=0.35)
-    mat_gold = make_mat("Mat_AnodizedGold", (0.88, 0.68, 0.18), roughness=0.28, metallic=0.88)
-    mat_chrome = make_mat("Mat_ChromeSteel", (0.82, 0.85, 0.88), roughness=0.22, metallic=0.92)
-    mat_tip = make_mat("Mat_HiVisRodTip", (0.96, 0.28, 0.12), roughness=0.40)
-    mats = [mat_eva, mat_carbon, mat_gold, mat_chrome, mat_tip]
+    mat_eva = make_mat("Mat_EVAGrip", (0.10, 0.105, 0.12), roughness=0.82)
+    mat_carbon = make_mat("Mat_CarbonBlank", (0.11, 0.13, 0.15), roughness=0.26, metallic=0.42)
+    mat_gold = make_mat("Mat_AnodizedGold", (0.90, 0.69, 0.18), roughness=0.22, metallic=0.92)
+    mat_chrome = make_mat("Mat_ChromeSteel", (0.84, 0.87, 0.90), roughness=0.18, metallic=0.94)
+    mat_tip = make_mat("Mat_HiVisRodTip", (0.98, 0.30, 0.12), roughness=0.34)
+    mat_gunmetal = make_mat("Mat_ReelGunmetal", (0.16, 0.18, 0.22), roughness=0.24, metallic=0.82)
+    mat_ceramic = make_mat("Mat_CeramicSiC", (0.04, 0.045, 0.055), roughness=0.10, metallic=0.30)
+    mat_braid = make_mat("Mat_SpoolBraid", (0.20, 0.64, 0.56), roughness=0.42, metallic=0.12)
+    mats = [mat_eva, mat_carbon, mat_gold, mat_chrome, mat_tip, mat_gunmetal, mat_ceramic, mat_braid]
 
-    # Rod extends along -Y (so in Godot +Z forward from grip origin (0,0,0) to tip at 2.10m!)
+    # Rod extends along -Y (so in Godot +Z forward from grip origin (0,0,0) to tip at 2.15m!)
     arm_data = bpy.data.armatures.new("RodArmature")
     arm_obj = bpy.data.objects.new("SpinningRodRig", arm_data)
     bpy.context.collection.objects.link(arm_obj)
@@ -841,10 +939,22 @@ def build_fishing_rod_spinning():
         if i > 0:
             b.parent = eb[bnames[i - 1]]
             b.use_connect = True
+
+    # Individually animated spinning reel mechanism bones (Crank, Rotor + Bail, Oscillating Spool)
     crank = eb.new("ReelCrank")
-    crank.head = (0.022, 0.005, -0.075)
-    crank.tail = (0.072, 0.005, -0.075)
+    crank.head = Vector((0.022, 0.005, -0.075))
+    crank.tail = Vector((0.072, 0.005, -0.075))
     crank.parent = eb["RodBase"]
+
+    rotor = eb.new("ReelRotor")
+    rotor.head = Vector((0.0, -0.026, -0.073))
+    rotor.tail = Vector((0.0, -0.078, -0.070))
+    rotor.parent = eb["RodBase"]
+
+    spool = eb.new("ReelSpool")
+    spool.head = Vector((0.0, -0.044, -0.072))
+    spool.tail = Vector((0.0, -0.106, -0.068))
+    spool.parent = eb["RodBase"]
     bpy.ops.object.mode_set(mode="OBJECT")
 
     bm = bmesh.new()
@@ -853,38 +963,65 @@ def build_fishing_rod_spinning():
     def rec(bn, verts):
         vgroups.setdefault(bn, []).extend(verts)
 
-    # Rear butt EVA grip + Reel Seat + Foregrip (on RodBase)
-    rec("RodBase", add_part_Limb(bm, (0, 0.34, 0), (0, 0.16, 0), 0.019, 0.016, segments=12, mat_idx=0))
-    rec("RodBase", add_part_Limb(bm, (0, 0.16, 0), (0, 0.05, 0), 0.011, 0.011, segments=10, mat_idx=1))
-    rec("RodBase", add_part_Limb(bm, (0, 0.05, 0), (0, -0.10, 0), 0.018, 0.017, segments=12, mat_idx=2))
-    rec("RodBase", add_part_Limb(bm, (0, -0.10, 0), (0, -0.26, 0), 0.017, 0.013, segments=12, mat_idx=0))
+    # Rear butt cap + Sculpted split EVA grip + Gold winding checks + Screw-down Reel Seat + Tapered Foregrip
+    rec("RodBase", add_part_Limb(bm, (0, 0.36, 0), (0, 0.335, 0), 0.020, 0.021, segments=14, mat_idx=2))
+    rec("RodBase", add_part_Limb(bm, (0, 0.335, 0), (0, 0.16, 0), 0.0195, 0.0155, segments=14, mat_idx=0))
+    rec("RodBase", add_part_Limb(bm, (0, 0.16, 0), (0, 0.055, 0), 0.011, 0.011, segments=12, mat_idx=1))
+    rec("RodBase", add_part_Limb(bm, (0, 0.06, 0), (0, 0.045, 0), 0.0175, 0.0185, segments=14, mat_idx=2))
+    rec("RodBase", add_part_Limb(bm, (0, 0.045, 0), (0, -0.095, 0), 0.018, 0.0175, segments=14, mat_idx=5))
+    rec("RodBase", add_part_Limb(bm, (0, -0.095, 0), (0, -0.112, 0), 0.0185, 0.0175, segments=14, mat_idx=2))
+    rec("RodBase", add_part_Limb(bm, (0, -0.112, 0), (0, -0.265, 0), 0.017, 0.0125, segments=14, mat_idx=0))
 
-    # Spinning Reel mounted underneath reel seat (-Z in Blender -> -Y below rod in Godot!)
-    rec("RodBase", add_part_Limb(bm, (0, 0.0, 0.0), (0, -0.01, -0.055), 0.008, 0.009, segments=8, mat_idx=3))
-    rec("RodBase", add_part_box(bm, (0, 0.01, -0.075), (0.042, 0.072, 0.046), mat_idx=1))
-    # Angled Spinning Spool (Gold + Chrome lip)
-    rec("RodBase", add_part_Limb(bm, (0, -0.025, -0.072), (0, -0.095, -0.068), 0.028, 0.026, segments=16, mat_idx=2))
-    rec("RodBase", add_part_Limb(bm, (0, -0.095, -0.068), (0, -0.106, -0.067), 0.029, 0.024, segments=16, mat_idx=3))
-    # Bail arm ring + Left crank handle
-    rec("RodBase", add_part_Limb(bm, (-0.034, -0.065, -0.070), (0.034, -0.065, -0.070), 0.003, 0.003, segments=8, mat_idx=3))
-    rec("ReelCrank", add_part_Limb(bm, (0.022, 0.005, -0.075), (0.065, 0.015, -0.095), 0.005, 0.004, segments=8, mat_idx=3))
-    rec("ReelCrank", add_part_box(bm, (0.070, 0.015, -0.100), (0.022, 0.016, 0.030), mat_idx=0))
+    # Machined Spinning Reel Foot, Gear Body & Rear Drag Shield (on RodBase)
+    rec("RodBase", add_part_Limb(bm, (0, -0.004, -0.012), (0, -0.008, -0.056), 0.009, 0.010, segments=10, mat_idx=5))
+    rec("RodBase", add_part_sphere(bm, (0, 0.012, -0.075), (0.024, 0.044, 0.026), segments=14, ring_count=10, mat_idx=5))
+    rec("RodBase", add_part_Limb(bm, (0, 0.048, -0.076), (0, 0.058, -0.076), 0.016, 0.011, segments=12, mat_idx=2))
 
-    # Tapered Carbon Blank Segments + 6 Line Guides
-    radii = [0.011, 0.0085, 0.0062, 0.0042, 0.0026, 0.0016]
+    # Individually Animated Rotor Cup + Twin Arms + Stainless Bail Wire + Gold Line Roller (on ReelRotor)
+    rec("ReelRotor", add_part_Limb(bm, (0, -0.022, -0.073), (0, -0.042, -0.072), 0.032, 0.035, segments=18, mat_idx=5))
+    for rx in (-0.034, 0.034):
+        rec("ReelRotor", add_part_Limb(bm, (rx * 0.90, -0.036, -0.072), (rx, -0.088, -0.069), 0.0065, 0.0055, segments=8, mat_idx=5))
+        rec("ReelRotor", add_part_sphere(bm, (rx, -0.090, -0.069), (0.007, 0.008, 0.008), segments=8, ring_count=6, mat_idx=2))
+    # Arched Stainless Bail Wire over top of spool
+    bail_pts = [
+        (-0.034, -0.090, -0.069),
+        (-0.028, -0.096, -0.040),
+        (0.0,    -0.098, -0.032),
+        (0.028,  -0.096, -0.040),
+        (0.034,  -0.090, -0.069),
+    ]
+    for bi in range(len(bail_pts) - 1):
+        rec("ReelRotor", add_part_Limb(bm, bail_pts[bi], bail_pts[bi + 1], 0.0024, 0.0024, segments=8, mat_idx=3))
+
+    # Individually Animated Ported Spool + Braided Line Core + Chrome Lip + Front Drag Knob (on ReelSpool)
+    rec("ReelSpool", add_part_Limb(bm, (0, -0.038, -0.072), (0, -0.048, -0.0715), 0.029, 0.028, segments=18, mat_idx=2))
+    rec("ReelSpool", add_part_Limb(bm, (0, -0.048, -0.0715), (0, -0.092, -0.0685), 0.0265, 0.0255, segments=18, mat_idx=7))
+    rec("ReelSpool", add_part_Limb(bm, (0, -0.092, -0.0685), (0, -0.104, -0.0675), 0.0295, 0.0245, segments=18, mat_idx=3))
+    rec("ReelSpool", add_part_Limb(bm, (0, -0.104, -0.0675), (0, -0.114, -0.067), 0.015, 0.012, segments=12, mat_idx=5))
+
+    # Individually Animated Machined Crank Arm + EVA Power Knob (on ReelCrank)
+    rec("ReelCrank", add_part_Limb(bm, (0.022, 0.005, -0.075), (0.044, 0.008, -0.082), 0.006, 0.005, segments=8, mat_idx=3))
+    rec("ReelCrank", add_part_Limb(bm, (0.044, 0.008, -0.082), (0.066, 0.015, -0.098), 0.0055, 0.0045, segments=8, mat_idx=2))
+    rec("ReelCrank", add_part_Limb(bm, (0.064, 0.015, -0.098), (0.082, 0.016, -0.102), 0.0115, 0.0125, segments=12, mat_idx=0))
+    rec("ReelCrank", add_part_Limb(bm, (0.082, 0.016, -0.102), (0.086, 0.016, -0.103), 0.010, 0.008, segments=10, mat_idx=2))
+
+    # Tapered Carbon Blank Segments + Gold Thread Wraps + 6 Double-Footed Ceramic SiC Line Guides
+    radii = [0.0112, 0.0086, 0.0064, 0.0044, 0.0028, 0.0016]
     guide_ys = [-0.42, -0.82, -1.18, -1.52, -1.84, -2.13]
-    guide_rs = [0.018, 0.013, 0.010, 0.008, 0.006, 0.005]
+    guide_rs = [0.018, 0.0135, 0.0105, 0.0082, 0.0062, 0.0050]
     guide_bones = ["RodBase", "RodSeg1", "RodSeg2", "RodSeg3", "RodSeg3", "RodTip"]
 
     for i, bn in enumerate(bnames):
         mat_i = 4 if i == len(bnames) - 1 else 1
-        rec(bn, add_part_Limb(bm, (0, stops[i] if i > 0 else -0.26, 0), (0, stops[i + 1], 0), radii[i], radii[i + 1], segments=10, mat_idx=mat_i))
-        rec(bn, add_part_Limb(bm, (0, stops[i + 1] + 0.02, 0), (0, stops[i + 1], 0), radii[i + 1] * 1.18, radii[i + 1] * 1.18, segments=10, mat_idx=2))
+        rec(bn, add_part_Limb(bm, (0, stops[i] if i > 0 else -0.265, 0), (0, stops[i + 1], 0), radii[i], radii[i + 1], segments=12, mat_idx=mat_i))
+        rec(bn, add_part_Limb(bm, (0, stops[i + 1] + 0.022, 0), (0, stops[i + 1], 0), radii[i + 1] * 1.22, radii[i + 1] * 1.22, segments=12, mat_idx=2))
 
     for gy, gr, gbn in zip(guide_ys, guide_rs, guide_bones):
-        # Stem + Guide Ring eyelet underneath blank
-        rec(gbn, add_part_Limb(bm, (0, gy, -0.002), (0, gy - 0.01, -gr - 0.006), 0.002, 0.0018, segments=6, mat_idx=3))
-        rec(gbn, add_part_Limb(bm, (0, gy - 0.014, -gr - 0.008), (0, gy - 0.006, -gr - 0.008), gr, gr, segments=12, mat_idx=3))
+        # Twin frame legs + Chrome outer ring + Dark SiC ceramic inner ring
+        rec(gbn, add_part_Limb(bm, (0, gy + 0.012, -0.003), (0, gy - 0.008, -gr - 0.006), 0.0018, 0.0016, segments=6, mat_idx=3))
+        rec(gbn, add_part_Limb(bm, (0, gy - 0.020, -0.003), (0, gy - 0.012, -gr - 0.006), 0.0016, 0.0015, segments=6, mat_idx=3))
+        rec(gbn, add_part_Limb(bm, (0, gy - 0.014, -gr - 0.008), (0, gy - 0.006, -gr - 0.008), gr, gr, segments=14, mat_idx=3))
+        rec(gbn, add_part_Limb(bm, (0, gy - 0.013, -gr - 0.008), (0, gy - 0.007, -gr - 0.008), gr * 0.78, gr * 0.78, segments=12, mat_idx=6))
 
     bm.verts.ensure_lookup_table()
     idx_map = {bn: [v.index for v in vl] for bn, vl in vgroups.items()}
@@ -1007,10 +1144,10 @@ def build_lapak_and_umbrella():
 
     station = finalize_mesh("GalatamaLapak", bm, mats)
     edge = station.modifiers.new("Rounded plastic edges", "BEVEL")
-    edge.width = .009
-    edge.segments = 3
+    edge.width = .008
+    edge.segments = 1
     edge.limit_method = "ANGLE"
-    edge.angle_limit = .86
+    edge.angle_limit = .92
     bpy.context.view_layer.objects.active = station
     bpy.ops.object.modifier_apply(modifier=edge.name)
     export_glb("lapak_station.glb")
@@ -1199,23 +1336,21 @@ def build_indonesian_venue_props():
 # 6. DETAILED 6-BONE RIGGED GALATAMA LELE & CARP MODELS (ZERO PRIMITIVE FISH!)
 # ==============================================================================
 def build_galatama_fish_models():
-    # 6A. Authentic Indonesian Galatama Lele (Clarias gariepinus / Lele Sangkuriang & Babon)
-    # Anatomically accurate: broad flattened head, wide fleshy mouth, 8 sensory barbels (sungut),
-    # lateral eyes, sculpted gill opercula, long continuous dorsal & anal fins, pectoral patil fins,
-    # rounded paddle caudal tail, wet glossy mottled catfish skin, and 6-bone spine armature + 4 NLA clips!
+    # 6A. Ultra-Detailed Authentic Indonesian Galatama Lele (Clarias gariepinus / Lele Sangkuriang & Babon)
+    # High-resolution smooth-lofted body with 2-bone blended spine weights, wide mouth lip & cavity,
+    # 8 tapered curved barbels (sungut), glossy golden-ringed eyes + cornea specular, sculpted gill plates,
+    # continuous curved ribbon dorsal & anal fins (zero boxy planks!), fanned pectoral patil fins,
+    # rounded paddle caudal tail, and 5 fluid traveling-wave NLA animations!
     reset_scene()
 
-    m_back = make_mat("Mat_LeleBackWet", (0.12, 0.14, 0.12), roughness=0.14, metallic=0.06)
-    m_mottle = make_mat("Mat_LeleMottleWet", (0.19, 0.21, 0.15), roughness=0.16, metallic=0.04)
-    m_belly = make_mat("Mat_LeleBelly", (0.64, 0.65, 0.60), roughness=0.20)
-    m_lip = make_mat("Mat_LeleMouth", (0.42, 0.32, 0.30), roughness=0.24)
-    m_fin = make_mat("Mat_LeleFin", (0.16, 0.15, 0.13), roughness=0.22)
-    m_barbel = make_mat("Mat_LeleBarbel", (0.14, 0.11, 0.10), roughness=0.25)
-    m_eye_gold = make_mat("Mat_LeleIris", (0.72, 0.58, 0.18), roughness=0.15)
-    m_pupil = make_mat("Mat_LelePupil", (0.03, 0.03, 0.03), roughness=0.10)
-    mats = [m_back, m_mottle, m_belly, m_lip, m_fin, m_barbel, m_eye_gold, m_pupil]
+    m_back = make_mat("Mat_LeleBodyWet", (0.24, 0.25, 0.18), roughness=0.14, metallic=0.06)
+    m_lip = make_mat("Mat_LeleMouth", (0.56, 0.40, 0.37), roughness=0.22)
+    m_fin = make_mat("Mat_LeleFin", (0.28, 0.24, 0.19), roughness=0.20)
+    m_barbel = make_mat("Mat_LeleBarbel", (0.22, 0.17, 0.15), roughness=0.22)
+    m_eye_gold = make_mat("Mat_LeleIris", (0.86, 0.70, 0.24), roughness=0.12, metallic=0.25)
+    m_pupil = make_mat("Mat_LelePupil", (0.03, 0.03, 0.04), roughness=0.06)
+    mats = [m_back, m_lip, m_fin, m_barbel, m_eye_gold, m_pupil]
 
-    # Nose at Y=0 facing -Y (+Z forward in Godot), tail at +Y = 1.00m
     arm_data = bpy.data.armatures.new("LeleArmature")
     arm_obj = bpy.data.objects.new("LeleRig", arm_data)
     bpy.context.collection.objects.link(arm_obj)
@@ -1235,54 +1370,65 @@ def build_galatama_fish_models():
             b.use_connect = True
     bpy.ops.object.mode_set(mode="OBJECT")
 
+    def spine_weights_for_y(y_val, stop_arr, bone_arr):
+        for bi in range(len(bone_arr)):
+            mid_y = 0.5 * (stop_arr[bi] + stop_arr[bi + 1])
+            if bi == 0 and y_val <= mid_y:
+                return [(bone_arr[0], 1.0)]
+            if bi == len(bone_arr) - 1 and y_val >= mid_y:
+                return [(bone_arr[-1], 1.0)]
+            next_mid = 0.5 * (stop_arr[min(bi + 1, len(bone_arr) - 1)] + stop_arr[min(bi + 2, len(bone_arr))])
+            if mid_y <= y_val <= next_mid and bi < len(bone_arr) - 1:
+                u = (y_val - mid_y) / max(0.001, next_mid - mid_y)
+                return [(bone_arr[bi], 1.0 - u), (bone_arr[bi + 1], u)]
+        return [(bone_arr[-1], 1.0)]
+
     bm = bmesh.new()
-    vgroups = {}
+    vweights = {} # vert -> list[(bone_name, weight)]
 
-    def rec(bn, verts):
+    def rec_smooth(verts, y_override=None):
         bm.verts.ensure_lookup_table()
-        vgroups.setdefault(bn, []).extend(verts)
+        for v in verts:
+            yv = v.co.y if y_override is None else y_override
+            vweights[v] = spine_weights_for_y(yv, stops, bnames)
 
-    # Build ONE continuous, seamless 26-ring smooth-lofted anatomical Clarias catfish body (zero sphere seams!)
-    # Cross-section profile (y_pos, half_width_x, half_height_z_top, half_height_z_bot):
-    # Flattened broad head at snout..operculum -> round muscular trunk -> laterally compressed tail peduncle!
+    # 20-section x 28-radial smooth anatomical Clarias catfish loft:
+    # Broad depressed head -> muscular rounded shoulder -> sleek laterally-compressed tail!
     profile = [
-        (-0.025, 0.055, 0.012, 0.010),
-        (0.000,  0.092, 0.024, 0.018),
-        (0.045,  0.114, 0.038, 0.026),
-        (0.105,  0.124, 0.048, 0.034),
-        (0.175,  0.122, 0.056, 0.042),
-        (0.250,  0.112, 0.066, 0.054),
-        (0.340,  0.102, 0.072, 0.060),
-        (0.430,  0.090, 0.072, 0.058),
-        (0.520,  0.076, 0.068, 0.054),
-        (0.610,  0.062, 0.063, 0.050),
-        (0.700,  0.048, 0.057, 0.045),
-        (0.790,  0.034, 0.050, 0.040),
-        (0.865,  0.022, 0.043, 0.034),
-        (0.915,  0.014, 0.036, 0.028),
+        (-0.028, 0.056, 0.011, 0.009, -0.002),
+        (-0.010, 0.084, 0.020, 0.015, -0.001),
+        (0.020,  0.106, 0.032, 0.022,  0.001),
+        (0.060,  0.120, 0.043, 0.030,  0.003),
+        (0.110,  0.128, 0.052, 0.038,  0.004),
+        (0.165,  0.126, 0.060, 0.046,  0.005),
+        (0.225,  0.118, 0.068, 0.055,  0.005),
+        (0.295,  0.108, 0.074, 0.061,  0.004),
+        (0.370,  0.098, 0.076, 0.062,  0.003),
+        (0.450,  0.086, 0.074, 0.059,  0.002),
+        (0.530,  0.073, 0.070, 0.055,  0.001),
+        (0.610,  0.060, 0.065, 0.050,  0.000),
+        (0.690,  0.047, 0.059, 0.045,  0.000),
+        (0.765,  0.035, 0.053, 0.040,  0.000),
+        (0.835,  0.024, 0.046, 0.035,  0.000),
+        (0.895,  0.016, 0.039, 0.030,  0.000),
+        (0.935,  0.011, 0.034, 0.026,  0.000),
     ]
-    ring_segs = 20
+    ring_segs = 28
     rings_verts = []
-    for y_p, wx, h_top, h_bot in profile:
+    for y_p, wx, h_top, h_bot, z_off in profile:
         ring = []
-        # Map Y coordinate to nearest spine bone
-        b_owner = "FishHead" if y_p < 0.20 else (
-            "FishBody1" if y_p < 0.40 else (
-                "FishBody2" if y_p < 0.60 else (
-                    "FishTail1" if y_p < 0.78 else "FishTail2"
-                )
-            )
-        )
         for si in range(ring_segs):
             ang = (si / float(ring_segs)) * math.tau
             ca, sa = math.cos(ang), math.sin(ang)
             hz = h_top if sa >= 0.0 else h_bot
-            v = bm.verts.new((ca * wx, y_p, sa * hz))
+            # Flatten skull roof slightly on head for authentic Clarias look
+            if y_p < 0.17 and sa > 0.25:
+                hz *= 0.90
+            v = bm.verts.new((ca * wx, y_p, z_off + sa * hz))
             ring.append(v)
-            rec(b_owner, [v])
+            rec_smooth([v], y_p)
         rings_verts.append(ring)
 
-    # Stitch smooth quads across all 14 body rings + cap snout & tail base
     for ri in range(len(rings_verts) - 1):
         r0 = rings_verts[ri]
         r1 = rings_verts[ri + 1]
@@ -1290,29 +1436,21 @@ def build_galatama_fish_models():
         for si in range(ring_segs):
             sn = (si + 1) % ring_segs
             ang_mid = ((si + 0.5) / float(ring_segs)) * math.tau
-            sa_m = math.sin(ang_mid)
             f = bm.faces.new((r0[si], r0[sn], r1[sn], r1[si]))
             f.smooth = True
-            # Pale creamy belly underneath, mottled olive flanks, glossy dark slate back!
-            if y_mid < 0.015 and abs(sa_m) < 0.45:
-                f.material_index = 3 # Fleshy mouth lip edge
-            elif sa_m < -0.32:
-                f.material_index = 2 # Creamy belly
-            elif abs(sa_m) < 0.38 and ((ri + si) % 3 == 0):
-                f.material_index = 1 # Mottled wet flank
-            else:
-                f.material_index = 0 # Glossy dark wet back
+            f.material_index = 1 if (y_mid < 0.008 and abs(math.sin(ang_mid)) < 0.42) else 0
 
-    snout_tip = bm.verts.new((0.0, -0.032, 0.001))
-    rec("FishHead", [snout_tip])
+    # Recessed dark mouth cleft at snout tip
+    mouth_in = bm.verts.new((0.0, -0.012, -0.003))
+    rec_smooth([mouth_in], -0.02)
     for si in range(ring_segs):
         sn = (si + 1) % ring_segs
-        f = bm.faces.new((snout_tip, rings_verts[0][sn], rings_verts[0][si]))
+        f = bm.faces.new((mouth_in, rings_verts[0][sn], rings_verts[0][si]))
         f.smooth = True
-        f.material_index = 3
+        f.material_index = 1
 
-    tail_cap = bm.verts.new((0.0, 0.925, 0.0))
-    rec("FishTail2", [tail_cap])
+    tail_cap = bm.verts.new((0.0, 0.945, 0.0))
+    rec_smooth([tail_cap], 0.945)
     last_r = rings_verts[-1]
     for si in range(ring_segs):
         sn = (si + 1) % ring_segs
@@ -1320,77 +1458,106 @@ def build_galatama_fish_models():
         f.smooth = True
         f.material_index = 0
 
-    # Natural Small Lateral Eyes + Sculpted Gill Slits + 8 Curved Sensory Barbels (Sungut Lele)!
+    # Continuous Sculpted Dorsal Ribbon Fin (Y = 0.24 .. 0.91) & Anal Ribbon Fin (Y = 0.48 .. 0.91)
+    def add_ribbon_fin(y_start, y_end, steps, is_dorsal):
+        prev_pair = None
+        for st in range(steps + 1):
+            u = st / float(steps)
+            yp = y_start + (y_end - y_start) * u
+            taper = math.sin(min(1.0, u * 1.12) * math.pi * 0.88)
+            scallop = 1.0 - 0.07 * abs(math.sin(u * steps * math.pi))
+            if is_dorsal:
+                base_z = 0.068 - 0.034 * u
+                tip_z = base_z + (0.044 + 0.012 * u) * max(0.22, taper) * scallop
+            else:
+                base_z = -(0.052 - 0.026 * u)
+                tip_z = base_z - 0.038 * max(0.22, taper) * scallop
+            v_l = bm.verts.new((-0.0028, yp, base_z))
+            v_r = bm.verts.new((0.0028, yp, base_z))
+            v_t = bm.verts.new((0.0, yp + 0.012, tip_z))
+            rec_smooth([v_l, v_r, v_t], yp)
+            if prev_pair is not None:
+                pl, pr, pt = prev_pair
+                for quad in ((pl, v_l, v_t, pt), (v_r, pr, pt, v_t)):
+                    qf = bm.faces.new(quad)
+                    qf.smooth = True
+                    qf.material_index = 2
+            prev_pair = (v_l, v_r, v_t)
+
+    add_ribbon_fin(0.25, 0.91, 16, True)
+    add_ribbon_fin(0.47, 0.91, 12, False)
+
+    # Rounded Fan Paddle Caudal Tail (characteristic rounded Clarias tail with 11 radiating rays!)
+    caudal_base_top = bm.verts.new((0.0, 0.92, 0.030))
+    caudal_base_bot = bm.verts.new((0.0, 0.92, -0.026))
+    caudal_center = bm.verts.new((0.0, 0.925, 0.0))
+    rec_smooth([caudal_base_top, caudal_base_bot, caudal_center], 0.94)
+    fan_verts = []
+    for fi in range(13):
+        ang = -0.52 * math.pi + (fi / 12.0) * (1.04 * math.pi)
+        rad_y = 0.125 - 0.022 * abs(math.sin(ang))
+        rad_z = 0.088
+        vy = 0.925 + math.cos(ang * 0.62) * rad_y
+        vz = math.sin(ang) * rad_z
+        fv = bm.verts.new((0.0, vy, vz))
+        fan_verts.append(fv)
+        rec_smooth([fv], 0.98)
+    for fi in range(len(fan_verts) - 1):
+        tf = bm.faces.new((caudal_center, fan_verts[fi], fan_verts[fi + 1]))
+        tf.smooth = True
+        tf.material_index = 2
+
+    # Glossy Golden-Rimmed Eyes, Gill Operculum Arch & 8 Sweeping Curved Catfish Barbels!
     for sx in (-1.0, 1.0):
-        rec("FishHead", add_part_sphere(bm, (sx * 0.092, 0.055, 0.026), (0.013, 0.014, 0.011), segments=10, ring_count=8, mat_idx=6))
-        rec("FishHead", add_part_sphere(bm, (sx * 0.099, 0.054, 0.027), (0.007, 0.008, 0.007), segments=8, ring_count=6, mat_idx=7))
-        rec("FishHead", add_part_box(bm, (sx * 0.116, 0.185, -0.004), (0.006, 0.010, 0.052), rot_euler=(0, 0, sx * 0.12), mat_idx=3))
+        rec_smooth(add_part_sphere(bm, (sx * 0.094, 0.052, 0.025), (0.013, 0.015, 0.013), segments=14, ring_count=10, mat_idx=4), 0.05)
+        rec_smooth(add_part_sphere(bm, (sx * 0.101, 0.051, 0.026), (0.0075, 0.009, 0.0085), segments=12, ring_count=8, mat_idx=5), 0.05)
 
-        # a) Long sweeping Maxillary Barbel
-        p0 = Vector((sx * 0.088, -0.006, -0.002))
-        p1 = Vector((sx * 0.165, 0.048, -0.018))
-        p2 = Vector((sx * 0.225, 0.148, -0.042))
-        p3 = Vector((sx * 0.248, 0.260, -0.068))
-        rec("FishHead", add_part_Limb(bm, p0, p1, 0.0065, 0.0045, segments=6, mat_idx=5))
-        rec("FishHead", add_part_Limb(bm, p1, p2, 0.0045, 0.0028, segments=6, mat_idx=5))
-        rec("FishHead", add_part_Limb(bm, p2, p3, 0.0028, 0.0010, segments=6, mat_idx=5))
-        # b) Nasal Barbel
-        n0 = Vector((sx * 0.052, 0.018, 0.024))
-        n1 = Vector((sx * 0.092, 0.055, 0.058))
-        n2 = Vector((sx * 0.120, 0.108, 0.068))
-        rec("FishHead", add_part_Limb(bm, n0, n1, 0.004, 0.0025, segments=6, mat_idx=5))
-        rec("FishHead", add_part_Limb(bm, n1, n2, 0.0025, 0.0010, segments=6, mat_idx=5))
-        # c) Outer & Inner Mandibular Chin Barbels
-        c0 = Vector((sx * 0.065, 0.005, -0.018))
-        c1 = Vector((sx * 0.115, 0.075, -0.055))
-        c2 = Vector((sx * 0.135, 0.155, -0.078))
-        rec("FishHead", add_part_Limb(bm, c0, c1, 0.0045, 0.0026, segments=6, mat_idx=5))
-        rec("FishHead", add_part_Limb(bm, c1, c2, 0.0026, 0.0010, segments=6, mat_idx=5))
-        ci0 = Vector((sx * 0.032, 0.008, -0.020))
-        ci1 = Vector((sx * 0.055, 0.085, -0.062))
-        rec("FishHead", add_part_Limb(bm, ci0, ci1, 0.0038, 0.0010, segments=6, mat_idx=5))
+        # 4 pairs of graceful curved 4-segment barbels (Maxillary, Nasal, Outer & Inner Mandibular)
+        barbel_curves = [
+            [(sx * 0.088, -0.008, -0.002), (sx * 0.155, 0.032, -0.014), (sx * 0.215, 0.115, -0.034), (sx * 0.252, 0.225, -0.058), 0.0062],
+            [(sx * 0.050, 0.014, 0.022), (sx * 0.086, 0.048, 0.052), (sx * 0.116, 0.098, 0.064), (sx * 0.132, 0.145, 0.060), 0.0040],
+            [(sx * 0.064, 0.002, -0.016), (sx * 0.108, 0.058, -0.046), (sx * 0.138, 0.132, -0.068), (sx * 0.150, 0.195, -0.080), 0.0045],
+            [(sx * 0.032, 0.006, -0.018), (sx * 0.052, 0.054, -0.048), (sx * 0.066, 0.112, -0.068), (sx * 0.072, 0.152, -0.076), 0.0036],
+        ]
+        for pts_b in barbel_curves:
+            r_start = pts_b[4]
+            coords = pts_b[:4]
+            for seg_i in range(3):
+                r0 = r_start * (1.0 - seg_i * 0.26)
+                r1 = r_start * (1.0 - (seg_i + 1) * 0.28)
+                rec_smooth(add_part_Limb(bm, coords[seg_i], coords[seg_i + 1], r0, max(0.0008, r1), segments=8, mat_idx=3), 0.06)
 
-        # Pectoral Fins + Leading Patil Spine + Pelvic Fins
-        rec("FishBody1", add_part_Limb(bm, (sx * 0.102, 0.22, -0.024), (sx * 0.215, 0.30, -0.052), 0.009, 0.003, segments=6, mat_idx=4))
-        rec("FishBody1", add_part_box(bm, (sx * 0.155, 0.275, -0.042), (0.11, 0.075, 0.007), rot_euler=(0.15, sx * 0.18, sx * -0.45), mat_idx=4))
-        rec("FishBody2", add_part_box(bm, (sx * 0.045, 0.48, -0.060), (0.046, 0.060, 0.006), rot_euler=(0.2, sx * 0.3, sx * -0.3), mat_idx=4))
-
-    # Continuous Low Dorsal Fin & Long Anal Fin Ribbon + Rounded Fan Caudal Tail!
-    rec("FishBody1", add_part_box(bm, (0.0, 0.33, 0.080), (0.008, 0.17, 0.042), mat_idx=4))
-    rec("FishBody2", add_part_box(bm, (0.0, 0.50, 0.078), (0.008, 0.21, 0.048), mat_idx=4))
-    rec("FishTail1", add_part_box(bm, (0.0, 0.69, 0.068), (0.007, 0.19, 0.046), mat_idx=4))
-    rec("FishTail2", add_part_box(bm, (0.0, 0.84, 0.052), (0.006, 0.14, 0.042), mat_idx=4))
-
-    rec("FishBody2", add_part_box(bm, (0.0, 0.54, -0.062), (0.007, 0.12, 0.034), mat_idx=4))
-    rec("FishTail1", add_part_box(bm, (0.0, 0.69, -0.058), (0.007, 0.19, 0.038), mat_idx=4))
-    rec("FishTail2", add_part_box(bm, (0.0, 0.84, -0.046), (0.006, 0.14, 0.034), mat_idx=4))
-
-    rec("FishCaudal", add_part_sphere(bm, (0.0, 0.975, 0.0), (0.009, 0.092, 0.086), segments=14, ring_count=10, mat_idx=4))
-    for ray_ang in (-0.45, -0.22, 0.0, 0.22, 0.45):
-        rz = math.sin(ray_ang) * 0.074
-        rec("FishCaudal", add_part_Limb(bm, (0.0, 0.90, 0.0), (0.0, 1.045, rz), 0.0045, 0.0018, segments=6, mat_idx=0))
+        # Fanned Pectoral Fin + Leading Patil Spine + Pelvic Fin
+        rec_smooth(add_part_Limb(bm, (sx * 0.104, 0.21, -0.024), (sx * 0.222, 0.295, -0.054), 0.0085, 0.0025, segments=8, mat_idx=2), 0.24)
+        rec_smooth(add_part_sphere(bm, (sx * 0.162, 0.275, -0.042), (0.064, 0.046, 0.005), segments=12, ring_count=8, mat_idx=2), 0.27)
+        rec_smooth(add_part_sphere(bm, (sx * 0.046, 0.46, -0.056), (0.030, 0.042, 0.004), segments=10, ring_count=6, mat_idx=2), 0.46)
 
     bm.verts.ensure_lookup_table()
-    idx_map = {bn: [v.index for v in vl] for bn, vl in vgroups.items()}
+    bone_vmap = {bn: [] for bn in bnames}
+    for v, pairs in vweights.items():
+        for bn, wval in pairs:
+            if wval > 0.001:
+                bone_vmap[bn].append((v.index, wval))
+
     lele_mesh = finalize_mesh("LeleGalatamaMesh", bm, mats)
-    for bn, idxs in idx_map.items():
+    for bn in bnames:
         vg = lele_mesh.vertex_groups.new(name=bn)
-        vg.add(idxs, 1.0, "REPLACE")
+        for vidx, wval in bone_vmap[bn]:
+            vg.add([vidx], wval, "REPLACE")
     lele_mesh.parent = arm_obj
     mod = lele_mesh.modifiers.new(name="Armature", type="ARMATURE")
     mod.object = arm_obj
 
-    _author_fish_animations(arm_obj, bnames)
+    _author_fish_animations(arm_obj, bnames, "lele")
     export_glb("lele_galatama.glb", animations=True)
 
-    # 6B. Rigged Golden-Olive Indonesian Galatama Carp / Bawal (ikan_mas_galatama.glb)
+    # 6B. Smooth-Lofted Golden-Amber Indonesian Galatama Carp / Ikan Mas Indukan Babon (ikan_mas_galatama.glb)
     reset_scene()
-    mc_back = make_mat("Mat_CarpBackWet", (0.20, 0.26, 0.14), roughness=0.16, metallic=0.10)
-    mc_gold = make_mat("Mat_CarpScaleGold", (0.76, 0.56, 0.20), roughness=0.18, metallic=0.16)
-    mc_belly = make_mat("Mat_CarpBelly", (0.86, 0.82, 0.68), roughness=0.22)
-    mc_fin = make_mat("Mat_CarpFinOrange", (0.74, 0.28, 0.12), roughness=0.24)
-    mc_eye = make_mat("Mat_CarpEye", (0.05, 0.05, 0.05), roughness=0.10)
-    cmats = [mc_back, mc_gold, mc_belly, mc_fin, mc_eye]
+    mc_body = make_mat("Mat_CarpScaleGold", (0.84, 0.56, 0.18), roughness=0.16, metallic=0.16)
+    mc_fin = make_mat("Mat_CarpFinOrange", (0.82, 0.30, 0.12), roughness=0.20)
+    mc_iris = make_mat("Mat_CarpIris", (0.90, 0.74, 0.26), roughness=0.12)
+    mc_eye = make_mat("Mat_CarpEye", (0.04, 0.04, 0.05), roughness=0.06)
+    cmats = [mc_body, mc_fin, mc_iris, mc_eye]
 
     c_arm_data = bpy.data.armatures.new("CarpArmature")
     c_arm = bpy.data.objects.new("LeleRig", c_arm_data)
@@ -1398,7 +1565,7 @@ def build_galatama_fish_models():
     bpy.context.view_layer.objects.active = c_arm
     bpy.ops.object.mode_set(mode="EDIT")
     ceb = c_arm_data.edit_bones
-    cstops = [-0.02, 0.18, 0.42, 0.64, 0.80, 0.96]
+    cstops = [-0.02, 0.18, 0.40, 0.60, 0.78, 0.96]
     cbnames = ["FishHead", "FishBody1", "FishBody2", "FishTail1", "FishCaudal"]
     for i, bn in enumerate(cbnames):
         b = ceb.new(bn)
@@ -1411,71 +1578,528 @@ def build_galatama_fish_models():
     bpy.ops.object.mode_set(mode="OBJECT")
 
     cbm = bmesh.new()
-    cvg = {}
+    cvweights = {}
 
-    def crec(bn, verts):
+    def crec_smooth(verts, y_override=None):
         cbm.verts.ensure_lookup_table()
-        cvg.setdefault(bn, []).extend(verts)
+        for v in verts:
+            yv = v.co.y if y_override is None else y_override
+            cvweights[v] = spine_weights_for_y(yv, cstops, cbnames)
 
-    crec("FishHead", add_part_sphere(cbm, (0.0, 0.10, 0.0), (0.068, 0.115, 0.088), segments=16, ring_count=12, mat_idx=1))
-    crec("FishHead", add_part_sphere(cbm, (0.0, -0.005, -0.010), (0.036, 0.026, 0.024), segments=10, ring_count=8, mat_idx=2))
+    # Authentic deep-bodied Cyprinus carpio Babon loft with arched dorsal nuchal hump!
+    c_profile = [
+        (-0.022, 0.026, 0.018, 0.016, -0.008),
+        (0.015,  0.048, 0.042, 0.034, -0.004),
+        (0.070,  0.068, 0.074, 0.056,  0.002),
+        (0.140,  0.082, 0.108, 0.078,  0.008),
+        (0.220,  0.092, 0.142, 0.096,  0.014),
+        (0.310,  0.096, 0.158, 0.106,  0.016),
+        (0.410,  0.088, 0.152, 0.102,  0.012),
+        (0.510,  0.074, 0.134, 0.090,  0.008),
+        (0.610,  0.056, 0.106, 0.074,  0.004),
+        (0.705,  0.038, 0.074, 0.054,  0.002),
+        (0.785,  0.024, 0.054, 0.044,  0.000),
+        (0.840,  0.015, 0.046, 0.038,  0.000),
+    ]
+    c_rings = []
+    for y_p, wx, h_top, h_bot, z_off in c_profile:
+        ring = []
+        for si in range(26):
+            ang = (si / 26.0) * math.tau
+            ca, sa = math.cos(ang), math.sin(ang)
+            hz = h_top if sa >= 0.0 else h_bot
+            v = cbm.verts.new((ca * wx, y_p, z_off + sa * hz))
+            ring.append(v)
+            crec_smooth([v], y_p)
+        c_rings.append(ring)
+
+    for ri in range(len(c_rings) - 1):
+        r0, r1 = c_rings[ri], c_rings[ri + 1]
+        for si in range(26):
+            sn = (si + 1) % 26
+            f = cbm.faces.new((r0[si], r0[sn], r1[sn], r1[si]))
+            f.smooth = True
+            f.material_index = 0
+
+    c_nose = cbm.verts.new((0.0, -0.028, -0.010))
+    crec_smooth([c_nose], -0.02)
+    for si in range(26):
+        sn = (si + 1) % 26
+        f = cbm.faces.new((c_nose, c_rings[0][sn], c_rings[0][si]))
+        f.smooth = True
+        f.material_index = 0
+
+    c_tail = cbm.verts.new((0.0, 0.855, 0.0))
+    crec_smooth([c_tail], 0.85)
+    for si in range(26):
+        sn = (si + 1) % 26
+        f = cbm.faces.new((c_rings[-1][si], c_rings[-1][sn], c_tail))
+        f.smooth = True
+        f.material_index = 0
+
+    # Tall Sweeping Carp Dorsal Fin + Deeply Forked Caudal Tail + Pectoral/Pelvic/Anal Fins + 2 Short Carp Barbels
+    prev_d = None
+    for di in range(11):
+        u = di / 10.0
+        yp = 0.25 + 0.44 * u
+        base_z = 0.155 - 0.075 * u
+        height_z = 0.088 * (1.0 - 0.45 * u) * math.sin(min(1.0, u * 4.0 + 0.25) * math.pi * 0.5)
+        vl = cbm.verts.new((-0.003, yp, base_z))
+        vr = cbm.verts.new((0.003, yp, base_z))
+        vt = cbm.verts.new((0.0, yp + 0.018, base_z + height_z))
+        crec_smooth([vl, vr, vt], yp)
+        if prev_d is not None:
+            pl, pr, pt = prev_d
+            for q in ((pl, vl, vt, pt), (vr, pr, pt, vt)):
+                qf = cbm.faces.new(q)
+                qf.smooth = True
+                qf.material_index = 1
+        prev_d = (vl, vr, vt)
+
+    # Forked V-notch Caudal Tail Fin
+    ct_hub = cbm.verts.new((0.0, 0.835, 0.0))
+    crec_smooth([ct_hub], 0.84)
+    fork_pts = [
+        (0.985, 0.125), (0.995, 0.095), (0.965, 0.055), (0.905, 0.018),
+        (0.892, 0.0),
+        (0.905, -0.018), (0.965, -0.055), (0.995, -0.095), (0.985, -0.125),
+    ]
+    fork_v = []
+    for fy, fz in fork_pts:
+        fv = cbm.verts.new((0.0, fy, fz))
+        fork_v.append(fv)
+        crec_smooth([fv], 0.94)
+    for fi in range(len(fork_v) - 1):
+        tf = cbm.faces.new((ct_hub, fork_v[fi], fork_v[fi + 1]))
+        tf.smooth = True
+        tf.material_index = 1
+
     for sx in (-1.0, 1.0):
-        crec("FishHead", add_part_sphere(cbm, (sx * 0.058, 0.06, 0.022), (0.012, 0.014, 0.014), segments=8, ring_count=6, mat_idx=4))
-    crec("FishBody1", add_part_sphere(cbm, (0.0, 0.30, 0.012), (0.088, 0.17, 0.142), segments=18, ring_count=12, mat_idx=1))
-    crec("FishBody1", add_part_sphere(cbm, (0.0, 0.30, 0.095), (0.068, 0.15, 0.065), segments=14, ring_count=8, mat_idx=0))
-    crec("FishBody2", add_part_sphere(cbm, (0.0, 0.52, 0.006), (0.074, 0.15, 0.125), segments=16, ring_count=12, mat_idx=1))
-    crec("FishTail1", add_part_sphere(cbm, (0.0, 0.71, 0.0), (0.044, 0.11, 0.072), segments=14, ring_count=10, mat_idx=1))
-    # Dorsal & Forked Caudal Tail
-    crec("FishBody2", add_part_box(cbm, (0.0, 0.45, 0.148), (0.010, 0.24, 0.075), mat_idx=3))
-    crec("FishCaudal", add_part_box(cbm, (0.0, 0.88, 0.065), (0.010, 0.14, 0.095), rot_euler=(-0.38, 0, 0), mat_idx=3))
-    crec("FishCaudal", add_part_box(cbm, (0.0, 0.88, -0.065), (0.010, 0.14, 0.095), rot_euler=(0.38, 0, 0), mat_idx=3))
-    for sx in (-1.0, 1.0):
-        crec("FishBody1", add_part_box(cbm, (sx * 0.095, 0.26, -0.065), (0.075, 0.055, 0.008), rot_euler=(0.2, sx * 0.3, sx * -0.4), mat_idx=3))
+        crec_smooth(add_part_sphere(cbm, (sx * 0.058, 0.068, 0.022), (0.012, 0.015, 0.015), segments=12, ring_count=8, mat_idx=2), 0.07)
+        crec_smooth(add_part_sphere(cbm, (sx * 0.064, 0.067, 0.022), (0.007, 0.009, 0.009), segments=10, ring_count=6, mat_idx=3), 0.07)
+        crec_smooth(add_part_Limb(cbm, (sx * 0.032, -0.006, -0.016), (sx * 0.054, 0.030, -0.036), 0.0032, 0.0010, segments=6, mat_idx=1), 0.01)
+        crec_smooth(add_part_sphere(cbm, (sx * 0.095, 0.24, -0.062), (0.058, 0.042, 0.005), segments=10, ring_count=6, mat_idx=1), 0.24)
+        crec_smooth(add_part_sphere(cbm, (sx * 0.046, 0.44, -0.088), (0.034, 0.045, 0.005), segments=10, ring_count=6, mat_idx=1), 0.44)
+    crec_smooth(add_part_sphere(cbm, (0.0, 0.65, -0.078), (0.005, 0.052, 0.042), segments=10, ring_count=6, mat_idx=1), 0.65)
 
     cbm.verts.ensure_lookup_table()
-    cidx = {bn: [v.index for v in vl] for bn, vl in cvg.items()}
+    cbone_vmap = {bn: [] for bn in cbnames}
+    for v, pairs in cvweights.items():
+        for bn, wval in pairs:
+            if wval > 0.001:
+                cbone_vmap[bn].append((v.index, wval))
     cmesh = finalize_mesh("CarpGalatamaMesh", cbm, cmats)
-    for bn, idxs in cidx.items():
+    for bn in cbnames:
         vg = cmesh.vertex_groups.new(name=bn)
-        vg.add(idxs, 1.0, "REPLACE")
+        for vidx, wval in cbone_vmap[bn]:
+            vg.add([vidx], wval, "REPLACE")
     cmesh.parent = c_arm
     cmod = cmesh.modifiers.new(name="Armature", type="ARMATURE")
     cmod.object = c_arm
-    _author_fish_animations(c_arm, cbnames)
+    _author_fish_animations(c_arm, cbnames, "carp")
     export_glb("ikan_mas_galatama.glb", animations=True)
 
+    # 6C. Dedicated Realistic Patin Jambal (Pangasius djambal) — Silvery Shark-Catfish Silhouette!
+    reset_scene()
+    mp_body = make_mat("Mat_PatinSilverWet", (0.58, 0.64, 0.70), roughness=0.14, metallic=0.22)
+    mp_fin = make_mat("Mat_PatinFinSlate", (0.28, 0.33, 0.38), roughness=0.20)
+    mp_iris = make_mat("Mat_PatinIris", (0.86, 0.88, 0.90), roughness=0.10, metallic=0.35)
+    mp_eye = make_mat("Mat_PatinPupil", (0.03, 0.03, 0.04), roughness=0.05)
+    pmats = [mp_body, mp_fin, mp_iris, mp_eye]
 
-def _author_fish_animations(arm_obj, bnames):
-    tail_b = bnames[-1]
-    mid_b = bnames[min(2, len(bnames) - 1)]
-    rear_b = bnames[min(3, len(bnames) - 1)]
+    p_arm_data = bpy.data.armatures.new("PatinArmature")
+    p_arm = bpy.data.objects.new("LeleRig", p_arm_data)
+    bpy.context.collection.objects.link(p_arm)
+    bpy.context.view_layer.objects.active = p_arm
+    bpy.ops.object.mode_set(mode="EDIT")
+    peb = p_arm_data.edit_bones
+    pstops = [-0.02, 0.19, 0.40, 0.60, 0.78, 0.90, 1.06]
+    pbnames = ["FishHead", "FishBody1", "FishBody2", "FishTail1", "FishTail2", "FishCaudal"]
+    for i, bn in enumerate(pbnames):
+        b = peb.new(bn)
+        b.head = Vector((0.0, pstops[i], 0.0))
+        b.tail = Vector((0.0, pstops[i + 1], 0.0))
+        b.align_roll(Vector((0.0, 0.0, 1.0)))
+        if i > 0:
+            b.parent = peb[pbnames[i - 1]]
+            b.use_connect = True
+    bpy.ops.object.mode_set(mode="OBJECT")
 
-    # 1. swim_cruise (smooth sinusoidal S-wave)
+    pbm = bmesh.new()
+    pvweights = {}
+
+    def prec_smooth(verts, y_override=None):
+        pbm.verts.ensure_lookup_table()
+        for v in verts:
+            yv = v.co.y if y_override is None else y_override
+            pvweights[v] = spine_weights_for_y(yv, pstops, pbnames)
+
+    # Streamlined Pangasius torpedo loft: rounded snout, sleek arched shoulder, slender muscular caudal peduncle
+    p_profile = [
+        (-0.024, 0.038, 0.015, 0.012, -0.004),
+        (0.012,  0.062, 0.034, 0.026, -0.002),
+        (0.065,  0.076, 0.056, 0.042,  0.002),
+        (0.135,  0.086, 0.078, 0.058,  0.006),
+        (0.215,  0.090, 0.098, 0.072,  0.008),
+        (0.300,  0.088, 0.108, 0.080,  0.007),
+        (0.400,  0.080, 0.102, 0.078,  0.005),
+        (0.500,  0.068, 0.090, 0.072,  0.003),
+        (0.600,  0.054, 0.075, 0.060,  0.001),
+        (0.700,  0.040, 0.058, 0.046,  0.000),
+        (0.795,  0.026, 0.042, 0.034,  0.000),
+        (0.870,  0.016, 0.032, 0.026,  0.000),
+    ]
+    p_rings = []
+    for y_p, wx, h_top, h_bot, z_off in p_profile:
+        ring = []
+        for si in range(26):
+            ang = (si / 26.0) * math.tau
+            ca, sa = math.cos(ang), math.sin(ang)
+            hz = h_top if sa >= 0.0 else h_bot
+            v = pbm.verts.new((ca * wx, y_p, z_off + sa * hz))
+            ring.append(v)
+            prec_smooth([v], y_p)
+        p_rings.append(ring)
+
+    for ri in range(len(p_rings) - 1):
+        r0, r1 = p_rings[ri], p_rings[ri + 1]
+        for si in range(26):
+            sn = (si + 1) % 26
+            f = pbm.faces.new((r0[si], r0[sn], r1[sn], r1[si]))
+            f.smooth = True
+            f.material_index = 0
+    p_nose = pbm.verts.new((0.0, -0.030, -0.006))
+    prec_smooth([p_nose], -0.02)
+    for si in range(26):
+        sn = (si + 1) % 26
+        f = pbm.faces.new((p_nose, p_rings[0][sn], p_rings[0][si]))
+        f.smooth = True
+        f.material_index = 0
+    p_tail = pbm.verts.new((0.0, 0.885, 0.0))
+    prec_smooth([p_tail], 0.88)
+    for si in range(26):
+        sn = (si + 1) % 26
+        f = pbm.faces.new((p_rings[-1][si], p_rings[-1][sn], p_tail))
+        f.smooth = True
+        f.material_index = 0
+
+    # Iconic Tall Shark-Like Swept Dorsal Fin (Y=0.24..0.42) + Small Adipose Fin (Y=0.71..0.79)
+    pd_pts = [(0.24, 0.102, 0.018), (0.28, 0.106, 0.125), (0.33, 0.105, 0.118), (0.38, 0.100, 0.056), (0.43, 0.094, 0.012)]
+    prev_pd = None
+    for yp, bz, hz in pd_pts:
+        vl = pbm.verts.new((-0.003, yp, bz))
+        vr = pbm.verts.new((0.003, yp, bz))
+        vt = pbm.verts.new((0.0, yp + 0.032, bz + hz))
+        prec_smooth([vl, vr, vt], yp)
+        if prev_pd is not None:
+            pl, pr, pt = prev_pd
+            for q in ((pl, vl, vt, pt), (vr, pr, pt, vt)):
+                qf = pbm.faces.new(q)
+                qf.smooth = True
+                qf.material_index = 1
+        prev_pd = (vl, vr, vt)
+    # Small fleshy Adipose fin near tail
+    prec_smooth(add_part_sphere(pbm, (0.0, 0.74, 0.058), (0.004, 0.034, 0.022), segments=10, ring_count=6, mat_idx=1), 0.74)
+
+    # Long graceful Pangasius Anal Fin (Y=0.49..0.82)
+    prev_pa = None
+    for ai in range(10):
+        u = ai / 9.0
+        yp = 0.49 + 0.33 * u
+        bz = -(0.072 - 0.044 * u)
+        hz = 0.058 * math.sin(min(1.0, u * 1.15 + 0.12) * math.pi * 0.86)
+        vl = pbm.verts.new((-0.0028, yp, bz))
+        vr = pbm.verts.new((0.0028, yp, bz))
+        vt = pbm.verts.new((0.0, yp + 0.016, bz - hz))
+        prec_smooth([vl, vr, vt], yp)
+        if prev_pa is not None:
+            pl, pr, pt = prev_pa
+            for q in ((pl, vl, vt, pt), (vr, pr, pt, vt)):
+                qf = pbm.faces.new(q)
+                qf.smooth = True
+                qf.material_index = 1
+        prev_pa = (vl, vr, vt)
+
+    # Deeply Forked Swept Crescent Caudal Tail (shark-catfish signature!)
+    pt_hub = pbm.verts.new((0.0, 0.875, 0.0))
+    prec_smooth([pt_hub], 0.88)
+    pfork_pts = [
+        (1.055, 0.132), (1.035, 0.088), (0.985, 0.046), (0.935, 0.015),
+        (0.922, 0.0),
+        (0.935, -0.015), (0.985, -0.046), (1.035, -0.088), (1.055, -0.132),
+    ]
+    pfork_v = []
+    for fy, fz in pfork_pts:
+        fv = pbm.verts.new((0.0, fy, fz))
+        pfork_v.append(fv)
+        prec_smooth([fv], 1.00)
+    for fi in range(len(pfork_v) - 1):
+        tf = pbm.faces.new((pt_hub, pfork_v[fi], pfork_v[fi + 1]))
+        tf.smooth = True
+        tf.material_index = 1
+
+    # Low-set Silvery Eyes + 4 Short Slender Patin Barbels + Swept Pectoral & Pelvic Fins
+    for sx in (-1.0, 1.0):
+        prec_smooth(add_part_sphere(pbm, (sx * 0.072, 0.068, 0.002), (0.013, 0.015, 0.015), segments=12, ring_count=8, mat_idx=2), 0.07)
+        prec_smooth(add_part_sphere(pbm, (sx * 0.079, 0.067, 0.002), (0.0075, 0.009, 0.009), segments=10, ring_count=6, mat_idx=3), 0.07)
+        prec_smooth(add_part_Limb(pbm, (sx * 0.048, 0.002, -0.014), (sx * 0.095, 0.065, -0.032), 0.0032, 0.0009, segments=6, mat_idx=1), 0.04)
+        prec_smooth(add_part_Limb(pbm, (sx * 0.026, 0.012, -0.020), (sx * 0.048, 0.056, -0.040), 0.0024, 0.0008, segments=6, mat_idx=1), 0.04)
+        prec_smooth(add_part_Limb(pbm, (sx * 0.084, 0.22, -0.048), (sx * 0.195, 0.34, -0.082), 0.007, 0.002, segments=8, mat_idx=1), 0.26)
+        prec_smooth(add_part_sphere(pbm, (sx * 0.138, 0.30, -0.066), (0.058, 0.042, 0.005), segments=10, ring_count=6, mat_idx=1), 0.29)
+        prec_smooth(add_part_sphere(pbm, (sx * 0.046, 0.42, -0.076), (0.028, 0.044, 0.005), segments=10, ring_count=6, mat_idx=1), 0.42)
+
+    pbm.verts.ensure_lookup_table()
+    pbone_vmap = {bn: [] for bn in pbnames}
+    for v, pairs in pvweights.items():
+        for bn, wval in pairs:
+            if wval > 0.001:
+                pbone_vmap[bn].append((v.index, wval))
+    pmesh = finalize_mesh("PatinGalatamaMesh", pbm, pmats)
+    for bn in pbnames:
+        vg = pmesh.vertex_groups.new(name=bn)
+        for vidx, wval in pbone_vmap[bn]:
+            vg.add([vidx], wval, "REPLACE")
+    pmesh.parent = p_arm
+    pmod = pmesh.modifiers.new(name="Armature", type="ARMATURE")
+    pmod.object = p_arm
+    _author_fish_animations(p_arm, pbnames, "patin")
+    export_glb("patin_jambal.glb", animations=True)
+
+    # 6D. Dedicated Realistic Bawal Merah Monster (Piaractus brachypomus / Red-Bellied Pacu)
+    reset_scene()
+    mb_body = make_mat("Mat_BawalBodyWet", (0.36, 0.39, 0.43), roughness=0.15, metallic=0.18)
+    mb_fin = make_mat("Mat_BawalFinCrimson", (0.76, 0.16, 0.11), roughness=0.22)
+    mb_iris = make_mat("Mat_BawalIris", (0.94, 0.72, 0.22), roughness=0.10)
+    mb_eye = make_mat("Mat_BawalPupil", (0.03, 0.03, 0.04), roughness=0.05)
+    bmats = [mb_body, mb_fin, mb_iris, mb_eye]
+
+    b_arm_data = bpy.data.armatures.new("BawalArmature")
+    b_arm = bpy.data.objects.new("LeleRig", b_arm_data)
+    bpy.context.collection.objects.link(b_arm)
+    bpy.context.view_layer.objects.active = b_arm
+    bpy.ops.object.mode_set(mode="EDIT")
+    beb = b_arm_data.edit_bones
+    bstops = [-0.02, 0.16, 0.36, 0.56, 0.72, 0.90]
+    bbnames = ["FishHead", "FishBody1", "FishBody2", "FishTail1", "FishCaudal"]
+    for i, bn in enumerate(bbnames):
+        b = beb.new(bn)
+        b.head = Vector((0.0, bstops[i], 0.0))
+        b.tail = Vector((0.0, bstops[i + 1], 0.0))
+        b.align_roll(Vector((0.0, 0.0, 1.0)))
+        if i > 0:
+            b.parent = beb[bbnames[i - 1]]
+            b.use_connect = True
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    bbm = bmesh.new()
+    bvweights = {}
+
+    def brec_smooth(verts, y_override=None):
+        bbm.verts.ensure_lookup_table()
+        for v in verts:
+            yv = v.co.y if y_override is None else y_override
+            bvweights[v] = spine_weights_for_y(yv, bstops, bbnames)
+
+    # Tall, laterally-compressed discoid/rhomboid Pacu body with deep crimson keel!
+    b_profile = [
+        (-0.018, 0.026, 0.028, 0.024, -0.002),
+        (0.018,  0.044, 0.064, 0.056,  0.000),
+        (0.075,  0.056, 0.108, 0.098,  0.004),
+        (0.155,  0.066, 0.156, 0.146,  0.006),
+        (0.255,  0.072, 0.194, 0.184,  0.006),
+        (0.365,  0.070, 0.206, 0.194,  0.004),
+        (0.475,  0.060, 0.184, 0.174,  0.002),
+        (0.575,  0.046, 0.136, 0.132,  0.001),
+        (0.660,  0.032, 0.084, 0.082,  0.000),
+        (0.735,  0.020, 0.054, 0.050,  0.000),
+        (0.780,  0.014, 0.048, 0.044,  0.000),
+    ]
+    b_rings = []
+    for y_p, wx, h_top, h_bot, z_off in b_profile:
+        ring = []
+        for si in range(26):
+            ang = (si / 26.0) * math.tau
+            ca, sa = math.cos(ang), math.sin(ang)
+            hz = h_top if sa >= 0.0 else h_bot
+            # Slightly sharpen ventral belly keel like real Bawal / Pacu
+            sharp_x = wx * (0.76 if sa < -0.55 else 1.0)
+            v = bbm.verts.new((ca * sharp_x, y_p, z_off + sa * hz))
+            ring.append(v)
+            brec_smooth([v], y_p)
+        b_rings.append(ring)
+
+    for ri in range(len(b_rings) - 1):
+        r0, r1 = b_rings[ri], b_rings[ri + 1]
+        for si in range(26):
+            sn = (si + 1) % 26
+            f = bbm.faces.new((r0[si], r0[sn], r1[sn], r1[si]))
+            f.smooth = True
+            f.material_index = 0
+    b_nose = bbm.verts.new((0.0, -0.024, -0.002))
+    brec_smooth([b_nose], -0.02)
+    for si in range(26):
+        sn = (si + 1) % 26
+        f = bbm.faces.new((b_nose, b_rings[0][sn], b_rings[0][si]))
+        f.smooth = True
+        f.material_index = 0
+    b_tail = bbm.verts.new((0.0, 0.792, 0.0))
+    brec_smooth([b_tail], 0.79)
+    for si in range(26):
+        sn = (si + 1) % 26
+        f = bbm.faces.new((b_rings[-1][si], b_rings[-1][sn], b_tail))
+        f.smooth = True
+        f.material_index = 0
+
+    # High-Set Pacu Dorsal Fin (Y=0.35..0.55) + Small Adipose Fin + Broad Crimson Anal Fin (Y=0.45..0.72)
+    bd_pts = [(0.35, 0.200, 0.022), (0.39, 0.198, 0.095), (0.45, 0.184, 0.088), (0.51, 0.160, 0.058), (0.56, 0.135, 0.016)]
+    prev_bd = None
+    for yp, bz, hz in bd_pts:
+        vl = bbm.verts.new((-0.003, yp, bz))
+        vr = bbm.verts.new((0.003, yp, bz))
+        vt = bbm.verts.new((0.0, yp + 0.024, bz + hz))
+        brec_smooth([vl, vr, vt], yp)
+        if prev_bd is not None:
+            pl, pr, pt = prev_bd
+            for q in ((pl, vl, vt, pt), (vr, pr, pt, vt)):
+                qf = bbm.faces.new(q)
+                qf.smooth = True
+                qf.material_index = 1
+        prev_bd = (vl, vr, vt)
+    brec_smooth(add_part_sphere(bbm, (0.0, 0.65, 0.088), (0.004, 0.024, 0.018), segments=8, ring_count=6, mat_idx=1), 0.65)
+
+    ba_pts = [(0.45, -0.172, 0.020), (0.50, -0.158, 0.086), (0.57, -0.128, 0.072), (0.65, -0.086, 0.048), (0.71, -0.054, 0.014)]
+    prev_ba = None
+    for yp, bz, hz in ba_pts:
+        vl = bbm.verts.new((-0.003, yp, bz))
+        vr = bbm.verts.new((0.003, yp, bz))
+        vt = bbm.verts.new((0.0, yp + 0.022, bz - hz))
+        brec_smooth([vl, vr, vt], yp)
+        if prev_ba is not None:
+            pl, pr, pt = prev_ba
+            for q in ((pl, vl, vt, pt), (vr, pr, pt, vt)):
+                qf = bbm.faces.new(q)
+                qf.smooth = True
+                qf.material_index = 1
+        prev_ba = (vl, vr, vt)
+
+    # Broad Strong Notched Caudal Tail Fin
+    bt_hub = bbm.verts.new((0.0, 0.778, 0.0))
+    brec_smooth([bt_hub], 0.78)
+    bfork_pts = [
+        (0.920, 0.132), (0.932, 0.092), (0.910, 0.048), (0.872, 0.016),
+        (0.862, 0.0),
+        (0.872, -0.016), (0.910, -0.048), (0.932, -0.092), (0.920, -0.132),
+    ]
+    bfork_v = []
+    for fy, fz in bfork_pts:
+        fv = bbm.verts.new((0.0, fy, fz))
+        bfork_v.append(fv)
+        brec_smooth([fv], 0.88)
+    for fi in range(len(bfork_v) - 1):
+        tf = bbm.faces.new((bt_hub, bfork_v[fi], bfork_v[fi + 1]))
+        tf.smooth = True
+        tf.material_index = 1
+
+    # Expressive Golden-Ringed Pacu Eyes + Crimson Pectoral & Pelvic Fins (Zero Barbels!)
+    for sx in (-1.0, 1.0):
+        brec_smooth(add_part_sphere(bbm, (sx * 0.048, 0.065, 0.028), (0.013, 0.017, 0.017), segments=12, ring_count=8, mat_idx=2), 0.065)
+        brec_smooth(add_part_sphere(bbm, (sx * 0.055, 0.064, 0.028), (0.0075, 0.010, 0.010), segments=10, ring_count=6, mat_idx=3), 0.065)
+        brec_smooth(add_part_sphere(bbm, (sx * 0.072, 0.22, -0.096), (0.054, 0.044, 0.005), segments=10, ring_count=6, mat_idx=1), 0.22)
+        brec_smooth(add_part_sphere(bbm, (sx * 0.036, 0.36, -0.172), (0.026, 0.044, 0.005), segments=10, ring_count=6, mat_idx=1), 0.36)
+
+    bbm.verts.ensure_lookup_table()
+    bbone_vmap = {bn: [] for bn in bbnames}
+    for v, pairs in bvweights.items():
+        for bn, wval in pairs:
+            if wval > 0.001:
+                bbone_vmap[bn].append((v.index, wval))
+    bmesh_obj = finalize_mesh("BawalGalatamaMesh", bbm, bmats)
+    for bn in bbnames:
+        vg = bmesh_obj.vertex_groups.new(name=bn)
+        for vidx, wval in bbone_vmap[bn]:
+            vg.add([vidx], wval, "REPLACE")
+    bmesh_obj.parent = b_arm
+    bmod = bmesh_obj.modifiers.new(name="Armature", type="ARMATURE")
+    bmod.object = b_arm
+    _author_fish_animations(b_arm, bbnames, "bawal")
+    export_glb("bawal_merah.glb", animations=True)
+
+
+def _author_fish_animations(arm_obj, bnames, species_style="lele"):
+    # Species-specific propagating ichthyoid traveling-wave S-curve animations!
+    style_cfg = {
+        "lele":  {"cruise": [4.0, 7.0, 11.5, 16.5, 22.0, 27.0], "fight": [15.0, 14.0, 19.0, 25.0, 31.0, 36.0], "phase_lag": 0.78, "head_pitch": 7.5},
+        "carp":  {"cruise": [2.8, 4.5,  8.0, 13.5, 19.0, 23.0], "fight": [12.0, 11.0, 16.0, 22.0, 28.0, 33.0], "phase_lag": 0.68, "head_pitch": 5.0},
+        "patin": {"cruise": [2.4, 4.0,  7.5, 14.0, 21.0, 28.0], "fight": [11.0, 13.0, 20.0, 28.0, 34.0, 40.0], "phase_lag": 0.62, "head_pitch": 4.2},
+        "bawal": {"cruise": [3.5, 5.8,  9.5, 15.0, 20.0, 24.0], "fight": [19.0, 16.0, 22.0, 26.0, 30.0, 34.0], "phase_lag": 0.88, "head_pitch": 9.0},
+    }.get(species_style, {"cruise": [3.5, 5.5, 9.0, 14.0, 19.0, 24.0], "fight": [14.0, 12.0, 17.0, 23.0, 28.0, 34.0], "phase_lag": 0.72, "head_pitch": 5.5})
+
+    # 1. swim_cruise (24-frame seamless sinusoidal wave traveling head -> caudal fin)
     _new_action(arm_obj, "swim_cruise")
-    _key_pose(arm_obj, 1, {"FishHead": (0, 0, 5), mid_b: (0, 0, -9), rear_b: (0, 0, -14), tail_b: (0, 0, 20)})
-    _key_pose(arm_obj, 12, {"FishHead": (0, 0, -5), mid_b: (0, 0, 9), rear_b: (0, 0, 14), tail_b: (0, 0, -20)})
-    _key_pose(arm_obj, 24, {"FishHead": (0, 0, 5), mid_b: (0, 0, -9), rear_b: (0, 0, -14), tail_b: (0, 0, 20)})
+    amps_cruise = style_cfg["cruise"]
+    lag = style_cfg["phase_lag"]
+    for f in range(1, 25):
+        ph = ((f - 1) / 24.0) * math.tau
+        pose = {}
+        for bi, bn in enumerate(bnames):
+            amp = amps_cruise[min(bi, len(amps_cruise) - 1)]
+            yaw = amp * math.sin(ph - bi * lag)
+            if bi == 0:
+                yaw = -amps_cruise[0] * math.sin(ph + 0.35)
+            pose[bn] = (0.0, 0.0, yaw)
+        _key_pose(arm_obj, f, pose)
     _push_action_to_nla(arm_obj, "swim_cruise", 24)
 
-    # 2. fight_mouth (vigorous mouth-hooked head-shaking & rapid tail bursts)
+    # 2. fight_mouth (16-frame species-specific mouth-hooked headshake & tail thrust)
     _new_action(arm_obj, "fight_mouth")
-    _key_pose(arm_obj, 1, {"FishHead": (8, 6, 16), mid_b: (0, 0, -18), rear_b: (0, 0, -24), tail_b: (0, 0, -28)})
-    _key_pose(arm_obj, 6, {"FishHead": (-6, -6, -16), mid_b: (0, 0, 18), rear_b: (0, 0, 24), tail_b: (0, 0, 28)})
-    _key_pose(arm_obj, 12, {"FishHead": (8, 6, 16), mid_b: (0, 0, -18), rear_b: (0, 0, -24), tail_b: (0, 0, -28)})
-    _push_action_to_nla(arm_obj, "fight_mouth", 12)
+    amps_fight = style_cfg["fight"]
+    hpitch = style_cfg["head_pitch"]
+    for f in range(1, 17):
+        ph = ((f - 1) / 16.0) * math.tau
+        pose = {}
+        for bi, bn in enumerate(bnames):
+            amp = amps_fight[min(bi, len(amps_fight) - 1)]
+            yaw = amp * math.sin(ph - bi * (lag + 0.10))
+            roll = (9.5 if species_style == "bawal" and bi == 0 else (7.0 if bi == 0 else 4.2)) * math.cos(ph - bi * 0.5)
+            pitch = (hpitch * math.sin(ph * 2.0)) if bi == 0 else (2.5 * math.sin(ph) if species_style == "lele" and bi == 1 else 0.0)
+            pose[bn] = (pitch, roll, yaw)
+        _key_pose(arm_obj, f, pose)
+    _push_action_to_nla(arm_obj, "fight_mouth", 16)
 
-    # 3. fight_foul (awkward C-curved rolling sideways struggle when foul-hooked in body/tail/fin!)
+    # 3. fight_foul (18-frame awkward C-curved sideways rolling struggle when foul-hooked!)
     _new_action(arm_obj, "fight_foul")
-    _key_pose(arm_obj, 1, {"FishHead": (12, 22, 24), mid_b: (-10, 18, 20), rear_b: (8, -14, 24), tail_b: (0, 0, 32)})
-    _key_pose(arm_obj, 8, {"FishHead": (-10, -20, -18), mid_b: (10, -16, -22), rear_b: (-8, 16, -20), tail_b: (0, 0, -30)})
-    _key_pose(arm_obj, 16, {"FishHead": (12, 22, 24), mid_b: (-10, 18, 20), rear_b: (8, -14, 24), tail_b: (0, 0, 32)})
-    _push_action_to_nla(arm_obj, "fight_foul", 16)
+    for f in range(1, 19):
+        ph = ((f - 1) / 18.0) * math.tau
+        pose = {}
+        for bi, bn in enumerate(bnames):
+            c_bend = (14.0 + bi * 3.5) * math.sin(ph)
+            roll = 22.0 * math.cos(ph - bi * 0.3)
+            pose[bn] = (8.0 * math.sin(ph + bi), roll, c_bend)
+        _key_pose(arm_obj, f, pose)
+    _push_action_to_nla(arm_obj, "fight_foul", 18)
 
-    # 4. weigh_present (gentle living breathing & tail curl during official weighing & Catch-and-Release)
+    # 4. net_scoop_thrash (20-frame energetic surface splash arch as angler scoops fish into landing net!)
+    _new_action(arm_obj, "net_scoop_thrash")
+    for f in range(1, 21):
+        u = (f - 1) / 19.0
+        ph = u * math.tau * 2.0
+        damp = 1.0 - 0.55 * u
+        pose = {}
+        for bi, bn in enumerate(bnames):
+            yaw = (18.0 + bi * 4.5) * damp * math.sin(ph - bi * 0.7)
+            arch = (9.0 - bi * 2.0) * damp * math.cos(ph * 0.5)
+            pose[bn] = (arch, 10.0 * damp * math.sin(ph), yaw)
+        _key_pose(arm_obj, f, pose)
+    _push_action_to_nla(arm_obj, "net_scoop_thrash", 20)
+
+    # 5. weigh_present (36-frame calm living gill-breathing & gentle tail poise inside wet weigh cradle)
     _new_action(arm_obj, "weigh_present")
-    _key_pose(arm_obj, 1, {"FishHead": (2, 0, 3), mid_b: (0, 0, -4), tail_b: (0, 0, 10)})
-    _key_pose(arm_obj, 18, {"FishHead": (-2, 0, -3), mid_b: (0, 0, 4), tail_b: (0, 0, -10)})
-    _key_pose(arm_obj, 36, {"FishHead": (2, 0, 3), mid_b: (0, 0, -4), tail_b: (0, 0, 10)})
+    for f in (1, 10, 19, 28, 36):
+        ph = ((f - 1) / 35.0) * math.tau
+        pose = {}
+        for bi, bn in enumerate(bnames):
+            pose[bn] = (1.8 * math.sin(ph) if bi == 0 else 0.0, 1.5 * math.cos(ph), (2.0 + bi * 2.2) * math.sin(ph - bi * 0.5))
+        _key_pose(arm_obj, f, pose)
     _push_action_to_nla(arm_obj, "weigh_present", 36)
 
 
@@ -1494,9 +2118,16 @@ def build_bait_prep_and_venue_extras():
     m_label = make_mat("Mat_EssenLabel", (0.94, 0.88, 0.72), roughness=0.65)
     m_hook = make_mat("Mat_GalatamaHookSteel", (0.84, 0.87, 0.90), roughness=0.16, metallic=0.96)
     m_line = make_mat("Mat_HookLeaderLine", (0.88, 0.95, 1.0), roughness=0.12, alpha=0.72)
-    m_skin = make_mat("Mat_AnglerHandSkin", (0.48, 0.245, 0.128), roughness=0.58)
-    m_cup = make_mat("Mat_WaterCup", (0.72, 0.86, 0.94), roughness=0.18, alpha=0.65)
+    m_skin = make_mat("Mat_AnglerHandSkin", (0.48, 0.245, 0.128), roughness=0.54)
+    m_cup = make_mat("Mat_WaterCup", (0.72, 0.86, 0.94), roughness=0.16, alpha=0.58)
     m_box = make_mat("Mat_BgTackleBox", (0.12, 0.13, 0.15), roughness=0.70)
+    m_amber = make_mat("Mat_EssenLiquidAmber", (0.84, 0.48, 0.08), roughness=0.12, alpha=0.88)
+    m_pandan = make_mat("Mat_EssenPandanVial", (0.16, 0.56, 0.24), roughness=0.16, alpha=0.86)
+    m_gold_cap = make_mat("Mat_VialCapGold", (0.85, 0.68, 0.22), roughness=0.28, metallic=0.72)
+    m_saucer = make_mat("Mat_CeramicSaucer", (0.90, 0.88, 0.83), roughness=0.34)
+    m_water_in = make_mat("Mat_CupWater", (0.64, 0.85, 0.96), roughness=0.08, alpha=0.72)
+    m_cuff = make_mat("Mat_SleeveCuff", (0.10, 0.11, 0.14), roughness=0.74)
+    m_cuff_red = make_mat("Mat_SleeveTrimRed", (0.82, 0.14, 0.15), roughness=0.56)
 
     # 1. Wooden Tackle Table + Background Props (Bowl centered at origin (0, 0, 0))
     bm_tbl = bmesh.new()
@@ -1515,20 +2146,48 @@ def build_bait_prep_and_venue_extras():
         add_part_box(bm_tbl, (cx, cy, 0.058), (0.042, 0.024, 0.118), rot_euler=(0.24 * math.sin(ma), -0.24 * math.cos(ma), ma), mat_idx=1)
     add_part_Limb(bm_tbl, (0, 0, 0.0), (0, 0, 0.016), 0.122, 0.128, segments=22, mat_idx=1)
 
-    # Essen Lele Glass Bottle + Blue Dropper Cap on Left-Rear (-X = -0.26, +Y = 0.14)
-    add_part_Limb(bm_tbl, (-0.26, 0.14, 0.0), (-0.26, 0.14, 0.105), 0.030, 0.030, segments=14, mat_idx=2)
-    add_part_Limb(bm_tbl, (-0.26, 0.14, 0.105), (-0.26, 0.14, 0.135), 0.030, 0.014, segments=14, mat_idx=2)
-    add_part_Limb(bm_tbl, (-0.26, 0.14, 0.135), (-0.26, 0.14, 0.162), 0.015, 0.014, segments=12, mat_idx=3)
-    add_part_Limb(bm_tbl, (-0.26, 0.14, 0.028), (-0.26, 0.14, 0.085), 0.031, 0.031, segments=14, mat_idx=4)
-
-    # Measuring Water Cup & Measuring Spoon on Right-Rear (+X = 0.25, +Y = 0.12)
-    add_part_Limb(bm_tbl, (0.25, 0.13, 0.0), (0.25, 0.13, 0.10), 0.036, 0.044, segments=14, mat_idx=5)
-    add_part_Limb(bm_tbl, (0.22, -0.14, 0.008), (0.33, -0.09, 0.012), 0.006, 0.005, segments=8, mat_idx=1)
-    add_part_sphere(bm_tbl, (0.20, -0.15, 0.010), (0.022, 0.018, 0.009), segments=10, ring_count=6, mat_idx=1)
-
-    # Soft background tackle box on rear edge
-    add_part_box(bm_tbl, (-0.22, 0.34, 0.09), (0.32, 0.18, 0.18), rot_euler=(0, 0, 0.15), mat_idx=6)
     finalize_mesh("PrepTableAndBowl", bm_tbl, [m_table, m_bowl, m_glass, m_cap_b, m_label, m_cup, m_box])
+    bm_tbl = bmesh.new()
+    # 1) Essen Lele Glass Dropper Bottle + Amber Liquid + Blue Cap + Dropper Bulb (framed upper-left of bowl!)
+    ex, ey = -0.195, 0.135
+    add_part_Limb(bm_tbl, (ex, ey, 0.0), (ex, ey, 0.104), 0.029, 0.029, segments=18, mat_idx=2)
+    add_part_Limb(bm_tbl, (ex, ey, 0.006), (ex, ey, 0.086), 0.025, 0.025, segments=16, mat_idx=7) # Amber Essen inside
+    add_part_Limb(bm_tbl, (ex, ey, 0.104), (ex, ey, 0.132), 0.029, 0.013, segments=18, mat_idx=2)
+    add_part_Limb(bm_tbl, (ex, ey, 0.132), (ex, ey, 0.154), 0.015, 0.014, segments=14, mat_idx=3)
+    add_part_Limb(bm_tbl, (ex, ey, 0.154), (ex, ey, 0.174), 0.009, 0.007, segments=12, mat_idx=6) # Rubber dropper pipette bulb
+    add_part_Limb(bm_tbl, (ex, ey, 0.026), (ex, ey, 0.082), 0.0298, 0.0298, segments=18, mat_idx=4)
+
+    # 2) Green Pandan Oplosan Glass Vial + Gold Cap beside Essen Lele
+    px, py = -0.132, 0.195
+    add_part_Limb(bm_tbl, (px, py, 0.0), (px, py, 0.078), 0.021, 0.021, segments=16, mat_idx=8)
+    add_part_Limb(bm_tbl, (px, py, 0.078), (px, py, 0.096), 0.021, 0.011, segments=16, mat_idx=8)
+    add_part_Limb(bm_tbl, (px, py, 0.096), (px, py, 0.114), 0.012, 0.012, segments=14, mat_idx=9)
+    add_part_Limb(bm_tbl, (px, py, 0.020), (px, py, 0.062), 0.0218, 0.0218, segments=16, mat_idx=4)
+
+    # 3) Ceramic Pellet Saucer + Raw Pelet & Corn Heap (framed lower-left of bowl!)
+    sx, sy = -0.185, -0.115
+    add_part_Limb(bm_tbl, (sx, sy, 0.0), (sx, sy, 0.012), 0.052, 0.064, segments=20, mat_idx=10)
+    add_part_Limb(bm_tbl, (sx, sy, 0.012), (sx, sy, 0.022), 0.064, 0.068, segments=20, mat_idx=10)
+    for gi in range(18):
+        ga = gi * 1.25
+        gr = 0.010 + (gi % 4) * 0.011
+        add_part_sphere(bm_tbl, (sx + math.cos(ga) * gr, sy + math.sin(ga) * gr, 0.018 + (gi % 3) * 0.004), (0.009, 0.008, 0.006), segments=10, ring_count=6, mat_idx=12)
+
+    # 4) Measuring Water Cup with Clear Water Level & Measuring Spoon (framed right of bowl!)
+    wx, wy = 0.195, 0.125
+    add_part_Limb(bm_tbl, (wx, wy, 0.0), (wx, wy, 0.102), 0.034, 0.042, segments=18, mat_idx=5)
+    add_part_Limb(bm_tbl, (wx, wy, 0.005), (wx, wy, 0.072), 0.031, 0.037, segments=16, mat_idx=11)
+    add_part_Limb(bm_tbl, (0.175, -0.125, 0.008), (0.265, -0.075, 0.014), 0.0055, 0.0045, segments=10, mat_idx=0)
+    add_part_sphere(bm_tbl, (0.158, -0.135, 0.010), (0.021, 0.016, 0.008), segments=12, ring_count=8, mat_idx=10)
+
+    # 5) Low-profile dark tackle tray with crimson latch on far-left rear corner (out of glass bottle silhouette!)
+    add_part_box(bm_tbl, (-0.34, 0.28, 0.032), (0.20, 0.13, 0.064), rot_euler=(0, 0, 0.18), mat_idx=6)
+    add_part_box(bm_tbl, (-0.33, 0.215, 0.042), (0.048, 0.010, 0.018), rot_euler=(0, 0, 0.18), mat_idx=9)
+    finalize_mesh(
+        "TableSupplies",
+        bm_tbl,
+        [m_table, m_bowl, m_glass, m_cap_b, m_label, m_cup, m_box, m_amber, m_pandan, m_gold_cap, m_saucer, m_water_in, m_grain],
+    )
 
     # 2. Separate Morphable 3D Bait Dough Mass inside Bowl (BaitDoughMesh)
     bm_d = bmesh.new()
@@ -1578,33 +2237,86 @@ def build_bait_prep_and_venue_extras():
     add_part_Limb(bm_hk, hc + Vector((0, 0, 0.058)), hc + Vector((-0.02, 0.01, 0.24)), 0.0011, 0.0011, segments=6, mat_idx=1)
     finalize_mesh("CloseUpHookMesh", bm_hk, [m_hook, m_line])
 
-    # Molded Teardrop Hook-Bait wrapping shank & lower bend while keeping sharp point at (+0.035, 0, +0.020) EXPOSED!
+    # Neat Proportional Teardrop Hook-Bait wrapping lower shank while leaving hook eye (+0.058) & sharp barbless point (+0.035, 0, +0.020) CLEARLY EXPOSED!
     bm_hb = bmesh.new()
-    add_part_sphere(bm_hb, hc + Vector((0.008, 0.0, 0.008)), (0.020, 0.018, 0.032), segments=16, ring_count=12, mat_idx=0)
-    add_part_sphere(bm_hb, hc + Vector((0.016, 0.0, -0.012)), (0.017, 0.016, 0.020), segments=14, ring_count=10, mat_idx=0)
+    add_part_sphere(bm_hb, hc + Vector((0.005, 0.0, 0.012)), (0.012, 0.011, 0.021), segments=18, ring_count=12, mat_idx=0)
+    add_part_sphere(bm_hb, hc + Vector((0.012, 0.0, -0.008)), (0.013, 0.012, 0.014), segments=16, ring_count=10, mat_idx=0)
     finalize_mesh("CloseUpHookBaitMesh", bm_hb, [m_dough])
 
-    # Detailed Articulated Left & Right Hands with Individual Thumb + 4 Fingers for Close-Up Baiting Animation!
+    # Realistic Asymmetric Close-Up Angler Hands with Smooth Separate Curved Fingernails (ZERO blocky remesh nail pixels!)
+    # Left Hand (-X): holds upper hook eye & shank steadily; Right Hand (+X): pinches & molds dough teardrop onto shank!
+    m_nail = make_mat("Mat_Nail", (0.58, 0.36, 0.27), roughness=0.28)
     for hname, sgn in (("PrepHandLeft", -1.0), ("PrepHandRight", 1.0)):
         bm_h = bmesh.new()
-        wrist = hc + Vector((sgn * 0.16, -0.10, -0.03))
-        palm = hc + Vector((sgn * 0.095, -0.045, -0.01))
-        add_part_Limb(bm_h, wrist, palm, 0.032, 0.036, segments=12, mat_idx=0)
-        add_part_sphere(bm_h, palm, (0.038, 0.042, 0.020), segments=12, ring_count=8, mat_idx=0)
-        # Thumb pinching inward toward hook bait
-        th1 = palm + Vector((-sgn * 0.035, 0.025, 0.008))
-        th2 = hc + Vector((sgn * 0.026, -0.012, 0.006))
-        add_part_Limb(bm_h, palm, th1, 0.013, 0.011, segments=8, mat_idx=0)
-        add_part_Limb(bm_h, th1, th2, 0.011, 0.009, segments=8, mat_idx=0)
-        # Index, Middle, Ring, Pinky fingers with natural knuckles
-        for fi, dz in enumerate((0.022, 0.006, -0.010, -0.024)):
-            kn = palm + Vector((-sgn * 0.025, 0.032, dz))
-            mid_f = kn + Vector((-sgn * 0.028, 0.016, dz * 0.2))
-            tip_f = mid_f + Vector((-sgn * 0.018, 0.005, 0.0))
-            r_base = 0.0105 - fi * 0.0008
-            add_part_Limb(bm_h, kn, mid_f, r_base, r_base * 0.86, segments=8, mat_idx=0)
-            add_part_Limb(bm_h, mid_f, tip_f, r_base * 0.85, r_base * 0.72, segments=8, mat_idx=0)
-        finalize_mesh(hname, bm_h, [m_skin])
+        z_shift = 0.032 if sgn < 0 else -0.004 # Left hand holds hook eye higher; right hand molds bait lower!
+        forearm = hc + Vector((sgn * 0.24, -0.17, -0.050 + z_shift * 0.5))
+        wrist = hc + Vector((sgn * 0.146, -0.094, -0.022 + z_shift * 0.7))
+        palm = hc + Vector((sgn * 0.088, -0.040, -0.005 + z_shift))
+        add_part_Limb(bm_h, forearm, wrist, 0.033, 0.028, segments=16, mat_idx=0)
+        add_part_Limb(bm_h, wrist, palm, 0.028, 0.034, segments=16, mat_idx=0)
+        add_part_sphere(bm_h, palm, (0.035, 0.039, 0.017), segments=18, ring_count=12, mat_idx=0)
+        thenar = palm + Vector((-sgn * 0.016, 0.012, 0.009))
+        add_part_sphere(bm_h, thenar, (0.018, 0.020, 0.013), segments=14, ring_count=10, mat_idx=0)
+
+        # Opposing thumb pinching toward hook eye (Left) or dough teardrop (Right)
+        pinch_target = (hc + Vector((-0.009, -0.008, 0.048))) if sgn < 0 else (hc + Vector((0.022, -0.010, 0.004)))
+        th0 = thenar + Vector((-sgn * 0.015, 0.014, 0.004))
+        th1 = palm.lerp(pinch_target, 0.56) + Vector((0.0, 0.014, 0.005))
+        th2 = pinch_target
+        add_part_Limb(bm_h, th0, th1, 0.0122, 0.0102, segments=12, mat_idx=0)
+        add_part_Limb(bm_h, th1, th2, 0.0102, 0.0080, segments=12, mat_idx=0)
+        add_part_sphere(bm_h, th1, (0.0105, 0.0105, 0.0100), segments=14, ring_count=10, mat_idx=0)
+        add_part_sphere(bm_h, th2, (0.0082, 0.0090, 0.0074), segments=14, ring_count=10, mat_idx=0)
+
+        nail_plates = [(th2 + Vector((sgn * 0.0038, -0.0032, 0.0035)), (0.0042, 0.0052, 0.0014))]
+        # Index finger pinches opposite thumb; Middle, Ring, Pinky curl naturally downward out of sightline!
+        finger_specs = [
+            (0.020, 0.0094, 1.00, 0.002, False),
+            (0.005, 0.0098, 0.98, -0.014, True),
+            (-0.010, 0.0091, 0.90, -0.024, True),
+            (-0.024, 0.0080, 0.78, -0.032, True),
+        ]
+        for dz, r_base, flen, curl_z, tucked in finger_specs:
+            kn = palm + Vector((-sgn * 0.023, 0.029, dz))
+            if not tucked:
+                idx_target = (hc + Vector((-0.006, 0.010, 0.050))) if sgn < 0 else (hc + Vector((0.021, 0.011, 0.008)))
+                p1 = kn.lerp(idx_target, 0.42) + Vector((0.0, 0.008, 0.004))
+                p2 = kn.lerp(idx_target, 0.74) + Vector((0.0, 0.005, 0.002))
+                tip_f = idx_target
+            else:
+                p1 = kn + Vector((-sgn * 0.018 * flen, 0.016 * flen, curl_z * 0.35))
+                p2 = p1 + Vector((-sgn * 0.011 * flen, 0.004 * flen, curl_z * 0.65))
+                tip_f = p2 + Vector((sgn * 0.004 * flen, -0.010 * flen, curl_z * 0.55))
+            add_part_Limb(bm_h, kn, p1, r_base, r_base * 0.88, segments=12, mat_idx=0)
+            add_part_Limb(bm_h, p1, p2, r_base * 0.87, r_base * 0.77, segments=12, mat_idx=0)
+            add_part_Limb(bm_h, p2, tip_f, r_base * 0.76, r_base * 0.65, segments=12, mat_idx=0)
+            for joint, rad in ((kn, r_base * 1.02), (p1, r_base * 0.89), (p2, r_base * 0.77), (tip_f, r_base * 0.66)):
+                add_part_sphere(bm_h, joint, (rad, rad, rad * 0.92), segments=14, ring_count=10, mat_idx=0)
+            if not tucked:
+                nail_plates.append((tip_f + Vector((-sgn * 0.001, 0.0038, r_base * 0.46)), (0.0042, 0.0050, 0.0013)))
+
+        hand = finalize_mesh(hname, bm_h, [m_skin, m_nail, m_cuff, m_cuff_red])
+        # 1) Fuse ONLY the organic skin into one seamless smooth mesh
+        bpy.context.view_layer.objects.active = hand
+        remesh = hand.modifiers.new("SkinContinuity", "REMESH")
+        remesh.mode = "VOXEL"
+        remesh.voxel_size = 0.0016
+        remesh.use_smooth_shade = True
+        bpy.ops.object.modifier_apply(modifier=remesh.name)
+
+        # 2) Append smooth curved anatomical fingernail domes & tailored jersey sleeve cuff AFTER remesh (crisp clean borders!)
+        bm_extra = bmesh.new()
+        bm_extra.from_mesh(hand.data)
+        for npos, nradii in nail_plates:
+            add_part_sphere(bm_extra, npos, nradii, segments=16, ring_count=10, mat_idx=1)
+        cuff_end = wrist.lerp(forearm, 0.16)
+        cuff_outer = forearm + Vector((sgn * 0.03, -0.02, -0.01))
+        add_part_Limb(bm_extra, cuff_outer, cuff_end, 0.037, 0.0315, segments=18, mat_idx=2)
+        trim_a = wrist.lerp(forearm, 0.14)
+        trim_b = wrist.lerp(forearm, 0.21)
+        add_part_Limb(bm_extra, trim_b, trim_a, 0.0325, 0.0320, segments=18, mat_idx=3)
+        bm_extra.to_mesh(hand.data)
+        bm_extra.free()
 
     export_glb("bait_prep_station.glb")
 
@@ -1644,6 +2356,40 @@ def build_bait_prep_and_venue_extras():
     finalize_mesh("BenderaMerahPutih", bm_fl, [m_fpole, m_fred, m_fwht])
     export_glb("bendera_merah_putih.glb")
 
+    # 7D. Sculpted Indonesian Automatic Scooter (Motor Matic Parkir Pemancing) — replaces primitive box placeholder!
+    reset_scene()
+    m_mbody = make_mat("Mat_ScooterBody", (0.76, 0.13, 0.14), roughness=0.28, metallic=0.18)
+    m_mtrim = make_mat("Mat_ScooterDarkPlastic", (0.11, 0.12, 0.14), roughness=0.68)
+    m_mseat = make_mat("Mat_ScooterSeatVinyl", (0.08, 0.08, 0.09), roughness=0.56)
+    m_mtire = make_mat("Mat_ScooterTire", (0.07, 0.07, 0.08), roughness=0.88)
+    m_mrim = make_mat("Mat_ScooterAlloy", (0.76, 0.79, 0.82), roughness=0.26, metallic=0.88)
+    m_mlamp = make_mat("Mat_ScooterHeadlamp", (0.94, 0.96, 1.0), roughness=0.12, emission=(0.90, 0.95, 1.0, 0.35))
+    bm_sc = bmesh.new()
+    # Front & Rear tires + alloy hubs (aligned along Y forward/back, X axle)
+    for wy in (-0.62, 0.58):
+        add_part_Limb(bm_sc, (-0.055, wy, 0.24), (0.055, wy, 0.24), 0.23, 0.23, segments=14, mat_idx=3)
+        add_part_Limb(bm_sc, (-0.062, wy, 0.24), (0.062, wy, 0.24), 0.135, 0.135, segments=12, mat_idx=4)
+    # Front fork legs & aerodynamic front shield fairing
+    for fx in (-0.07, 0.07):
+        add_part_Limb(bm_sc, (fx, -0.62, 0.24), (fx * 0.85, -0.44, 0.76), 0.022, 0.024, segments=8, mat_idx=4)
+    add_part_sphere(bm_sc, (0.0, -0.50, 0.62), (0.19, 0.16, 0.26), segments=12, ring_count=8, mat_idx=0)
+    add_part_box(bm_sc, (0.0, -0.64, 0.44), (0.24, 0.22, 0.06), rot_euler=(0.32, 0, 0), mat_idx=0)
+    # Headlamp cowling + LED lens + handlebars + dual rear-view mirrors
+    add_part_sphere(bm_sc, (0.0, -0.45, 0.93), (0.15, 0.13, 0.10), segments=10, ring_count=8, mat_idx=0)
+    add_part_sphere(bm_sc, (0.0, -0.56, 0.92), (0.09, 0.04, 0.055), segments=10, ring_count=6, mat_idx=5)
+    add_part_Limb(bm_sc, (-0.31, -0.41, 0.96), (0.31, -0.41, 0.96), 0.018, 0.018, segments=8, mat_idx=1)
+    for sx in (-1.0, 1.0):
+        add_part_Limb(bm_sc, (sx * 0.22, -0.42, 0.97), (sx * 0.29, -0.40, 1.12), 0.007, 0.006, segments=6, mat_idx=4)
+        add_part_sphere(bm_sc, (sx * 0.31, -0.40, 1.13), (0.052, 0.022, 0.036), segments=8, ring_count=6, mat_idx=1)
+    # Step-through floorboard (dek kaki matic), rear body panels, stepped dual seat & exhaust muffler
+    add_part_box(bm_sc, (0.0, -0.12, 0.24), (0.34, 0.48, 0.07), mat_idx=1)
+    add_part_sphere(bm_sc, (0.0, 0.34, 0.56), (0.21, 0.44, 0.19), segments=12, ring_count=8, mat_idx=0)
+    add_part_sphere(bm_sc, (0.0, 0.28, 0.73), (0.17, 0.38, 0.085), segments=12, ring_count=8, mat_idx=2)
+    add_part_Limb(bm_sc, (0.14, 0.18, 0.23), (0.16, 0.66, 0.31), 0.042, 0.048, segments=10, mat_idx=1)
+    add_part_box(bm_sc, (0.0, 0.72, 0.68), (0.24, 0.14, 0.04), mat_idx=4)
+    finalize_mesh("MotorMaticParkir", bm_sc, [m_mbody, m_mtrim, m_mseat, m_mtire, m_mrim, m_mlamp])
+    export_glb("motor_matic_parkir.glb")
+
 
 if __name__ == "__main__":
     build_angler_humanoid()
@@ -1653,4 +2399,4 @@ if __name__ == "__main__":
     build_indonesian_venue_props()
     build_galatama_fish_models()
     build_bait_prep_and_venue_extras()
-    print("=== ALL 18 GALATAMA 3D GLB ASSETS GENERATED SUCCESSFULLY ===")
+    print("=== ALL 19 GALATAMA 3D GLB ASSETS GENERATED SUCCESSFULLY ===")

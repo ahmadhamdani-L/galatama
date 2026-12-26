@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"galatama/backend/internal/database"
+	"galatama/backend/internal/fishai"
 	"galatama/backend/internal/fishing"
 	"galatama/backend/internal/inventory"
 	"galatama/backend/internal/leaderboard"
@@ -82,13 +83,19 @@ type OutboundEnvelope struct {
 }
 
 type PondConditions struct {
-	Weather      string  `json:"weather"`
-	WaterTempC   float64 `json:"water_temp_c"`
-	Turbidity    float64 `json:"turbidity"`
-	WindSpeedMPS float64 `json:"wind_speed_mps"`
-	WindDirX     float64 `json:"wind_dir_x"`
-	WindDirZ     float64 `json:"wind_dir_z"`
-	FishActivity string  `json:"fish_activity"`
+	Weather         string  `json:"weather"`
+	WeatherLabel    string  `json:"weather_label,omitempty"`
+	TimeOfDay       string  `json:"time_of_day,omitempty"` // "day" | "dusk" | "night"
+	TimeLabel       string  `json:"time_label,omitempty"`
+	TemperatureC    float64 `json:"temperature_c,omitempty"`
+	WaterTempC      float64 `json:"water_temp_c"`
+	DissolvedOxygen float64 `json:"dissolved_oxygen,omitempty"`
+	Turbidity       float64 `json:"turbidity"`
+	WindSpeedMPS    float64 `json:"wind_speed_mps"`
+	WindDirX        float64 `json:"wind_dir_x"`
+	WindDirZ        float64 `json:"wind_dir_z"`
+	PreferredAroma  string  `json:"preferred_aroma,omitempty"`
+	FishActivity    string  `json:"fish_activity"`
 }
 
 type TournamentConfig struct {
@@ -111,7 +118,8 @@ type Config struct {
 	ReconnectGrace  time.Duration
 	BiteDelayScale  float64
 	Store           database.Store
-	BaitLookup      func(string) inventory.BaitPhysicsProfile
+	HallOfFame      *leaderboard.HallOfFame
+	BaitLookup      func(userID, baitID string) inventory.BaitPhysicsProfile
 	Tournament      *TournamentConfig
 	OnPlayerEvicted func(roomID, playerID string)
 	OnRoomClosed    func(roomID string, peakPlayers int)
@@ -128,6 +136,7 @@ type Summary struct {
 	CurrentPlayers int            `json:"current_players"`
 	MaxPlayers     int            `json:"max_players"`
 	Weather        string         `json:"weather"`
+	TimeOfDay      string         `json:"time_of_day,omitempty"`
 	RankingMode    string         `json:"ranking_mode"`
 	RemainingSec   int            `json:"remaining_sec"`
 }
@@ -239,6 +248,7 @@ func NewRoom(cfg Config, logger *slog.Logger, auditor *security.Auditor, onBroad
 		CurrentPlayers: 0,
 		MaxPlayers:     cfg.MaxPlayers,
 		Weather:        "clear",
+		TimeOfDay:      "day",
 		RankingMode:    rankMode,
 		RemainingSec:   remSec,
 	})
@@ -273,6 +283,7 @@ func (r *Room) Run(ctx context.Context) {
 
 	members := make(map[string]*memberSlot, r.cfg.MaxPlayers)
 	encounters := make(map[string]*fishing.Encounter, r.cfg.MaxPlayers)
+	blocked := make(map[string]map[string]bool)
 	var stations [player.MaxStationsPerPond + 1]string // 1-indexed station owner playerID
 
 	rankMode := leaderboard.ModeHeaviestSingle
@@ -283,14 +294,25 @@ func (r *Room) Run(ctx context.Context) {
 	rng := mrand.New(mrand.NewSource(time.Now().UnixNano()))
 
 	conditions := PondConditions{
-		Weather:      "clear",
-		WaterTempC:   27.5,
-		Turbidity:    0.36,
-		WindSpeedMPS: 1.8,
-		WindDirX:     0.85,
-		WindDirZ:     0.35,
-		FishActivity: "active",
+		Weather:         "clear",
+		WeatherLabel:    "Cerah Terik",
+		TimeOfDay:       "day",
+		TimeLabel:       "Siang Galatama",
+		TemperatureC:    30.2,
+		WaterTempC:      28.8,
+		DissolvedOxygen: 6.4,
+		Turbidity:       0.36,
+		WindSpeedMPS:    1.8,
+		WindDirX:        0.85,
+		WindDirZ:        0.35,
+		PreferredAroma:  "Gurih Manis",
+		FishActivity:    "active",
 	}
+	hotspots := fishai.NewDefaultPondHotspots(rng)
+	aromaCasts := make(map[string]int)
+	totalRoomCasts := 0
+	weatherTickSec := 0
+	weatherIdx := 0
 
 	state := StateActive
 	var eventSeq uint64
@@ -314,6 +336,7 @@ func (r *Room) Run(ctx context.Context) {
 			CurrentPlayers: len(members),
 			MaxPlayers:     r.cfg.MaxPlayers,
 			Weather:        conditions.Weather,
+			TimeOfDay:      conditions.TimeOfDay,
 			RankingMode:    string(rankMode),
 			RemainingSec:   remainingSec,
 		})
@@ -387,6 +410,10 @@ func (r *Room) Run(ctx context.Context) {
 		}
 		delete(encounters, pid)
 		delete(members, pid)
+		delete(blocked, pid)
+		for _, peerMap := range blocked {
+			delete(peerMap, pid)
+		}
 		updateSummary()
 		broadcast("PLAYER_LEFT", map[string]any{
 			"player_id": pid,
@@ -408,21 +435,32 @@ func (r *Room) Run(ctx context.Context) {
 				stationMap[i] = stations[i]
 			}
 		}
+		var records []leaderboard.PondRecordEntry
+		if r.cfg.HallOfFame != nil {
+			records = r.cfg.HallOfFame.ListRecords()
+		}
 		return map[string]any{
-			"room":        r.GetSummary(),
-			"rules":       rules.ForPond(r.cfg.PondID),
-			"conditions":  conditions,
-			"players":     plist,
-			"stations":    stationMap,
-			"leaderboard": board.Snapshot(),
+			"room":          r.GetSummary(),
+			"rules":         rules.ForPond(r.cfg.PondID),
+			"conditions":    conditions,
+			"surface_clues": hotspots,
+			"players":       plist,
+			"stations":      stationMap,
+			"leaderboard":   board.Snapshot(),
+			"categories":    board.CategoriesSnapshot(),
+			"pond_records":  records,
 		}
 	}
 
 	accObj := &roomStateAccess{
 		members:              members,
 		encounters:           encounters,
+		blocked:              blocked,
 		stations:             &stations,
 		conditions:           &conditions,
+		hotspots:             &hotspots,
+		aromaCasts:           aromaCasts,
+		totalRoomCasts:       &totalRoomCasts,
 		board:                board,
 		rng:                  rng,
 		rankMode:             rankMode,
@@ -439,23 +477,31 @@ func (r *Room) Run(ctx context.Context) {
 
 	// Expose closures to typed methods via command closures queued on r.cmdCh
 	r.runLoop(ctx, simTicker, fishTicker, houseTicker, func() {
-		// 15 Hz simulation & movement batch tick
+		// 15 Hz simulation & movement batch tick (compact 1 cm precision & omitted idle defaults)
 		deltas := make([]PlayerMoveDelta, 0, 16)
 		for _, slot := range members {
 			if !slot.dirtyMove {
 				continue
 			}
+			fState := slot.data.FishingState
+			if fState == player.FishingIdle {
+				fState = ""
+			}
+			var ackSeq uint64
+			if slot.lastCorrected {
+				ackSeq = slot.data.LastInputSeq
+			}
 			deltas = append(deltas, PlayerMoveDelta{
 				PlayerID:     slot.data.PlayerID,
-				X:            round3(slot.data.Transform.X),
-				Y:            round3(slot.data.Transform.Y),
-				Z:            round3(slot.data.Transform.Z),
-				Yaw:          round3(slot.data.Transform.Yaw),
+				X:            round2(slot.data.Transform.X),
+				Y:            round2(slot.data.Transform.Y),
+				Z:            round2(slot.data.Transform.Z),
+				Yaw:          round2(slot.data.Transform.Yaw),
 				AnimState:    slot.data.AnimState,
 				StationID:    slot.data.StationID,
 				RodEquipped:  slot.data.RodEquipped,
-				FishingState: slot.data.FishingState,
-				AckSeq:       slot.data.LastInputSeq,
+				FishingState: fState,
+				AckSeq:       ackSeq,
 				Corrected:    slot.lastCorrected,
 			})
 			slot.dirtyMove = false
@@ -468,12 +514,78 @@ func (r *Room) Run(ctx context.Context) {
 		// 10 Hz authoritative Fish AI & Fight progression
 		r.stepFishingEncounters(accObj, 0.100)
 	}, func() {
-		// 1 Hz housekeeping: disconnect grace timeouts & tournament timer
+		// 1 Hz housekeeping: disconnect grace timeouts, dynamic pond hotspots, weather cycle & tournament timer
 		now := time.Now()
 		for pid, slot := range members {
 			if !slot.data.Connected && now.Sub(slot.data.DisconnectedAt) >= r.cfg.ReconnectGrace {
 				evictMember(pid, "reconnect_timeout")
 			}
+		}
+
+		// Step dynamic fish micro-hotspots ("blukutuk" & "klepek" surface clues) & weather transitions
+		fishai.StepPondHotspots(hotspots, conditions.Weather, 1.0, rng)
+		weatherTickSec++
+		weatherChanged := false
+		if weatherTickSec%42 == 0 {
+			weatherIdx = (weatherIdx + 1) % 3
+			weatherChanged = true
+			switch weatherIdx {
+			case 0:
+				conditions.Weather = "clear"
+				conditions.WeatherLabel = "Cerah Terik"
+				conditions.WaterTempC = 29.1
+				conditions.TemperatureC = 30.4
+				conditions.DissolvedOxygen = 6.2
+				conditions.Turbidity = 0.35
+				conditions.WindSpeedMPS = 1.6
+				conditions.PreferredAroma = "Gurih Manis"
+			case 1:
+				conditions.Weather = "overcast"
+				conditions.WeatherLabel = "Mendung Teduh"
+				conditions.WaterTempC = 27.3
+				conditions.TemperatureC = 28.1
+				conditions.DissolvedOxygen = 7.1
+				conditions.Turbidity = 0.44
+				conditions.WindSpeedMPS = 2.5
+				conditions.PreferredAroma = "Gurih Standar"
+			case 2:
+				conditions.Weather = "light_rain"
+				conditions.WeatherLabel = "Hujan Rintik"
+				conditions.WaterTempC = 25.8
+				conditions.TemperatureC = 25.5
+				conditions.DissolvedOxygen = 7.8
+				conditions.Turbidity = 0.56
+				conditions.WindSpeedMPS = 3.1
+				conditions.PreferredAroma = "Amis Gurih Tajam"
+			}
+			// Natural day -> dusk -> night progression every 2 weather shifts
+			if weatherTickSec%84 == 0 {
+				switch conditions.TimeOfDay {
+				case "day":
+					conditions.TimeOfDay = "dusk"
+					conditions.TimeLabel = "Sore Senja"
+				case "dusk":
+					conditions.TimeOfDay = "night"
+					conditions.TimeLabel = "Malam Galatama (Starlight)"
+					conditions.TemperatureC = math.Min(conditions.TemperatureC, 24.8)
+				default:
+					conditions.TimeOfDay = "day"
+					conditions.TimeLabel = "Siang Galatama"
+				}
+			}
+			// Decay aroma saturation slightly when weather shifts
+			for k, v := range aromaCasts {
+				aromaCasts[k] = v / 2
+			}
+			totalRoomCasts = totalRoomCasts / 2
+			updateSummary()
+		}
+		if len(members) > 0 && (weatherChanged || weatherTickSec%7 == 0) {
+			broadcast("POND_ATMOSPHERE", map[string]any{
+				"conditions":      conditions,
+				"surface_clues":   hotspots,
+				"weather_changed": weatherChanged,
+			}, "")
 		}
 		if r.cfg.RoomType == TypeTournament && state == StateActive && remainingSec > 0 {
 			remainingSec--
@@ -492,6 +604,7 @@ func (r *Room) Run(ctx context.Context) {
 					"state":         state,
 					"remaining_sec": 0,
 					"results":       results,
+					"categories":    board.CategoriesSnapshot(),
 				}, "")
 			}
 			updateSummary()
@@ -508,8 +621,12 @@ func (r *Room) Run(ctx context.Context) {
 type roomStateAccess struct {
 	members              map[string]*memberSlot
 	encounters           map[string]*fishing.Encounter
+	blocked              map[string]map[string]bool
 	stations             *[player.MaxStationsPerPond + 1]string
 	conditions           *PondConditions
+	hotspots             *[]fishai.PondHotspot
+	aromaCasts           map[string]int
+	totalRoomCasts       *int
 	board                *leaderboard.Board
 	rng                  *mrand.Rand
 	rankMode             leaderboard.RankingMode
@@ -594,6 +711,34 @@ func (r *Room) enqueueAsync(fn func(acc *roomStateAccess)) {
 	default:
 		// Drop non-critical frame under extreme queue saturation to preserve room stability
 	}
+}
+
+func (acc *roomStateAccess) addBlockEdge(userA, userB string) {
+	if userA == "" || userB == "" || userA == userB {
+		return
+	}
+	if acc.blocked[userA] == nil {
+		acc.blocked[userA] = make(map[string]bool)
+	}
+	if acc.blocked[userB] == nil {
+		acc.blocked[userB] = make(map[string]bool)
+	}
+	acc.blocked[userA][userB] = true
+	acc.blocked[userB][userA] = true
+}
+
+func (acc *roomStateAccess) isBlocked(userA, userB string) bool {
+	if m, ok := acc.blocked[userA]; ok && m[userB] {
+		return true
+	}
+	if m, ok := acc.blocked[userB]; ok && m[userA] {
+		return true
+	}
+	return false
+}
+
+func round2(v float64) float64 {
+	return math.Round(v*100) / 100
 }
 
 func round3(v float64) float64 {

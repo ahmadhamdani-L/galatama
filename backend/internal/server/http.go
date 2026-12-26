@@ -28,17 +28,18 @@ import (
 )
 
 type Options struct {
-	RootCtx         context.Context
-	Store           database.Store
-	Coordinator     redis.Coordinator
-	JWTSecret       string
-	GoogleVerifier  auth.GoogleTokenVerifier
-	ReceiptVerifier shop.ReceiptVerifier
-	AdMobSecret     string
-	Logger          *slog.Logger
-	TickRateHz      int
-	ReconnectGrace  time.Duration
-	BiteDelayScale  float64
+	RootCtx            context.Context
+	Store              database.Store
+	Coordinator        redis.Coordinator
+	JWTSecret          string
+	GoogleVerifier     auth.GoogleTokenVerifier
+	ReceiptVerifier    shop.ReceiptVerifier
+	AdMobSecret        string
+	AdMobPublicKeyPEM  string
+	Logger             *slog.Logger
+	TickRateHz         int
+	ReconnectGrace     time.Duration
+	BiteDelayScale     float64
 }
 
 type Instance struct {
@@ -83,6 +84,9 @@ func NewInstance(opts Options) *Instance {
 	invSvc := inventory.NewService(opts.Store)
 	shopSvc := shop.NewService(opts.Store, econSvc)
 	monSvc := shop.NewMonetizationService(opts.Store, opts.ReceiptVerifier, opts.AdMobSecret)
+	if opts.AdMobPublicKeyPEM != "" {
+		_ = monSvc.SetAdMobECDSAPublicKeyPEM(opts.AdMobPublicKeyPEM)
+	}
 	friendsSvc := friends.NewService(opts.Store)
 	clanSvc := clan.NewService(opts.Store)
 
@@ -104,7 +108,7 @@ func NewInstance(opts Options) *Instance {
 	if opts.BiteDelayScale > 0 {
 		mm.SetBiteDelayScale(opts.BiteDelayScale)
 	}
-	mm.SetBaitProfileLookup(invSvc.LookupBaitProfile)
+	mm.SetBaitProfileLookup(invSvc.LookupBaitProfileForPlayer)
 	gw = websocket.NewGateway(authSvc, opts.Store, mm, auditor, opts.Logger, wsMetrics)
 
 	inst := &Instance{
@@ -147,9 +151,10 @@ func (inst *Instance) buildMux() http.Handler {
 	mux.HandleFunc("POST /api/v1/matchmaking/quickplay", inst.Auth.RequireAuth(inst.handleQuickPlay))
 	mux.HandleFunc("POST /api/v1/matchmaking/tournament-queue", inst.Auth.RequireAuth(inst.handleTournamentQueue))
 
-	// Profiles, Catch History & Achievements
+	// Profiles, Catch History, Pond Records (Hall of Fame) & Achievements
 	mux.HandleFunc("GET /api/v1/players/{id}", inst.handleGetPublicProfile)
 	mux.HandleFunc("GET /api/v1/catches", inst.Auth.RequireAuth(inst.handleGetMyCatches))
+	mux.HandleFunc("GET /api/v1/records", inst.handleGetPondRecords)
 
 	// Inventory, Equipment & Galatama Bait Oplosan Crafting
 	mux.HandleFunc("GET /api/v1/inventory", inst.Auth.RequireAuth(inst.handleGetInventory))
@@ -179,6 +184,7 @@ func (inst *Instance) buildMux() http.Handler {
 
 	// Monetization & Anti-Cheat Observability
 	mux.HandleFunc("POST /api/v1/billing/google/verify", inst.Auth.RequireAuth(inst.handleGooglePlayVerify))
+	mux.HandleFunc("GET /api/v1/ads/admob/ssv", inst.handleAdMobSSV)
 	mux.HandleFunc("POST /api/v1/ads/admob/ssv", inst.handleAdMobSSV)
 	mux.HandleFunc("GET /api/v1/security/events", inst.Auth.RequireAuth(inst.handleSecurityAuditEvents))
 

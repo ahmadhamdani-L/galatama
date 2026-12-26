@@ -15,6 +15,20 @@ import (
 	"galatama/backend/internal/rules"
 )
 
+func fishFamilyForSpecies(speciesID string) string {
+	low := strings.ToLower(speciesID)
+	switch {
+	case strings.Contains(low, "patin"):
+		return "patin"
+	case strings.Contains(low, "bawal"):
+		return "bawal"
+	case strings.Contains(low, "lele"):
+		return "catfish"
+	default:
+		return "carp"
+	}
+}
+
 func (r *Room) tournamentID() string {
 	if r.cfg.Tournament != nil && r.cfg.Tournament.TournamentID != "" {
 		return r.cfg.Tournament.TournamentID
@@ -223,6 +237,10 @@ func (r *Room) HandleAttachBait(playerID, reqID, baitID, baitSize string) {
 }
 
 func (r *Room) HandleCastRequest(playerID, reqID string, power, dirX, dirZ, reqDist, releaseAngleDeg float64, standing bool) {
+	r.HandleCastRequestFull(playerID, reqID, power, dirX, dirZ, reqDist, releaseAngleDeg, standing, "float", "mid")
+}
+
+func (r *Room) HandleCastRequestFull(playerID, reqID string, power, dirX, dirZ, reqDist, releaseAngleDeg float64, standing bool, rigType, depthSetting string) {
 	r.enqueueAsync(func(acc *roomStateAccess) {
 		if *acc.state != StateActive {
 			if slot, ok := acc.members[playerID]; ok {
@@ -284,6 +302,18 @@ func (r *Room) HandleCastRequest(playerID, reqID string, power, dirX, dirZ, reqD
 			return
 		}
 
+		cleanRig := "float"
+		if strings.ToLower(strings.TrimSpace(rigType)) == "glosor" {
+			cleanRig = "glosor"
+		}
+		cleanDepth := strings.ToLower(strings.TrimSpace(depthSetting))
+		if cleanDepth != "shallow" && cleanDepth != "bottom" {
+			cleanDepth = "mid"
+		}
+		if cleanRig == "glosor" {
+			cleanDepth = "bottom"
+		}
+
 		cast, err := fishing.ValidateAndComputeCastWithEnv(fishing.CastInput{
 			StationID:       slot.data.StationID,
 			StationTf:       slot.data.Transform,
@@ -291,6 +321,7 @@ func (r *Room) HandleCastRequest(playerID, reqID string, power, dirX, dirZ, reqD
 			DirX:            dirX,
 			DirZ:            dirZ,
 			ReleaseAngleDeg: releaseAngleDeg,
+			RigType:         cleanRig,
 			Gear:            gear,
 			WindDirX:        acc.conditions.WindDirX,
 			WindDirZ:        acc.conditions.WindDirZ,
@@ -319,17 +350,61 @@ func (r *Room) HandleCastRequest(playerID, reqID string, power, dirX, dirZ, reqD
 			return
 		}
 
+		// Track consistent spot-baiting ("nitik / ngebom") & room aroma saturation ("bait pressure")
+		if slot.data.HasLastSpot {
+			spotDist := math.Hypot(cast.BobberX-slot.data.LastSpotX, cast.BobberZ-slot.data.LastSpotZ)
+			if spotDist <= 1.85 {
+				slot.data.ScentPlume = math.Min(1.0, math.Round((slot.data.ScentPlume+0.34)*100)/100)
+			} else if spotDist > 3.6 {
+				slot.data.ScentPlume = math.Max(0.0, math.Round((slot.data.ScentPlume*0.25)*100)/100)
+			}
+		} else {
+			slot.data.HasLastSpot = true
+			slot.data.ScentPlume = 0.12
+		}
+		slot.data.LastSpotX = cast.BobberX
+		slot.data.LastSpotZ = cast.BobberZ
+
+		var hsProx float64
+		var spooked bool
+		if acc.hotspots != nil {
+			hsProx, spooked = fishai.EvaluateHotspotProximity(*acc.hotspots, cast.BobberX, cast.BobberZ, cast.Power, slot.data.BaitedSize)
+		}
+
+		baitPressure := 0.0
+		if acc.aromaCasts != nil && acc.totalRoomCasts != nil && baitProf.AromaLabel != "" {
+			acc.aromaCasts[baitProf.AromaLabel]++
+			*acc.totalRoomCasts++
+			if *acc.totalRoomCasts >= 6 {
+				share := float64(acc.aromaCasts[baitProf.AromaLabel]) / float64(*acc.totalRoomCasts)
+				if share > 0.55 {
+					baitPressure = math.Min(1.0, (share-0.55)/0.45)
+				}
+			}
+		}
+
 		now := time.Now()
 		rolled := fishai.RollEncounterForZone(acc.rng, fishai.EncounterRollContext{
-			PondID:          r.cfg.PondID,
-			Weather:         acc.conditions.Weather,
-			WindSpeedMPS:    acc.conditions.WindSpeedMPS,
-			Turbidity:       acc.conditions.Turbidity,
-			Zone:            cast.Zone,
-			PlayerLevel:     gear.PlayerLevel,
-			BaitAffinity:    baitAffinity,
-			RejectionChance: baitProf.RejectionChance,
-			DelayScale:      r.cfg.BiteDelayScale,
+			PondID:           r.cfg.PondID,
+			Weather:          acc.conditions.Weather,
+			TimeOfDay:        acc.conditions.TimeOfDay,
+			RigType:          cleanRig,
+			DepthSetting:     cleanDepth,
+			WaterTempC:       acc.conditions.WaterTempC,
+			WindSpeedMPS:     acc.conditions.WindSpeedMPS,
+			Turbidity:        acc.conditions.Turbidity,
+			Zone:             cast.Zone,
+			PlayerLevel:      gear.PlayerLevel,
+			BaitAffinity:     baitAffinity,
+			AromaLabel:       baitProf.AromaLabel,
+			PreferredAroma:   acc.conditions.PreferredAroma,
+			BaitPressure:     baitPressure,
+			HotspotProximity: hsProx,
+			ScentPlume:       slot.data.ScentPlume,
+			LineVisibility:   gear.LineVisibility,
+			HeavySplashSpook: spooked,
+			RejectionChance:  baitProf.RejectionChance,
+			DelayScale:       r.cfg.BiteDelayScale,
 		})
 		enc := fishing.NewEncounter(playerID, slot.data.StationID, cast, gear, rolled, now)
 		acc.encounters[playerID] = enc
@@ -338,6 +413,8 @@ func (r *Room) HandleCastRequest(playerID, reqID string, power, dirX, dirZ, reqD
 		slot.data.HookBaited = false
 		slot.data.RodEquipped = true
 		slot.data.StandingCast = standing
+		slot.data.RigType = cleanRig
+		slot.data.DepthSetting = cleanDepth
 		slot.data.HasActiveBobber = true
 		slot.data.BobberX = cast.BobberX
 		slot.data.BobberZ = cast.BobberZ
@@ -354,9 +431,16 @@ func (r *Room) HandleCastRequest(playerID, reqID string, power, dirX, dirZ, reqD
 			"power":          cast.Power,
 			"zone":           cast.Zone,
 			"standing_cast":  standing,
+			"rig_type":       cleanRig,
+			"depth_setting":  cleanDepth,
 			"flight_ms":      cast.FlightDurationMs,
 			"bait_id":        gear.BaitID,
 			"bait_condition": 1.0,
+			"hotspot_matched": hsProx >= 0.45,
+			"hotspot_hit":    hsProx >= 0.45,
+			"hotspot_score":  hsProx,
+			"scent_plume":    slot.data.ScentPlume,
+			"spooked":        spooked,
 		}, "")
 	})
 }
@@ -426,6 +510,8 @@ func (r *Room) HandleHookRequest(playerID, reqID, encounterID string) {
 				"hook_location": string(hookLoc),
 				"foul_hooked":   !hookLoc.IsMouthValid(),
 				"size_tier":     enc.Rolled.SizeTier,
+				"species_id":    enc.SpeciesID,
+				"fish_family":   fishFamilyForSpecies(enc.SpeciesID),
 				"reason":        reason,
 			}, "")
 			acc.sendDirect(slot.sub, reqID, "FIGHT_STATE", enc.ClientFightSnapshot())
@@ -647,15 +733,27 @@ func (r *Room) HandleLandingRequest(playerID, reqID, encounterID string) {
 		}
 
 		// MANDATORY GALATAMA RULE: ONLY mouth-hooked valid catches enter official leaderboard & trophy announcements!
+		newPondRecord := false
 		if finalized.IsValidCatch {
-			acc.board.RecordCatch(
+			acc.board.RecordCatchWithMeta(
 				playerID,
 				slot.data.DisplayName,
 				slot.data.Appearance.AvatarID,
 				finalized.SpeciesID,
 				finalized.WeightKg,
+				slot.data.StationID,
+				finalized.HasJackpotRibbon,
 				now.UTC(),
 			)
+			if r.cfg.HallOfFame != nil {
+				newPondRecord, _ = r.cfg.HallOfFame.ObserveValidCatch(
+					r.cfg.PondID,
+					slot.data.DisplayName,
+					finalized.SpeciesName,
+					finalized.WeightKg,
+					slot.data.StationID,
+				)
+			}
 		} else {
 			acc.sendDirect(slot.sub, reqID, "RULE_VIOLATION", rules.ViolationVerdict{
 				Violated:    true,
@@ -684,6 +782,9 @@ func (r *Room) HandleLandingRequest(playerID, reqID, encounterID string) {
 			"released_alive":      finalized.ReleasedAlive,
 			"is_babon":            finalized.IsBabon,
 			"is_jackpot":          finalized.IsJackpot,
+			"has_jackpot_ribbon":  finalized.HasJackpotRibbon,
+			"ribbon_bonus_gold":   finalized.RibbonBonusGold,
+			"is_new_pond_record":  newPondRecord,
 			"is_trophy":           finalized.IsTrophy,
 			"gold_awarded":        finalized.GoldAwarded,
 			"xp_awarded":          finalized.XPAwarded,
@@ -693,27 +794,30 @@ func (r *Room) HandleLandingRequest(playerID, reqID, encounterID string) {
 			"xp":                  newXP,
 		}, "")
 
-		if finalized.IsValidCatch && (finalized.IsTrophy || finalized.WeightKg >= 4.5) {
+		if finalized.IsValidCatch && (finalized.IsTrophy || finalized.HasJackpotRibbon || finalized.WeightKg >= 4.5) {
 			acc.broadcast("CATCH_ANNOUNCEMENT", map[string]any{
-				"player_id":     playerID,
-				"display_name":  slot.data.DisplayName,
-				"clan_tag":      slot.data.ClanTag,
-				"species_id":    finalized.SpeciesID,
-				"species_name":  finalized.SpeciesName,
-				"rarity":        finalized.Rarity,
-				"weight_kg":     finalized.WeightKg,
-				"hook_location": string(finalized.HookLocation),
-				"is_babon":      finalized.IsBabon,
-				"is_jackpot":    finalized.IsJackpot,
-				"is_trophy":     finalized.IsTrophy,
-				"station_id":    slot.data.StationID,
+				"player_id":          playerID,
+				"display_name":       slot.data.DisplayName,
+				"clan_tag":           slot.data.ClanTag,
+				"species_id":         finalized.SpeciesID,
+				"species_name":       finalized.SpeciesName,
+				"rarity":             finalized.Rarity,
+				"weight_kg":          finalized.WeightKg,
+				"hook_location":      string(finalized.HookLocation),
+				"is_babon":           finalized.IsBabon,
+				"is_jackpot":         finalized.IsJackpot,
+				"has_jackpot_ribbon": finalized.HasJackpotRibbon,
+				"is_new_pond_record": newPondRecord,
+				"is_trophy":          finalized.IsTrophy,
+				"station_id":         slot.data.StationID,
 			}, "")
 		}
 
 		if finalized.IsValidCatch {
 			acc.broadcast("LEADERBOARD_UPDATE", map[string]any{
-				"mode":    acc.rankMode,
-				"entries": acc.board.Snapshot(),
+				"mode":       acc.rankMode,
+				"entries":    acc.board.Snapshot(),
+				"categories": acc.board.CategoriesSnapshot(),
 			}, "")
 		}
 	})
@@ -770,11 +874,8 @@ func (r *Room) HandleRoomChat(playerID, reqID, rawText string) {
 			if !targetSlot.data.Connected || targetSlot.sub == nil {
 				continue
 			}
-			if r.cfg.Store != nil && targetID != playerID {
-				blocked, _ := r.cfg.Store.IsBlockedBetween(context.Background(), playerID, targetID)
-				if blocked {
-					continue
-				}
+			if targetID != playerID && acc.isBlocked(playerID, targetID) {
+				continue
 			}
 			acc.sendDirect(targetSlot.sub, "", "CHAT_RECEIVED", payload)
 		}
@@ -826,7 +927,7 @@ func (r *Room) resolvePlayerGearAndBaitFull(
 ) {
 	baitProf := inventory.DefaultStarterBaitProfile()
 	if r.cfg.BaitLookup != nil && rp.Equipment.BaitID != "" && rp.Equipment.BaitID != "bait_pelet_standar" {
-		baitProf = r.cfg.BaitLookup(rp.Equipment.BaitID)
+		baitProf = r.cfg.BaitLookup(rp.PlayerID, rp.Equipment.BaitID)
 	}
 	if baitSize == "small" {
 		baitProf.HookExposure = math.Min(0.90, baitProf.HookExposure+0.12)
@@ -843,9 +944,13 @@ func (r *Room) resolvePlayerGearAndBaitFull(
 		HookID:            rp.Equipment.HookID,
 		BaitID:            rp.Equipment.BaitID,
 		MaxTensionKg:      6.2,
+		RodPowerKg:        6.5,
 		CastDistanceM:     20.0,
 		DragSmoothness:    0.75,
 		LineAeroFactor:    1.00,
+		LineVisibility:    0.16,
+		LineStretch:       0.14,
+		IsBarbless:        true,
 		BaitWeightRatio:   baitProf.BaitWeightRatio,
 		DurabilityRatio:   1.00,
 		HookExposure:      baitProf.HookExposure,
@@ -905,6 +1010,9 @@ func (r *Room) resolvePlayerGearAndBaitFull(
 		if minLink < 100.0 {
 			gear.MaxTensionKg = minLink
 		}
+		if rodIt.MaxTensionKg > 0 {
+			gear.RodPowerKg = rodIt.MaxTensionKg
+		}
 		if rodIt.CastDistanceM > 0 {
 			gear.CastDistanceM = rodIt.CastDistanceM
 		}
@@ -913,9 +1021,17 @@ func (r *Room) resolvePlayerGearAndBaitFull(
 		}
 		if strings.Contains(lineIt.ID, "pe2_braid") {
 			gear.LineAeroFactor = 1.04
+			gear.LineStretch = 0.02
+			gear.LineVisibility = 0.34
 		} else if strings.Contains(lineIt.ID, "fluorocarbon") {
 			gear.LineAeroFactor = 0.98
+			gear.LineStretch = 0.07
+			gear.LineVisibility = 0.24
+		} else {
+			gear.LineStretch = 0.14
+			gear.LineVisibility = 0.16
 		}
+		gear.IsBarbless = hookIt.Stats["barbless"] != "false"
 		if owned, errO := r.cfg.Store.ListOwnedEquipment(ctx, rp.PlayerID); errO == nil {
 			for _, o := range owned {
 				if o.EquipmentID == rodIt.ID && rodIt.DurabilityMax > 0 {

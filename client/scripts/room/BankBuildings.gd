@@ -67,6 +67,12 @@ func rebuild(pond: String) -> void:
 		var box := BoxMesh.new()
 		box.size = Vector3.ONE
 		box.material = mat
+		if color == wall or color == roof:
+			var finish := ShaderMaterial.new()
+			finish.shader = preload("res://shaders/bank_surface.gdshader")
+			finish.set_shader_parameter("tone",color)
+			finish.set_shader_parameter("tiles",color == roof)
+			box.material = finish
 		var mesh := MultiMesh.new()
 		mesh.transform_format = MultiMesh.TRANSFORM_3D
 		mesh.mesh = box

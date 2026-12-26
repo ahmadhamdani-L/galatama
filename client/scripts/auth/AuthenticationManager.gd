@@ -16,6 +16,8 @@ var profile_slot: String = "default"
 
 var _http: HTTPRequest
 var _pending_action: String = ""
+var _last_guest_name: String = ""
+var _guest_retry_count: int = 0
 
 
 func _ready() -> void:
@@ -58,8 +60,9 @@ func login_as_guest(preferred_name: String = "") -> void:
 		dev_id = String(cfg.get_value("auth", "guest_device_id", ""))
 		secret = String(cfg.get_value("auth", "guest_secret", ""))
 
+	_last_guest_name = preferred_name.strip_edges()
 	var body := {
-		"display_name": preferred_name.strip_edges(),
+		"display_name": _last_guest_name,
 		"guest_device_id": dev_id,
 		"guest_secret": secret,
 	}
@@ -127,9 +130,40 @@ func clear_saved_credentials() -> void:
 		dir.remove(_save_path().trim_prefix("user://"))
 
 
+func save_resume_session(resume_tok: String, room_id: String = "") -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(_save_path())
+	cfg.set_value("session", "resume_token", resume_tok)
+	if not room_id.is_empty():
+		cfg.set_value("session", "resumable_room_id", room_id)
+	cfg.set_value("session", "saved_unix_sec", int(Time.get_unix_time_from_system()))
+	cfg.save(_save_path())
+
+
+func load_valid_resume_token(max_age_sec: int = 65) -> String:
+	var cfg := ConfigFile.new()
+	if cfg.load(_save_path()) != OK:
+		return ""
+	var tok := String(cfg.get_value("session", "resume_token", ""))
+	if tok.is_empty():
+		return ""
+	var saved_ts := int(cfg.get_value("session", "saved_unix_sec", 0))
+	var now_ts := int(Time.get_unix_time_from_system())
+	if now_ts - saved_ts > max_age_sec:
+		return ""
+	return tok
+
+
 func _on_http_completed(_result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	if response_code == 0 and _pending_action == "guest_login" and _guest_retry_count < 2:
+		_guest_retry_count += 1
+		get_tree().create_timer(0.45 * float(_guest_retry_count)).timeout.connect(func():
+			login_as_guest(_last_guest_name)
+		)
+		return
+	_guest_retry_count = 0
 	var text := body.get_string_from_utf8()
-	var parsed: Variant = JSON.parse_string(text)
+	var parsed: Variant = JSON.parse_string(text) if not text.strip_edges().is_empty() else null
 	var data: Dictionary = parsed if typeof(parsed) == TYPE_DICTIONARY else {}
 
 	if response_code < 200 or response_code >= 300:
@@ -163,6 +197,10 @@ func _on_http_completed(_result: int, response_code: int, _headers: PackedString
 
 	if _pending_action == "link_google":
 		account_linked.emit(profile_data)
+	elif _pending_action == "refresh":
+		auth_succeeded.emit(profile_data)
+		if not NetworkManager.is_socket_authenticated():
+			NetworkManager.connect_with_token(access_token, load_valid_resume_token(65))
 	else:
 		auth_succeeded.emit(profile_data)
-		NetworkManager.connect_with_token(access_token)
+		NetworkManager.connect_with_token(access_token, load_valid_resume_token(65))

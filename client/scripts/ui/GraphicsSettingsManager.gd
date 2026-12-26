@@ -33,6 +33,7 @@ func apply_preset(preset_idx: int) -> void:
 		Preset.LOW:
 			if vp != null:
 				vp.msaa_3d = Viewport.MSAA_DISABLED
+				vp.scaling_3d_scale = 0.78
 			if _sun_light != null:
 				_sun_light.shadow_enabled = false
 			if _world_env != null and _world_env.environment != null:
@@ -40,10 +41,12 @@ func apply_preset(preset_idx: int) -> void:
 			if _water_mat != null:
 				_water_mat.set_shader_parameter("quality_tier", 0)
 			_set_detail_lod_scale(0.65)
+			_scale_particles(0.45)
 
 		Preset.MEDIUM:
 			if vp != null:
 				vp.msaa_3d = Viewport.MSAA_2X
+				vp.scaling_3d_scale = 0.90
 			if _sun_light != null:
 				_sun_light.shadow_enabled = true
 				_sun_light.directional_shadow_max_distance = 45.0
@@ -52,10 +55,12 @@ func apply_preset(preset_idx: int) -> void:
 			if _water_mat != null:
 				_water_mat.set_shader_parameter("quality_tier", 1)
 			_set_detail_lod_scale(1.0)
+			_scale_particles(0.78)
 
 		Preset.HIGH:
 			if vp != null:
 				vp.msaa_3d = Viewport.MSAA_4X
+				vp.scaling_3d_scale = 1.0
 			if _sun_light != null:
 				_sun_light.shadow_enabled = true
 				_sun_light.directional_shadow_max_distance = 72.0
@@ -65,8 +70,22 @@ func apply_preset(preset_idx: int) -> void:
 			if _water_mat != null:
 				_water_mat.set_shader_parameter("quality_tier", 2)
 			_set_detail_lod_scale(1.4)
+			_scale_particles(1.0)
 
 	preset_changed.emit(current_preset)
+
+
+func _scale_particles(ratio: float) -> void:
+	if _detail_props_group == null or _detail_props_group.get_parent() == null:
+		return
+	for node in _detail_props_group.get_parent().find_children("*", "CPUParticles3D", true, false):
+		var cp := node as CPUParticles3D
+		if cp == null:
+			continue
+		if not cp.has_meta("base_amount"):
+			cp.set_meta("base_amount", cp.amount)
+		var base_amt: int = int(cp.get_meta("base_amount", cp.amount))
+		cp.amount = maxi(4, int(round(float(base_amt) * clampf(ratio, 0.35, 1.0))))
 
 
 func preset_name() -> String:

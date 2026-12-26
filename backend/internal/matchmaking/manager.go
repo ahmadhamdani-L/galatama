@@ -16,6 +16,7 @@ import (
 
 	"galatama/backend/internal/database"
 	"galatama/backend/internal/inventory"
+	"galatama/backend/internal/leaderboard"
 	"galatama/backend/internal/player"
 	"galatama/backend/internal/redis"
 	"galatama/backend/internal/room"
@@ -61,7 +62,8 @@ type Manager struct {
 	tickRateHz     int
 	reconnectGrace time.Duration
 	biteDelayScale float64
-	baitLookup     func(string) inventory.BaitPhysicsProfile
+	hallOfFame     *leaderboard.HallOfFame
+	baitLookup     func(userID, baitID string) inventory.BaitPhysicsProfile
 	onBroadcast    func(bytesSent, msgsSent int)
 }
 
@@ -93,6 +95,7 @@ func NewManager(
 		tickRateHz:     tickRateHz,
 		reconnectGrace: reconnectGrace,
 		biteDelayScale: 1.0,
+		hallOfFame:     leaderboard.NewHallOfFame(),
 		onBroadcast:    onBroadcast,
 	}
 }
@@ -103,8 +106,12 @@ func (m *Manager) SetBiteDelayScale(scale float64) {
 	}
 }
 
-func (m *Manager) SetBaitProfileLookup(fn func(string) inventory.BaitPhysicsProfile) {
+func (m *Manager) SetBaitProfileLookup(fn func(userID, baitID string) inventory.BaitPhysicsProfile) {
 	m.baitLookup = fn
+}
+
+func (m *Manager) HallOfFame() *leaderboard.HallOfFame {
+	return m.hallOfFame
 }
 
 func (m *Manager) ActiveRoomCount() int {
@@ -253,6 +260,7 @@ func (m *Manager) CreateRoom(ctx context.Context, spec CreateRoomSpec) (*room.Ro
 		ReconnectGrace: m.reconnectGrace,
 		BiteDelayScale: m.biteDelayScale,
 		Store:          m.store,
+		HallOfFame:     m.hallOfFame,
 		BaitLookup:     m.baitLookup,
 		Tournament:     tournCfg,
 		OnPlayerEvicted: func(rID, pID string) {
@@ -453,6 +461,16 @@ func (m *Manager) SyncPlayerProfileInRoom(playerID string, prof *database.Player
 	}
 	if rm, ok := m.GetRoom(rid); ok {
 		rm.RefreshPlayerProfile(playerID, prof)
+	}
+}
+
+func (m *Manager) NotifyPlayersBlocked(userA, userB string) {
+	for _, pid := range []string{userA, userB} {
+		if rid := m.ResumableRoomForPlayer(pid); rid != "" {
+			if rm, ok := m.GetRoom(rid); ok {
+				rm.RegisterBlockRelation(userA, userB)
+			}
+		}
 	}
 }
 

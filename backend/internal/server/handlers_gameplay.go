@@ -50,6 +50,16 @@ func (inst *Instance) handleGetMyCatches(w http.ResponseWriter, r *http.Request)
 	})
 }
 
+func (inst *Instance) handleGetPondRecords(w http.ResponseWriter, r *http.Request) {
+	var recs any
+	if inst.Matchmaking != nil && inst.Matchmaking.HallOfFame() != nil {
+		recs = inst.Matchmaking.HallOfFame().ListRecords()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"records": recs,
+	})
+}
+
 func (inst *Instance) handleGetInventory(w http.ResponseWriter, r *http.Request) {
 	claims, _ := auth.ClaimsFromContext(r.Context())
 	view, err := inst.Inventory.GetPlayerInventoryView(r.Context(), claims.Subject)
@@ -348,6 +358,7 @@ func (inst *Instance) handleFriendBlock(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "ERR_FRIEND_BLOCK", err.Error())
 		return
 	}
+	inst.Matchmaking.NotifyPlayersBlocked(claims.Subject, strings.TrimSpace(req.TargetUserID))
 	writeJSON(w, http.StatusOK, map[string]any{"status": "blocked"})
 }
 
@@ -507,11 +518,20 @@ func (inst *Instance) handleAdMobSSV(w http.ResponseWriter, r *http.Request) {
 		RewardType    string `json:"reward_type"`
 		Signature     string `json:"signature"`
 	}
-	if err := decodeJSONBody(r, &req); err != nil {
+	q := r.URL.Query()
+	if q.Get("transaction_id") != "" && q.Get("signature") != "" {
+		req.UserID = q.Get("user_id")
+		req.TransactionID = q.Get("transaction_id")
+		req.RewardType = q.Get("reward_item")
+		if req.RewardType == "" {
+			req.RewardType = q.Get("reward_type")
+		}
+		req.Signature = q.Get("signature")
+	} else if err := decodeJSONBody(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "ERR_BAD_JSON", err.Error())
 		return
 	}
-	pur, curr, err := inst.Monetization.VerifyAndFulfillAdMobSSV(r.Context(), req.UserID, req.TransactionID, req.RewardType, req.Signature)
+	pur, curr, err := inst.Monetization.VerifyAndFulfillAdMobSSVWithQuery(r.Context(), req.UserID, req.TransactionID, req.RewardType, req.Signature, r.URL.RawQuery)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "ERR_ADMOB_SSV", err.Error())
 		return

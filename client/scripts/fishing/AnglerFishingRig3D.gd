@@ -6,6 +6,9 @@ class_name AnglerFishingRig3D
 const BobberScene := preload("res://assets/models/bobber_galatama.glb")
 
 var has_bobber: bool = false
+var is_remote_rig: bool = false
+var rig_mode: String = "float" # "float" (Pelampung) | "glosor" (Dasaran Tanpa Pelampung)
+var starlight_enabled: bool = false
 var is_in_flight: bool = false
 var is_biting: bool = false
 var _retrieve_time := 0.0
@@ -23,6 +26,11 @@ var _flight_elapsed: float = 0.0
 var _flight_arc_height: float = 2.4
 
 var _bobber_root: Node3D
+var _bobber_glb: Node3D
+var _bobber_starlight: MeshInstance3D
+var _bobber_starlight_omni: OmniLight3D
+var _rod_tip_clip_root: Node3D
+var _rod_tip_starlight: MeshInstance3D
 var _ripple_mesh: MeshInstance3D
 var _line_instance: MeshInstance3D
 var _line_im: ImmediateMesh
@@ -33,6 +41,9 @@ var _aim_ring_mat: StandardMaterial3D
 var _aim_arc_instance: MeshInstance3D
 var _aim_arc_im: ImmediateMesh
 var _dist_pill_lbl: Label3D
+var badge_visible: bool = false
+var badge_text: String = ""
+var badge_world_anchor: Vector3 = Vector3.ZERO
 var _feeding_nibble_timer: float = 0.0
 
 var _wave_time: float = 0.0
@@ -45,9 +56,60 @@ func _ready() -> void:
 	_bobber_root.visible = false
 	add_child(_bobber_root)
 
-	var bobber_glb := BobberScene.instantiate() as Node3D
-	bobber_glb.scale = Vector3(1.15, 1.15, 1.15)
-	_bobber_root.add_child(bobber_glb)
+	_bobber_glb = BobberScene.instantiate() as Node3D
+	_bobber_glb.scale = Vector3(1.15, 1.15, 1.15)
+	_bobber_root.add_child(_bobber_glb)
+
+	# Authentic Night Galatama Phosphor-Green Starlight Stick ("Starlight Hijau Fosfor") on Bobber Tip & Rod Tip!
+	var sl_mat := StandardMaterial3D.new()
+	sl_mat.albedo_color = Color(0.32, 1.0, 0.38)
+	sl_mat.emission_enabled = true
+	sl_mat.emission = Color(0.24, 1.0, 0.32)
+	sl_mat.emission_energy_multiplier = 3.8
+	var sl_cap := CapsuleMesh.new()
+	sl_cap.radius = 0.014
+	sl_cap.height = 0.075
+	sl_cap.material = sl_mat
+	_bobber_starlight = MeshInstance3D.new()
+	_bobber_starlight.mesh = sl_cap
+	_bobber_starlight.position = Vector3(0.0, 0.48, 0.0)
+	_bobber_starlight.visible = false
+	_bobber_root.add_child(_bobber_starlight)
+
+	if not is_remote_rig:
+		_bobber_starlight_omni = OmniLight3D.new()
+		_bobber_starlight_omni.position = Vector3(0.0, 0.50, 0.0)
+		_bobber_starlight_omni.light_color = Color(0.30, 1.0, 0.38)
+		_bobber_starlight_omni.light_energy = 0.85
+		_bobber_starlight_omni.omni_range = 2.4
+		_bobber_starlight_omni.visible = false
+		_bobber_root.add_child(_bobber_starlight_omni)
+
+	# Rod-Tip Clip Assembly: Twin Metallic Glosor Bells ("Klonceng Ujung Joran") + Phosphor Starlight!
+	_rod_tip_clip_root = Node3D.new()
+	_rod_tip_clip_root.visible = false
+	add_child(_rod_tip_clip_root)
+	var bell_mat := StandardMaterial3D.new()
+	bell_mat.albedo_color = Color(0.90, 0.82, 0.42)
+	bell_mat.metallic = 0.88
+	bell_mat.roughness = 0.20
+	var bell_sph := SphereMesh.new()
+	bell_sph.radius = 0.016
+	bell_sph.height = 0.032
+	bell_sph.material = bell_mat
+	for bx in [-0.018, 0.018]:
+		var bell_mi := MeshInstance3D.new()
+		bell_mi.mesh = bell_sph
+		bell_mi.position = Vector3(bx, 0.022, 0.0)
+		_rod_tip_clip_root.add_child(bell_mi)
+	var tip_sl_cap := CapsuleMesh.new()
+	tip_sl_cap.radius = 0.011
+	tip_sl_cap.height = 0.055
+	tip_sl_cap.material = sl_mat
+	_rod_tip_starlight = MeshInstance3D.new()
+	_rod_tip_starlight.mesh = tip_sl_cap
+	_rod_tip_starlight.position = Vector3(0.0, 0.036, 0.0)
+	_rod_tip_clip_root.add_child(_rod_tip_starlight)
 
 	_ripple_mesh = MeshInstance3D.new()
 	var rring := TorusMesh.new()
@@ -116,6 +178,17 @@ func _ready() -> void:
 	_dist_pill_lbl.modulate = Color(0.92, 0.98, 1.0)
 	_dist_pill_lbl.visible = false
 	add_child(_dist_pill_lbl)
+	var backing := MeshInstance3D.new()
+	var pill := QuadMesh.new()
+	pill.size = Vector2(0.157,0.048)
+	var ink := ShaderMaterial.new()
+	ink.shader = preload("res://shaders/distance_badge.gdshader")
+	ink.render_priority = 1
+	pill.material = ink
+	backing.mesh = pill
+	backing.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_dist_pill_lbl.render_priority = 2
+	_dist_pill_lbl.add_child(backing)
 
 	_aim_arc_instance = MeshInstance3D.new()
 	_aim_arc_im = ImmediateMesh.new()
@@ -141,9 +214,10 @@ func show_aim_preview(rod_tip_world: Vector3, predicted_landing: Vector3, zone_n
 
 	var origin := RoomManager.get_station_world_position(RoomManager.local_station_id)
 	var distance := Vector2(predicted_landing.x - origin.x, predicted_landing.z - origin.z).length()
-	_dist_pill_lbl.text = "± %.1f m" % distance
-	_dist_pill_lbl.position = predicted_landing + Vector3(distance * (-0.105 if RoomManager.local_station_id <= 25 else 0.105), 0.86, 0)
-	_dist_pill_lbl.visible = true
+	badge_text = "± %.1f m" % distance
+	badge_world_anchor = Vector3(predicted_landing.x, 0.08, predicted_landing.z)
+	badge_visible = not is_remote_rig
+	_dist_pill_lbl.visible = false
 	_draw_aim_arc(rod_tip_world)
 
 
@@ -166,7 +240,9 @@ func hide_aim_preview() -> void:
 		_aim_marker_root.visible = false
 	if _aim_arc_im != null:
 		_aim_arc_im.clear_surfaces()
-	if _dist_pill_lbl != null and not has_bobber:
+	if not has_bobber:
+		badge_visible = false
+	if _dist_pill_lbl != null:
 		_dist_pill_lbl.visible = false
 
 
@@ -176,15 +252,42 @@ func trigger_feeding_nibble(cue: String) -> void:
 		_notify_arena_splash(current_bobber_world, 0.42)
 
 
+func set_rig_type(rt: String) -> void:
+	rig_mode = "glosor" if rt == "glosor" else "float"
+	_refresh_rig_accessories()
+
+
+func set_starlight_active(enabled: bool) -> void:
+	starlight_enabled = enabled
+	_refresh_rig_accessories()
+
+
+func _refresh_rig_accessories() -> void:
+	var is_glosor := (rig_mode == "glosor")
+	if _bobber_root != null:
+		_bobber_root.visible = has_bobber and not is_glosor
+	if _bobber_glb != null:
+		_bobber_glb.visible = not is_glosor
+	if _bobber_starlight != null:
+		_bobber_starlight.visible = starlight_enabled and not is_glosor and has_bobber
+	if _bobber_starlight_omni != null:
+		_bobber_starlight_omni.visible = starlight_enabled and not is_glosor and has_bobber
+	if _rod_tip_clip_root != null:
+		_rod_tip_clip_root.visible = (has_bobber or is_glosor) and (is_glosor or starlight_enabled)
+		if _rod_tip_starlight != null:
+			_rod_tip_starlight.visible = starlight_enabled or is_glosor
+
+
 func launch_ballistic_cast(start_rod_tip: Vector3, bobber_pos: Vector3, flight_ms: int = 650) -> void:
 	hide_aim_preview()
 	_retrieve_time = 0.0
 	has_bobber = true
 	is_biting = false
 	is_fighting = false
-	line_tension = 0.06
+	line_tension = 0.16 if rig_mode == "glosor" else 0.06
 	target_bobber_world = Vector3(bobber_pos.x, 0.0, bobber_pos.z)
 	_fight_origin = target_bobber_world
+	_refresh_rig_accessories()
 
 	if flight_ms <= 60:
 		is_in_flight = false
@@ -203,6 +306,7 @@ func launch_ballistic_cast(start_rod_tip: Vector3, bobber_pos: Vector3, flight_m
 	_flight_elapsed = -0.14
 	_flight_duration = maxf(0.21, _flight_duration - 0.14)
 	var dist := _flight_start.distance_to(_flight_end)
+	AudioManager.play_cast(clampf(dist / 22.0, 0.2, 1.0), is_remote_rig)
 	_flight_arc_height = clampf(dist * 0.22, 1.3, 4.8)
 	current_bobber_world = _flight_start
 	_bobber_root.position = current_bobber_world
@@ -215,12 +319,12 @@ func show_cast(bobber_pos: Vector3) -> void:
 
 
 func set_distance_badge(dist_m: float, visible_flag: bool, prefix: String = "") -> void:
-	if _dist_pill_lbl == null:
-		return
-	_dist_pill_lbl.visible = visible_flag
-	if visible_flag:
-		_dist_pill_lbl.text = "%s%.1f m" % [prefix, dist_m]
-		_dist_pill_lbl.position = Vector3(target_bobber_world.x, 0.62, target_bobber_world.z)
+	badge_visible = visible_flag and not is_remote_rig
+	if badge_visible:
+		badge_text = "%s%.1f m" % [prefix, dist_m]
+		badge_world_anchor = Vector3(target_bobber_world.x, 0.08, target_bobber_world.z)
+	if _dist_pill_lbl != null:
+		_dist_pill_lbl.visible = false
 
 
 func set_bite_active() -> void:
@@ -260,6 +364,7 @@ func retrieve_line() -> void:
 		return
 	_retrieve_from = current_bobber_world
 	_retrieve_time = 1.05
+	badge_visible = false
 	_dist_pill_lbl.hide()
 	is_biting = false
 	is_fighting = false
@@ -273,8 +378,11 @@ func clear_cast() -> void:
 	is_biting = false
 	is_fighting = false
 	hide_aim_preview()
+	badge_visible = false
 	if _bobber_root != null:
 		_bobber_root.visible = false
+	if _rod_tip_clip_root != null:
+		_rod_tip_clip_root.visible = false
 	if _dist_pill_lbl != null:
 		_dist_pill_lbl.visible = false
 	if _line_im != null:
@@ -289,6 +397,11 @@ func _notify_arena_splash(pos: Vector3, strength: float) -> void:
 func update_frame(delta: float, rod_tip_world: Vector3) -> void:
 	if _aim_marker_root.visible and _retrieve_time <= 0:
 		_draw_aim_arc(rod_tip_world)
+	if _rod_tip_clip_root != null and _rod_tip_clip_root.visible:
+		var bell_jiggle := Vector3.ZERO
+		if is_biting or _feeding_nibble_timer > 0.0:
+			bell_jiggle = Vector3(sin(_wave_time * 38.0) * 0.012, cos(_wave_time * 42.0) * 0.012, 0.0)
+		_rod_tip_clip_root.global_position = rod_tip_world + bell_jiggle
 	if not has_bobber:
 		return
 	_wave_time += delta
@@ -321,6 +434,7 @@ func update_frame(delta: float, rod_tip_world: Vector3) -> void:
 			_ripple_mesh.visible = true
 			var dist := _flight_start.distance_to(_flight_end)
 			_notify_arena_splash(_flight_end, clampf(dist / 16.0, 0.55, 1.35))
+			AudioManager.play_bobber_splash(dist, is_remote_rig)
 	else:
 		current_bobber_world = current_bobber_world.lerp(target_bobber_world, minf(1.0, delta * 9.0))
 		var bob_y: float = -0.02 + sin(_wave_time * 3.1) * 0.022
@@ -342,31 +456,56 @@ func update_frame(delta: float, rod_tip_world: Vector3) -> void:
 			rip_scale = 1.30 + absf(sin(_wave_time * 10.0)) * 0.65
 			if fmod(_wave_time, 0.65) < delta * 1.2:
 				_notify_arena_splash(current_bobber_world, 0.55)
+				if line_tension > 0.62:
+					AudioManager.play_fish_thrash(is_remote_rig)
 
-		_bobber_root.position = Vector3(current_bobber_world.x, bob_y, current_bobber_world.z)
+		var is_glosor := (rig_mode == "glosor")
+		_bobber_root.position = Vector3(current_bobber_world.x, -0.06 if is_glosor else bob_y, current_bobber_world.z)
 		_bobber_root.rotation_degrees = Vector3(0.0, 0.0, tilt_z)
+		_ripple_mesh.visible = (not is_glosor) or is_biting or is_fighting or (_feeding_nibble_timer > 0.0)
 		_ripple_mesh.scale = Vector3(rip_scale, 1.0, rip_scale)
 
-	# Color fishing line by tension
+	# Color & transparency for realistic monofilament/PE fishing line with reflective glint & dynamic tension vibration!
+	_line_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_line_mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+	_line_mat.roughness = 0.14
+	_line_mat.metallic = 0.25
+	_line_mat.emission_enabled = is_fighting or starlight_enabled
 	if is_fighting:
 		if line_tension > 0.80:
-			_line_mat.albedo_color = Color(1.0, 0.24, 0.18, 0.96)
+			_line_mat.albedo_color = Color(1.0, 0.30, 0.20, 0.86)
+			_line_mat.emission = Color(1.0, 0.28, 0.16)
+			_line_mat.emission_energy_multiplier = 1.35
 		elif line_tension > 0.55:
-			_line_mat.albedo_color = Color(1.0, 0.80, 0.24, 0.95)
+			_line_mat.albedo_color = Color(1.0, 0.84, 0.36, 0.78)
+			_line_mat.emission = Color(0.95, 0.76, 0.24)
+			_line_mat.emission_energy_multiplier = 0.80
 		else:
-			_line_mat.albedo_color = Color(0.75, 0.98, 0.86, 0.94)
+			_line_mat.albedo_color = Color(0.76, 0.96, 0.90, 0.68)
+			_line_mat.emission = Color(0.42, 0.82, 0.76)
+			_line_mat.emission_energy_multiplier = 0.45
+	elif starlight_enabled:
+		_line_mat.albedo_color = Color(0.74, 0.98, 0.84, 0.72)
+		_line_mat.emission = Color(0.32, 0.88, 0.56)
+		_line_mat.emission_energy_multiplier = 0.72
 	else:
-		_line_mat.albedo_color = Color(0.90, 0.95, 1.0, 0.88)
+		_line_mat.albedo_color = Color(0.88, 0.95, 1.0, 0.56)
+		_line_mat.emission = Color(0.0, 0.0, 0.0)
 
-	# Render 16-segment dynamic catenary line from exact bent RodTip to Bobber eyelet
+	# Render 16-segment dynamic catenary line with high-tension transverse harmonic vibration!
 	_line_im.clear_surfaces()
 	_line_im.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
-	var line_anchor := _bobber_root.position + Vector3(0.0, 0.10, 0.0)
-	var sag: float = 0.22 if is_in_flight else (0.52 * (1.0 - clampf(line_tension, 0.0, 0.96)))
-	var segments: int = 16
-	for i in range(segments + 1):
-		var t: float = float(i) / float(segments)
-		var pt := rod_tip_world.lerp(line_anchor, t)
-		pt.y -= sin(t * PI) * sag
+	var line_anchor := (_bobber_root.position + Vector3(0.0, 0.04, 0.0)) if rig_mode == "glosor" else (_bobber_root.position + Vector3(0.0, 0.10, 0.0))
+	var base_sag: float = 0.045 if rig_mode == "glosor" else 0.52
+	var sag: float = 0.22 if is_in_flight else (base_sag * (1.0 - clampf(line_tension, 0.0, 0.96)))
+	var vib_amp: float = (line_tension - 0.58) * 0.028 if (is_fighting and line_tension > 0.58) else 0.0
+	for si in range(17):
+		var u: float = float(si) / 16.0
+		var pt := rod_tip_world.lerp(line_anchor, u)
+		pt.y -= 4.0 * sag * u * (1.0 - u)
+		if vib_amp > 0.0005:
+			var env := sin(u * PI)
+			pt.x += sin(_wave_time * 52.0 + u * 9.0) * vib_amp * env
+			pt.y += cos(_wave_time * 47.0 + u * 7.0) * vib_amp * 0.5 * env
 		_line_im.surface_add_vertex(pt)
 	_line_im.surface_end()

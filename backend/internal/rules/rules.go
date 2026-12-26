@@ -147,7 +147,7 @@ func DefaultPondRulePresets() map[string]PondRules {
 			JackpotBonusGold:      350,
 			MaxViolationsBeforeDQ: 4,
 			SummaryBullets: []string{
-				"Wajib 1 Joran Aktif & Maksimal 1 Kail Tunggal Tanpauit (Barbless)",
+				"Wajib 1 Joran Aktif & Maksimal 1 Kail Tunggal Tanpa Kait Balik (Barbless)",
 				"WAJIB SAH MAKAN DI MULUT — Ikan nyangkut badan/sirip/ekor/insang TIDAK SAH & dilepas",
 				"Dilarang memakai Kroto Murni & Kail Garong/Treble Beruit",
 				"Dilarang Boman/Ngebom Umpan; Timbang Resmi Panitia & Wajib Catch-and-Release",

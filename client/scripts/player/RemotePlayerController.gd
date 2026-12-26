@@ -26,11 +26,13 @@ var _name_label: Label3D
 var _emote_label: Label3D
 var _emote_timer: float = 0.0
 var _fight_pulse: float = 0.0
+var _lod_frame_counter: int = 0
 
 
 func _ready() -> void:
 	_build_remote_humanoid()
 	_fishing_rig = AnglerFishingRigScript.new()
+	_fishing_rig.is_remote_rig = true
 	add_child(_fishing_rig)
 
 
@@ -48,7 +50,8 @@ func apply_initial_snapshot(snap: Dictionary) -> void:
 	var skin := String(app.get("character_skin", "angler_jacket_blue"))
 	var hat := String(app.get("hat_cosmetic", "cap_galatama"))
 	if _humanoid != null:
-		_humanoid.apply_appearance(skin, hat, true)
+		var variant_seed: String = player_id + "_" + display_name + "_" + str(station_id)
+		_humanoid.apply_appearance(skin, hat, true, variant_seed)
 		_humanoid.set_rod_visible(rod_equipped)
 
 	var pos := Vector3(
@@ -66,6 +69,7 @@ func apply_initial_snapshot(snap: Dictionary) -> void:
 	if bool(snap.get("has_bobber", false)) and _fishing_rig != null and _humanoid != null:
 		rod_equipped = true
 		_humanoid.set_rod_visible(true)
+		_fishing_rig.rig_mode = String(snap.get("rig_type", "float"))
 		_fishing_rig.show_cast(Vector3(float(snap.get("bobber_x", 0.0)), 0.0, float(snap.get("bobber_z", 0.0))))
 		is_fighting_remote = (String(snap.get("fishing_state", "")) == "fighting")
 		if is_fighting_remote:
@@ -90,7 +94,7 @@ func show_bait_change() -> void:
 		_humanoid.play_one_shot("bait_change", 1.45, "waiting_bite")
 
 
-func on_remote_cast(bobber_pos: Vector3, flight_ms: int = 650, standing := false) -> void:
+func on_remote_cast(bobber_pos: Vector3, flight_ms: int = 650, standing := false, rig_type: String = "float") -> void:
 	_humanoid.set_stance(standing)
 	rod_equipped = true
 	is_fighting_remote = false
@@ -99,6 +103,7 @@ func on_remote_cast(bobber_pos: Vector3, flight_ms: int = 650, standing := false
 		_humanoid.set_rod_bend(0.26)
 		_humanoid.play_one_shot("casting_release", 0.65, "waiting_bite", 0.12)
 	if _fishing_rig != null and _humanoid != null:
+		_fishing_rig.rig_mode = rig_type
 		_fishing_rig.launch_ballistic_cast(_humanoid.get_rod_tip_world_position(), bobber_pos, flight_ms)
 	get_tree().create_timer(0.45).timeout.connect(func():
 		if _humanoid != null and not is_fighting_remote:
@@ -146,6 +151,7 @@ func on_remote_fight_event(event_name: String) -> void:
 				_humanoid.play_blended("landing_net_use", 0.18)
 		"landed":
 			is_fighting_remote = false
+			AudioManager.play_net_land(true)
 			if _fishing_rig != null:
 				_fishing_rig.clear_cast()
 			if _humanoid != null:
@@ -239,7 +245,13 @@ func _process(delta: float) -> void:
 		_humanoid.set_rod_bend(0.62 + sin(_fight_pulse) * 0.25)
 
 	if _fishing_rig != null and _humanoid != null:
-		_fishing_rig.update_frame(delta, _humanoid.get_rod_tip_world_position())
+		_lod_frame_counter = (_lod_frame_counter + 1) % 3
+		var throttle_far := false
+		if GraphicsSettingsManager.current_preset < 2 and RoomManager._local_player != null:
+			throttle_far = global_position.distance_squared_to(RoomManager._local_player.global_position) > 484.0 # > 22m
+		if not throttle_far or _lod_frame_counter == 0 or _fishing_rig.is_in_flight:
+			var step_dt := delta * (3.0 if throttle_far and not _fishing_rig.is_in_flight else 1.0)
+			_fishing_rig.update_frame(step_dt, _humanoid.get_rod_tip_world_position())
 
 	if _snapshots.is_empty():
 		return

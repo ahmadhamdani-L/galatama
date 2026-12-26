@@ -35,6 +35,8 @@ var _mix_anim_t: float = 0.0
 var _attach_anim_t: float = 0.0
 var _attach_active: bool = false
 var _current_hook_exposure: float = 0.68
+var _drop_particles: CPUParticles3D
+var _drop_mat: StandardMaterial3D
 
 
 func _ready() -> void:
@@ -85,23 +87,80 @@ func _ready() -> void:
 
 	if _hook_mesh != null:
 		_hook_rest = _hook_mesh.position
+	for h_node in [_hand_left, _hand_right]:
+		if h_node is MeshInstance3D:
+			var hmi := h_node as MeshInstance3D
+			if hmi.mesh != null:
+				for si in range(hmi.mesh.get_surface_count()):
+					var bmat := hmi.mesh.surface_get_material(si)
+					if bmat != null and bmat.resource_name.begins_with("Mat_AnglerHandSkin"):
+						var skin_sh := ShaderMaterial.new()
+						skin_sh.shader = preload("res://shaders/angler_surface.gdshader")
+						skin_sh.set_shader_parameter("pigment", Color(0.50, 0.26, 0.15))
+						skin_sh.set_shader_parameter("surface_kind", 0)
+						hmi.set_surface_override_material(si, skin_sh)
+					elif bmat != null and bmat.resource_name.begins_with("Mat_SleeveCuff"):
+						var cuff_sh := ShaderMaterial.new()
+						cuff_sh.shader = preload("res://shaders/angler_surface.gdshader")
+						cuff_sh.set_shader_parameter("pigment", Color(0.10, 0.11, 0.14))
+						cuff_sh.set_shader_parameter("surface_kind", 2)
+						hmi.set_surface_override_material(si, cuff_sh)
+					elif bmat != null and ("Nail" in bmat.resource_name or "nail" in bmat.resource_name):
+						var nail_mat := StandardMaterial3D.new()
+						nail_mat.albedo_color = Color(0.64, 0.40, 0.31)
+						nail_mat.roughness = 0.36
+						nail_mat.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX
+						hmi.set_surface_override_material(si, nail_mat)
 	if _hand_left != null:
 		_hand_left_rest = _hand_left.position
 	if _hand_right != null:
 		_hand_right_rest = _hand_right.position
 
 	_key_light = OmniLight3D.new()
-	_key_light.position = Vector3(0.25, 0.55, 0.35)
-	_key_light.light_color = Color(1.0, 0.96, 0.88)
-	_key_light.light_energy = 0.09
-	_key_light.omni_range = 2.5
+	_key_light.position = Vector3(0.24, 0.56, 0.36)
+	_key_light.light_color = Color(1.0, 0.96, 0.89)
+	_key_light.light_energy = 0.36
+	_key_light.omni_range = 2.6
 	add_child(_key_light)
 
 	_prep_camera = Camera3D.new()
 	_prep_camera.fov = 44.0
+	var optics := CameraAttributesPractical.new()
+	optics.dof_blur_far_enabled = true
+	optics.dof_blur_far_distance = 0.86
+	optics.dof_blur_far_transition = 0.55
+	optics.dof_blur_amount = 0.13
+	_prep_camera.attributes = optics
 	_prep_camera.near = 0.03
 	_prep_camera.position = Vector3(0.0, 0.34, 0.40)
 	add_child(_prep_camera)
+
+	# 3D Ingredient Pour / Drop Micro-Particles falling directly into the mixing bowl when "+" is pressed!
+	_drop_mat = StandardMaterial3D.new()
+	_drop_mat.albedo_color = Color(0.86, 0.62, 0.24)
+	_drop_mat.roughness = 0.35
+	var drop_sphere := SphereMesh.new()
+	drop_sphere.radius = 0.0065
+	drop_sphere.height = 0.013
+	drop_sphere.radial_segments = 8
+	drop_sphere.rings = 4
+	drop_sphere.material = _drop_mat
+	_drop_particles = CPUParticles3D.new()
+	_drop_particles.position = Vector3(0.0, 0.24, 0.0)
+	_drop_particles.emitting = false
+	_drop_particles.one_shot = true
+	_drop_particles.amount = 18
+	_drop_particles.lifetime = 0.44
+	_drop_particles.explosiveness = 0.72
+	_drop_particles.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	_drop_particles.emission_sphere_radius = 0.042
+	_drop_particles.direction = Vector3(0.0, -1.0, 0.0)
+	_drop_particles.spread = 16.0
+	_drop_particles.initial_velocity_min = 0.35
+	_drop_particles.initial_velocity_max = 0.65
+	_drop_particles.gravity = Vector3(0.0, -3.6, 0.0)
+	_drop_particles.mesh = drop_sphere
+	add_child(_drop_particles)
 
 	_set_hook_assembly_visible(false)
 
@@ -227,13 +286,36 @@ func play_mix_animation() -> void:
 	_cam_target_look = Vector3(0.0, 0.055, -0.02)
 
 
+func trigger_ingredient_drop_vfx(ing_id: String) -> void:
+	if _drop_particles == null or _drop_mat == null:
+		return
+	if "essen" in ing_id or "pandan" in ing_id:
+		_drop_mat.albedo_color = Color(0.24, 0.78, 0.36, 0.88) if "pandan" in ing_id else Color(0.92, 0.52, 0.10, 0.88)
+		_drop_mat.roughness = 0.12
+	elif "tepung" in ing_id or "vanili" in ing_id:
+		_drop_mat.albedo_color = Color(0.96, 0.94, 0.88)
+		_drop_mat.roughness = 0.82
+	elif "jagung" in ing_id:
+		_drop_mat.albedo_color = Color(0.98, 0.80, 0.18)
+		_drop_mat.roughness = 0.38
+	else:
+		_drop_mat.albedo_color = Color(0.62, 0.42, 0.20)
+		_drop_mat.roughness = 0.68
+	_drop_particles.restart()
+	_drop_particles.emitting = true
+	if _dough_mesh != null:
+		var tw := create_tween()
+		tw.tween_property(_dough_mesh, "scale:y", _dough_mesh.scale.y * 1.07, 0.10)
+		tw.tween_property(_dough_mesh, "scale:y", _dough_mesh.scale.y, 0.14)
+
+
 func play_hook_attach_sequence() -> void:
 	_set_hook_assembly_visible(true)
 	_attach_active = true
 	_attach_anim_t = 0.0
-	# Zoom camera smoothly into close-up of fingers, metallic hook, leader line, and molded bait!
-	_cam_target_pos = Vector3(0.02, 0.23, 0.27)
-	_cam_target_look = Vector3(0.01, 0.195, 0.05)
+	# Zoom camera smoothly into close-up of smooth fingernails, asymmetric pinching fingers, metallic hook eye & exposed barbless point!
+	_cam_target_pos = Vector3(0.014, 0.224, 0.228)
+	_cam_target_look = Vector3(0.010, 0.198, -0.058)
 
 
 func _set_hook_assembly_visible(vis: bool) -> void:
@@ -304,6 +386,32 @@ func _build_tableware() -> void:
 	wood.shader = preload("res://shaders/jati.gdshader")
 	table.material_override = wood
 	add_child(table)
+	for pair in [[Vector3(0.31,0.012,-0.28),Vector3(0.22,0.018,0.15),Color("#385d69")],
+			[Vector3(0.32,0.027,-0.28),Vector3(0.19,0.016,0.14),Color("#52737b")]]:
+		var towel := MeshInstance3D.new()
+		var fold := BoxMesh.new()
+		fold.size = pair[1]
+		var cotton := ShaderMaterial.new()
+		cotton.shader = preload("res://shaders/angler_surface.gdshader")
+		cotton.set_shader_parameter("pigment",pair[2])
+		cotton.set_shader_parameter("surface_kind",2)
+		fold.material = cotton
+		towel.mesh = fold
+		towel.position = pair[0]
+		towel.rotation.y = 0.14
+		add_child(towel)
+	for part in [[0.06,0.105,0.052,Color("#c99a69")],[0.064,0.013,0.111,Color("#6e3423")]]:
+		var jar := MeshInstance3D.new()
+		var tin := CylinderMesh.new()
+		tin.top_radius = part[0]
+		tin.bottom_radius = part[0]
+		tin.height = part[1]
+		var enamel := StandardMaterial3D.new()
+		enamel.albedo_color = part[3]
+		tin.material = enamel
+		jar.mesh = tin
+		jar.position = Vector3(0.16,part[2],-0.21)
+		add_child(jar)
 
 	# Revolve a continuous cross section from the base over the lip to the inner floor.
 	var profile := PackedVector2Array([

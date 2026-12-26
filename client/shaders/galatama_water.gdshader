@@ -13,6 +13,10 @@ uniform vec2 pond_half_extents = vec2(28.0, 12.0);
 uniform vec2 wind_direction = vec2(0.85, 0.35);
 uniform float wind_speed : hint_range(0.1, 6.0) = 1.8;
 uniform float turbidity : hint_range(0.1, 1.0) = 0.74;
+uniform float rain_intensity : hint_range(0.0, 1.0) = 0.0;
+uniform float night_factor : hint_range(0.0, 1.0) = 0.0;
+uniform vec2 aerator_a = vec2(-13.5, 0.0);
+uniform vec2 aerator_b = vec2(13.5, 0.0);
 uniform int quality_tier : hint_range(0, 2) = 1; // 0 = Low, 1 = Medium, 2 = High
 
 // Up to 8 simultaneous interactive splash/bobber ripple sources: (world_x, world_z, age_sec, strength)
@@ -101,6 +105,18 @@ void fragment() {
 	world_n = normalize(world_n + vec3(chop * 0.055, 0.0, chop * 0.11) * fade);
 	NORMAL = normalize((VIEW_MATRIX * vec4(world_n, 0.0)).xyz);
 
+	// Refracted underwater depth caustics & shallow basin color shift using exact disturbed wave normal!
+	if (quality_tier >= 1 && night_factor < 0.88) {
+		vec2 ref_uv = wp * 1.38 + world_n.xz * 0.42;
+		float c1 = value_noise(ref_uv + vec2(t * 0.30, -t * 0.22));
+		float c2 = value_noise(ref_uv * 1.65 - vec2(t * 0.24, t * 0.28));
+		float caustic = pow(clamp(1.0 - abs(c1 - c2) * 3.6, 0.0, 1.0), 3.0);
+		float shallow_vis = (1.0 - smoothstep(0.06, 0.76, depth_factor)) * (1.0 - turbidity * 0.42) * (1.0 - night_factor);
+		base_water += vec3(0.15, 0.19, 0.09) * caustic * shallow_vis * (1.0 - rain_intensity * 0.65);
+		// Subtle underwater refraction depth tint near shallow steps
+		base_water = mix(base_water, base_water * vec3(1.12, 1.16, 1.04), shallow_vis * 0.32);
+	}
+
 	// Crisp concentric ripple foam rings around active splashes/bobbers & aerators
 	float splash_foam = 0.0;
 	for (int i = 0; i < 8; i++) {
@@ -115,10 +131,34 @@ void fragment() {
 		}
 	}
 
-	// Shoreline damp scum/moss line right against concrete curb
+	// Shoreline damp scum/moss line + wet capillary meniscus right against concrete curb
 	float wall_dist = min(pond_half_extents.x - abs(wp.x), pond_half_extents.y - abs(wp.y));
-	float curb_stain = (1.0 - smoothstep(0.0, 0.65, wall_dist)) * 0.28;
-	base_water = mix(base_water, vec3(0.19, 0.24, 0.10), curb_stain);
+	float curb_stain = (1.0 - smoothstep(0.0, 0.78, wall_dist)) * 0.34;
+	base_water = mix(base_water, vec3(0.15, 0.21, 0.08), curb_stain);
+	float meniscus_noise = value_noise(wp * 3.8 + vec2(t * 0.45, -t * 0.35));
+	float shore_meniscus = (1.0 - smoothstep(0.0, 0.14 + meniscus_noise * 0.08, wall_dist)) * (0.34 + 0.24 * meniscus_noise);
+	splash_foam += shore_meniscus;
+
+	// Continuous oxygenated whitewater wake & churn around both floating Kincir Air Aerators
+	float d_aer_a = length((wp - aerator_a) * vec2(0.75, 1.15));
+	float d_aer_b = length((wp - aerator_b) * vec2(0.75, 1.15));
+	float d_aer = min(d_aer_a, d_aer_b);
+	if (d_aer < 2.9) {
+		float churn = value_noise(wp * 4.6 - vec2(0.0, t * 3.4)) * value_noise(wp * 8.2 + vec2(t * 2.1, 0.0));
+		float aer_wake = (1.0 - smoothstep(0.35, 2.85, d_aer)) * (0.36 + 0.72 * churn);
+		splash_foam += aer_wake;
+	}
+
+	// Subtle procedural raindrop micro-rings across the pond surface during Hujan Rintik
+	if (rain_intensity > 0.02) {
+		vec2 rcell = floor(wp * 3.6);
+		vec2 rlocal = fract(wp * 3.6) - vec2(0.5);
+		float rseed = hash21(rcell);
+		float rage = fract(t * (1.35 + rseed * 0.6) + rseed * 7.13);
+		float rrad = rage * 0.46;
+		float rring = exp(-abs(length(rlocal) - rrad) * 28.0) * (1.0 - rage);
+		splash_foam += rring * rain_intensity * 0.32;
+	}
 
 	// Reflect the same landscape used by the sky, using the disturbed water normal.
 	vec3 ray = reflect(-(mat3(INV_VIEW_MATRIX) * VIEW), world_n);
@@ -134,12 +174,30 @@ void fragment() {
 	float bank_mask = 1.0 - smoothstep(26.0, 28.0, abs(hit.x));
 	landscape = mix(landscape, vec3(0.09,0.065,0.045), bank_mask * max(shelter, wall) * 0.72);
 	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	vec3 final_col = base_water * 0.48 + vec3(0.009, 0.026, 0.029);
-	final_col += landscape * (0.09 + 0.19 * fresnel);
-	final_col = mix(final_col, vec3(0.86, 0.89, 0.76), clamp(splash_foam, 0.0, 0.78));
+	vec3 day_landscape = landscape;
+	vec3 night_landscape = landscape * vec3(0.09, 0.12, 0.20);
+	vec3 eff_landscape = mix(day_landscape, night_landscape, night_factor);
+
+	vec3 final_col = base_water * mix(0.50, 0.16, night_factor) + vec3(0.010, 0.028, 0.032) * (1.0 - 0.55 * night_factor);
+	// Realistic Schlick Fresnel sky/bank reflection + subtle crisp solar glint on wave crests
+	final_col += eff_landscape * (0.10 + 0.24 * fresnel);
+	float sun_glint = pow(clamp(dot(reflect(-normalize(vec3(0.55, 0.72, 0.42)), world_n), normalize(mat3(INV_VIEW_MATRIX) * VIEW)), 0.0, 1.0), 48.0);
+	final_col += vec3(1.0, 0.94, 0.80) * sun_glint * (1.0 - night_factor) * (1.0 - rain_intensity * 0.8) * 0.26;
+
+	// Warm Golden Stadium Shelter Floodlight & Warung Lamp Reflections shimmering across Night Pond ripples!
+	if (night_factor > 0.05) {
+		float lamp_repeat = 0.5 + 0.5 * cos(wp.x * (6.283185 / 9.0));
+		float bank_glow = exp(-max(0.0, 12.0 - abs(wp.y)) * 0.28);
+		float ripple_glint = clamp(world_n.x * 3.5 + world_n.z * 3.5 + 0.55, 0.0, 1.4);
+		vec3 lamp_col = vec3(1.0, 0.78, 0.36) * lamp_repeat * bank_glow * ripple_glint * (0.28 + 0.35 * fresnel);
+		final_col += lamp_col * night_factor;
+	}
+
+	vec3 foam_tint = mix(vec3(0.86, 0.89, 0.76), vec3(0.42, 0.50, 0.54), night_factor * 0.72);
+	final_col = mix(final_col, foam_tint, clamp(splash_foam, 0.0, 0.78));
 
 	ALBEDO = final_col;
-	ROUGHNESS = mix(0.38, 0.32, fresnel);
+	ROUGHNESS = mix(0.32, 0.20, fresnel);
 	METALLIC = 0.0;
-	SPECULAR = 0.095;
+	SPECULAR = 0.16;
 }

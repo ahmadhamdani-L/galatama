@@ -1,5 +1,7 @@
 extends Node
 ## Synchronizes equipment catalog, owned gear, bait ingredients, Galatama Oplosan crafting, and shop purchases with the Go backend.
+## Uses a FIFO HTTP mutation queue so rapid mobile taps never drop, debounced live recipe preview requests,
+## automatic 401 JWT refresh recovery, and Android native Google Play Billing / AdMob plugin bridges.
 
 signal shop_catalog_loaded(catalog: Dictionary)
 signal inventory_loaded(inventory: Dictionary, profile: Dictionary)
@@ -25,20 +27,66 @@ var _http_mut: HTTPRequest
 var _http_test_bait: HTTPRequest
 var _idemp_counter: int = 0
 
+var _mut_queue: Array[Dictionary] = []
+var _mut_inflight: bool = false
+var _pending_inv_refresh: bool = false
+var _pending_test_bait_body: String = ""
+var _billing_plugin: Object = null
+var _admob_plugin: Object = null
+
 
 func _ready() -> void:
 	_http_catalog = HTTPRequest.new()
 	_http_inv = HTTPRequest.new()
 	_http_mut = HTTPRequest.new()
 	_http_test_bait = HTTPRequest.new()
-	add_child(_http_catalog)
-	add_child(_http_inv)
-	add_child(_http_mut)
-	add_child(_http_test_bait)
+	for h in [_http_catalog, _http_inv, _http_mut, _http_test_bait]:
+		h.timeout = 10.0
+		add_child(h)
 	_http_catalog.request_completed.connect(_on_catalog_completed)
 	_http_inv.request_completed.connect(_on_inv_completed)
 	_http_mut.request_completed.connect(_on_mut_completed)
 	_http_test_bait.request_completed.connect(_on_test_bait_completed)
+	_init_native_mobile_plugins()
+
+
+func _init_native_mobile_plugins() -> void:
+	if Engine.has_singleton("GodotGooglePlayBilling"):
+		_billing_plugin = Engine.get_singleton("GodotGooglePlayBilling")
+		if _billing_plugin != null and _billing_plugin.has_signal("purchases_updated"):
+			_billing_plugin.connect("purchases_updated", _on_native_purchases_updated)
+		if _billing_plugin != null and _billing_plugin.has_method("startConnection"):
+			_billing_plugin.call("startConnection")
+	if Engine.has_singleton("PoingGodotAdMob"):
+		_admob_plugin = Engine.get_singleton("PoingGodotAdMob")
+
+
+func has_native_google_play_billing() -> bool:
+	return _billing_plugin != null
+
+
+func has_native_admob() -> bool:
+	return _admob_plugin != null
+
+
+func purchase_google_play_sku(product_sku: String) -> void:
+	if _billing_plugin != null and _billing_plugin.has_method("purchase"):
+		_billing_plugin.call("purchase", product_sku)
+		action_feedback.emit("Membuka Google Play Billing (%s)..." % product_sku)
+	else:
+		action_feedback.emit("Google Play Billing hanya aktif pada perangkat Android resmi.")
+
+
+func _on_native_purchases_updated(purchases: Array) -> void:
+	for item in purchases:
+		if typeof(item) == TYPE_DICTIONARY:
+			var p: Dictionary = item
+			var sku := String(p.get("sku", ""))
+			if sku.is_empty() and typeof(p.get("skus")) == TYPE_ARRAY and not (p["skus"] as Array).is_empty():
+				sku = String((p["skus"] as Array)[0])
+			var tok := String(p.get("purchase_token", ""))
+			if not sku.is_empty() and not tok.is_empty():
+				verify_google_play_purchase(sku, tok)
 
 
 func _auth_headers() -> PackedStringArray:
@@ -61,6 +109,13 @@ func apply_profile_loadout(profile: Dictionary) -> void:
 	equipped_loadout["bait_id"] = String(profile.get("equipped_bait_id", equipped_loadout["bait_id"]))
 
 
+func get_ingredient_stock(ingredient_id: String) -> int:
+	for st in inventory_items:
+		if typeof(st) == TYPE_DICTIONARY and String(st.get("item_type", "")) == "bait_ingredient" and String(st.get("item_id", "")) == ingredient_id:
+			return int(st.get("quantity", 0))
+	return 0
+
+
 func fetch_shop_catalog() -> void:
 	if _http_catalog.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
 		return
@@ -68,8 +123,12 @@ func fetch_shop_catalog() -> void:
 
 
 func fetch_inventory() -> void:
-	if AuthenticationManager.access_token.is_empty() or _http_inv.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
+	if AuthenticationManager.access_token.is_empty():
 		return
+	if _http_inv.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
+		_pending_inv_refresh = true
+		return
+	_pending_inv_refresh = false
 	_http_inv.request(NetworkManager.http_base_url + "/api/v1/inventory", _auth_headers())
 
 
@@ -85,10 +144,10 @@ func equip_gear(equipment_id: String) -> void:
 	_post_mutation("/api/v1/inventory/equip", {"equipment_id": equipment_id})
 
 
-func buy_ingredient(ingredient_id: String, quantity: int = 3) -> void:
+func buy_ingredient(ingredient_id: String, quantity: int = 1) -> void:
 	_post_mutation("/api/v1/shop/buy-ingredient", {
 		"ingredient_id": ingredient_id,
-		"quantity": quantity,
+		"quantity": maxi(1, quantity),
 		"idempotency_key": _next_idempotency_key("buy_ing"),
 	})
 
@@ -123,19 +182,24 @@ func test_bait_recipe(
 	knead_level: float = 0.55,
 	bait_size: String = "medium"
 ) -> void:
-	if AuthenticationManager.access_token.is_empty() or _http_test_bait.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
+	if AuthenticationManager.access_token.is_empty():
 		return
+	var body_json := JSON.stringify({
+		"pond_id": pond_id,
+		"ingredients": ingredients,
+		"liquid_ratio": snappedf(liquid_ratio, 0.01),
+		"knead_level": snappedf(knead_level, 0.01),
+		"bait_size": bait_size,
+	})
+	if _http_test_bait.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
+		_pending_test_bait_body = body_json
+		return
+	_pending_test_bait_body = ""
 	_http_test_bait.request(
 		NetworkManager.http_base_url + "/api/v1/baits/test",
 		_auth_headers(),
 		HTTPClient.METHOD_POST,
-		JSON.stringify({
-			"pond_id": pond_id,
-			"ingredients": ingredients,
-			"liquid_ratio": snappedf(liquid_ratio, 0.01),
-			"knead_level": snappedf(knead_level, 0.01),
-			"bait_size": bait_size,
-		})
+		body_json
 	)
 
 
@@ -165,15 +229,33 @@ func verify_google_play_purchase(product_sku: String, purchase_token: String) ->
 	})
 
 
+func is_mutation_idle() -> bool:
+	return not _mut_inflight and _mut_queue.is_empty() and _http_mut.get_http_client_status() == HTTPClient.STATUS_DISCONNECTED
+
+
 func _post_mutation(path: String, body: Dictionary) -> void:
-	if AuthenticationManager.access_token.is_empty() or _http_mut.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
+	if AuthenticationManager.access_token.is_empty():
 		return
-	_http_mut.request(
-		NetworkManager.http_base_url + path,
+	_mut_queue.append({"path": path, "body": body})
+	_pump_mut_queue()
+
+
+func _pump_mut_queue() -> void:
+	if _mut_inflight or _mut_queue.is_empty() or AuthenticationManager.access_token.is_empty():
+		return
+	if _http_mut.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
+		return
+	var next_req: Dictionary = _mut_queue.pop_front()
+	_mut_inflight = true
+	var err := _http_mut.request(
+		NetworkManager.http_base_url + String(next_req["path"]),
 		_auth_headers(),
 		HTTPClient.METHOD_POST,
-		JSON.stringify(body)
+		JSON.stringify(next_req["body"])
 	)
+	if err != OK:
+		_mut_inflight = false
+		call_deferred("_pump_mut_queue")
 
 
 func _on_catalog_completed(_res: int, code: int, _hdrs: PackedStringArray, body: PackedByteArray) -> void:
@@ -186,6 +268,9 @@ func _on_catalog_completed(_res: int, code: int, _hdrs: PackedStringArray, body:
 
 
 func _on_inv_completed(_res: int, code: int, _hdrs: PackedStringArray, body: PackedByteArray) -> void:
+	if code == 401 and not AuthenticationManager.refresh_token.is_empty():
+		AuthenticationManager.refresh_session()
+		return
 	if code != 200:
 		return
 	var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
@@ -203,31 +288,67 @@ func _on_inv_completed(_res: int, code: int, _hdrs: PackedStringArray, body: Pac
 	if not curr.is_empty():
 		EconomyController.apply_server_balances(curr)
 	inventory_loaded.emit(inv, prof)
+	if _pending_inv_refresh:
+		call_deferred("fetch_inventory")
 
 
 func _on_mut_completed(_res: int, code: int, _hdrs: PackedStringArray, body: PackedByteArray) -> void:
+	_mut_inflight = false
+	if code == 401 and not AuthenticationManager.refresh_token.is_empty():
+		AuthenticationManager.refresh_session()
+		call_deferred("_pump_mut_queue")
+		return
+
 	var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
 	var d: Dictionary = parsed if typeof(parsed) == TYPE_DICTIONARY else {}
 	if code < 200 or code >= 300:
 		var err_obj: Dictionary = d.get("error", {}) if typeof(d.get("error")) == TYPE_DICTIONARY else {}
 		action_feedback.emit("Gagal: " + String(err_obj.get("message", "HTTP %d" % code)))
+		call_deferred("_pump_mut_queue")
 		return
 	if typeof(d.get("currencies")) == TYPE_DICTIONARY:
 		EconomyController.apply_server_balances(d["currencies"])
 	if typeof(d.get("profile")) == TYPE_DICTIONARY:
 		apply_profile_loadout(d["profile"])
+	if typeof(d.get("item")) == TYPE_DICTIONARY:
+		var bought_st: Dictionary = d["item"]
+		_upsert_local_stack(bought_st)
 	if typeof(d.get("crafted_bait")) == TYPE_DICTIONARY:
 		var c_bait: Dictionary = d["crafted_bait"]
+		_upsert_local_stack(c_bait)
 		var p_prof: Dictionary = d.get("physics_profile", {}) if typeof(d.get("physics_profile")) == TYPE_DICTIONARY else {}
 		equipped_loadout["bait_id"] = String(c_bait.get("item_id", equipped_loadout["bait_id"]))
 		bait_crafted_success.emit(c_bait, p_prof)
 	action_feedback.emit("Berhasil diperbarui di server!")
 	fetch_inventory()
+	call_deferred("_pump_mut_queue")
+
+
+func _upsert_local_stack(stack: Dictionary) -> void:
+	var it_type := String(stack.get("item_type", ""))
+	var it_id := String(stack.get("item_id", ""))
+	if it_type.is_empty() or it_id.is_empty():
+		return
+	for i in range(inventory_items.size()):
+		if typeof(inventory_items[i]) == TYPE_DICTIONARY:
+			var cur: Dictionary = inventory_items[i]
+			if String(cur.get("item_type", "")) == it_type and String(cur.get("item_id", "")) == it_id:
+				inventory_items[i] = stack
+				return
+	inventory_items.append(stack)
 
 
 func _on_test_bait_completed(_res: int, code: int, _hdrs: PackedStringArray, body: PackedByteArray) -> void:
-	if code != 200:
-		return
-	var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
-	if typeof(parsed) == TYPE_DICTIONARY:
-		bait_recipe_tested.emit(parsed)
+	if code == 200:
+		var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
+		if typeof(parsed) == TYPE_DICTIONARY:
+			bait_recipe_tested.emit(parsed)
+	if not _pending_test_bait_body.is_empty() and _http_test_bait.get_http_client_status() == HTTPClient.STATUS_DISCONNECTED:
+		var next_body := _pending_test_bait_body
+		_pending_test_bait_body = ""
+		_http_test_bait.request(
+			NetworkManager.http_base_url + "/api/v1/baits/test",
+			_auth_headers(),
+			HTTPClient.METHOD_POST,
+			next_body
+		)

@@ -218,7 +218,21 @@ func (m *MemoryStore) SaveBaitRecipe(_ context.Context, rec BaitRecipe) (*BaitRe
 		rec.CreatedAt = time.Now().UTC()
 	}
 	cp := rec
-	m.recipes[rec.UserID][rec.RecipeName] = &cp
+	if len(rec.IngredientRatios) > 0 {
+		cp.IngredientRatios = make(map[string]int, len(rec.IngredientRatios))
+		for k, v := range rec.IngredientRatios {
+			cp.IngredientRatios[k] = v
+		}
+	}
+	key := rec.RecipeName
+	if rec.BaitItemID != "" {
+		key = rec.BaitItemID
+	}
+	if existing, ok := m.recipes[rec.UserID][key]; ok && existing != nil {
+		cp.ID = existing.ID
+		cp.TimesCrafted = existing.TimesCrafted + rec.TimesCrafted
+	}
+	m.recipes[rec.UserID][key] = &cp
 	return &cp, nil
 }
 

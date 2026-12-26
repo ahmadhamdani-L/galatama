@@ -41,11 +41,16 @@ var _gold_lbl: Label
 var _diamond_lbl: Label
 var _ticket_lbl: Label
 
-# Top-Right Round Timer & Ping
+# Top-Right Round Timer, Live Weather Pill & Ping
 var _round_title_lbl: Label
 var _round_clock_lbl: Label
 var _round_players_lbl: Label
 var _ping_lbl: Label
+var _weather_icon: Control
+var _weather_lbl: Label
+var _time_icon: Control
+var _time_btn: Button
+var _kocok_btn: Button
 var _session_clock_sec: float = 6332.0 # 01:45:32 authentic Galatama round clock when in open session
 
 # Left Floating Live Leaderboard
@@ -67,7 +72,12 @@ var _name_input: LineEdit
 var _google_token_input: LineEdit
 var _auth_status_lbl: Label
 var _venue_index := 0
-var _room_type_select: OptionButton
+var _selected_mode_id: String = "public"
+var _prefer_night_session: bool = false
+var _auto_draw_on_join: bool = false
+var _mode_pill_buttons: Dictionary = {}
+var _lobby_gold_lbl: Label
+var _lobby_tix_lbl: Label
 var _invite_code_input: LineEdit
 var _password_input: LineEdit
 var _room_list_box: VBoxContainer
@@ -81,7 +91,10 @@ var _auto_cast_power: float = 0.78
 var _auto_pond: String = "pond_jakarta_lele"
 var _auto_name: String = ""
 var _auto_sit_station: int = 0
-var _auto_scene_preview: String = "" # "" | "bait" | "hook" | "cast_arc"
+var _auto_time_of_day: String = ""
+var _auto_rig_type: String = ""
+var _auto_kocok_lapak: bool = false
+var _auto_scene_preview: String = "" # "" | "bait" | "hook" | "cast_arc" | "shop" | "categories" | "fishdex" | "hall_of_fame" | "lobby" | "weighin"
 var _auto_screenshot_path: String = ""
 var _auto_quit_after_sec: float = 0.0
 var _auto_walk_dir: float = 0.0
@@ -137,13 +150,28 @@ func _wire_scene_controllers() -> void:
 	_racik_overlay.closed_bait_mode.connect(func():
 		_ingame_hud_root.visible = true
 		_fishing_panel.visible = (RoomManager.local_station_id > 0)
+		if RoomManager.local_station_id > 0 and _fishing_panel != null:
+			_fishing_panel._update_live_cast_preview(true)
 	)
 
-	_drawer_modal.setup(chat_ctrl, _lb_ctrl_ref, _tourney_ctrl_ref, style)
+	_drawer_modal.setup(chat_ctrl, _lb_ctrl_ref, _tourney_ctrl_ref, style, _fishing_ctrl_ref)
 
 	if _fishing_ctrl_ref != null:
+		if not _auto_rig_type.is_empty():
+			_fishing_ctrl_ref.set_rig_type(_auto_rig_type)
 		_fishing_ctrl_ref.catch_announced.connect(_on_catch_announced)
-		_fishing_ctrl_ref.landing_completed.connect(func(_p): _refresh_telemetry_bar())
+		_fishing_ctrl_ref.landing_completed.connect(func(p: Dictionary):
+			_refresh_telemetry_bar()
+			if _auto_scene_preview == "weighin" and not _auto_saved_shot and String(p.get("player_id", "")) == AuthenticationManager.player_id:
+				_auto_saved_shot = true
+				get_tree().create_timer(1.08).timeout.connect(func():
+					var img := get_viewport().get_texture().get_image()
+					if img != null and not _auto_screenshot_path.is_empty():
+						img.save_png(_auto_screenshot_path)
+						print("PLAYTEST_SCREENSHOT_SAVED=", _auto_screenshot_path)
+					get_tree().create_timer(0.25).timeout.connect(func(): get_tree().quit(0))
+				)
+		)
 	if _lb_ctrl_ref != null:
 		_lb_ctrl_ref.leaderboard_updated.connect(_on_live_leaderboard_updated)
 	if _tourney_ctrl_ref != null:
@@ -156,6 +184,8 @@ func _open_racik_umpan_scene() -> void:
 	if RoomManager.local_station_id <= 0:
 		_show_trophy_toast("Duduk di salah satu Lapak terlebih dahulu sebelum meracik umpan!")
 		return
+	if RoomManager._local_player != null:
+		RoomManager._local_player.cancel_cast_windup()
 	_ingame_hud_root.visible = false
 	_fishing_panel.visible = false
 	_trophy_banner.hide()
@@ -181,6 +211,12 @@ func _parse_demo_cli_args() -> void:
 			_auto_name = arg.trim_prefix("--name=").strip_edges()
 		elif arg.begins_with("--sit="):
 			_auto_sit_station = int(arg.trim_prefix("--sit="))
+		elif arg.begins_with("--time="):
+			_auto_time_of_day = arg.trim_prefix("--time=").strip_edges()
+		elif arg.begins_with("--rig="):
+			_auto_rig_type = arg.trim_prefix("--rig=").strip_edges()
+		elif arg == "--kocok-lapak":
+			_auto_kocok_lapak = true
 		elif arg.begins_with("--walk-x="):
 			_auto_walk_dir = float(arg.trim_prefix("--walk-x="))
 		elif arg.begins_with("--screenshot="):
@@ -212,7 +248,11 @@ func _process(delta: float) -> void:
 	if RoomManager.current_mode == RoomManager.GameMode.ONLINE_MULTIPLAYER and RoomManager._local_player != null:
 		if not _auto_did_room_actions and _auto_elapsed > 1.0:
 			_auto_did_room_actions = true
-			if _auto_sit_station > 0:
+			if not _auto_time_of_day.is_empty():
+				RoomManager.request_set_time_of_day(_auto_time_of_day)
+			if _auto_kocok_lapak:
+				RoomManager.request_draw_lapak()
+			elif _auto_sit_station > 0:
 				RoomManager.request_sit_station(_auto_sit_station)
 			else:
 				RoomManager._local_player.toggle_equip_rod()
@@ -230,6 +270,39 @@ func _process(delta: float) -> void:
 					if _fishing_ctrl_ref != null:
 						_fishing_ctrl_ref.request_attach_bait("bait_pelet_standar", "medium")
 					_fishing_panel.set_cast_gauge_preview_mode(true, _auto_cast_power)
+				"shop":
+					_drawer_modal.open_tab(2)
+				"categories":
+					_drawer_modal.open_categories_subtab()
+				"fishdex":
+					_drawer_modal.open_fishdex_subtab()
+				"hall_of_fame":
+					_drawer_modal._lb_submode = "hall_of_fame"
+					_drawer_modal.open_tab(0)
+				"patin_weighin", "bawal_weighin":
+					var is_patin := (_auto_scene_preview == "patin_weighin")
+					var demo_payload := {
+						"player_id": AuthenticationManager.player_id,
+						"display_name": AuthenticationManager.display_name,
+						"species_id": "patin" if is_patin else "bawal",
+						"species_name": "Patin Jambal Galatama" if is_patin else "Bawal Merah Monster",
+						"size_tier": "babon",
+						"weight_kg": 8.450 if is_patin else 6.820,
+						"length_cm": 74.5 if is_patin else 53.2,
+						"hook_location": "mouth",
+						"hook_location_label": "Mulut Ikan (SAH)",
+						"is_valid_catch": true,
+						"is_babon": true,
+						"has_jackpot_ribbon": not is_patin,
+						"ribbon_bonus_gold": 0 if is_patin else 250,
+						"gold_awarded": 460,
+						"xp_awarded": 185,
+						"referee_notes": "SAH MAKAN DI MULUT — Masuk klasemen resmi & dilepas kembali (Catch & Release)!",
+					}
+					if RoomManager._arena_node != null and RoomManager._arena_node.get("fish_visuals") != null:
+						RoomManager._arena_node.fish_visuals.show_landed_fish_inspection(RoomManager._local_player.get_camera_3d(), demo_payload)
+					if _fishing_panel != null:
+						_fishing_panel._on_landing_completed(demo_payload)
 
 		if _auto_sit_station == 0 and absf(_auto_walk_dir) > 0.01:
 			var lp := RoomManager._local_player
@@ -241,7 +314,7 @@ func _process(delta: float) -> void:
 			else:
 				lp.mobile_input_vector = Vector2(_auto_walk_dir, 0.0)
 
-	if not _auto_screenshot_path.is_empty() and not _auto_saved_shot and _auto_elapsed >= maxf(2.5, _auto_quit_after_sec - 0.5):
+	if not _auto_screenshot_path.is_empty() and _auto_scene_preview != "weighin" and not _auto_saved_shot and _auto_elapsed >= maxf(2.5, _auto_quit_after_sec - 0.5):
 		_auto_saved_shot = true
 		var img := get_viewport().get_texture().get_image()
 		if img != null:
@@ -272,6 +345,8 @@ func _connect_signals() -> void:
 	RoomManager.room_left.connect(_on_room_left)
 	RoomManager.room_snapshot_applied.connect(_on_room_snapshot)
 	RoomManager.station_occupancy_changed.connect(_on_stations_changed)
+	RoomManager.lapak_lottery_drawn.connect(_on_lapak_lottery_drawn)
+	RoomManager.pond_atmosphere_updated.connect(_on_pond_atmosphere_updated)
 	RoomManager.room_status_message.connect(_set_status_banner)
 	EconomyController.balances_updated.connect(_on_balances_updated)
 
@@ -301,18 +376,21 @@ func _build_ui() -> void:
 	_racik_overlay = RacikUmpanOverlayScript.new()
 	add_child(_racik_overlay)
 
-	# Trophy / Babon Catch Toast Banner
+	# Trophy / Babon Catch Toast Banner (centered cleanly at top sky Y=74..112 so it NEVER clips or overlaps top-right waiting pill!)
 	_trophy_banner = PanelContainer.new()
-	_trophy_banner.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.18, 0.13, 0.04, 0.94), 18, Color(1.0, 0.82, 0.25, 0.9), 2))
+	_trophy_banner.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.16, 0.12, 0.04, 0.94), 18, Color(1.0, 0.82, 0.25, 0.9), 2))
 	_trophy_banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_trophy_banner.offset_left = -290
-	_trophy_banner.offset_top = 78
-	_trophy_banner.offset_right = 290
-	_trophy_banner.offset_bottom = 118
+	_trophy_banner.offset_left = -355
+	_trophy_banner.offset_top = 74
+	_trophy_banner.offset_right = 355
+	_trophy_banner.offset_bottom = 112
 	_trophy_banner.visible = false
 	add_child(_trophy_banner)
 	_trophy_lbl = Label.new()
 	_trophy_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_trophy_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_trophy_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_trophy_lbl.add_theme_font_size_override("font_size", 12)
 	_trophy_lbl.modulate = Color(1.0, 0.92, 0.42)
 	_trophy_banner.add_child(_trophy_lbl)
 
@@ -345,11 +423,15 @@ func _build_ui() -> void:
 	# Drawer Modal & Pond Rules Modal
 	_drawer_modal = SocialShopModalScript.new()
 	_drawer_modal.set_anchors_preset(Control.PRESET_CENTER)
-	_drawer_modal.offset_left = -410
-	_drawer_modal.offset_top = -240
-	_drawer_modal.offset_right = 410
-	_drawer_modal.offset_bottom = 240
+	_drawer_modal.offset_left = -450
+	_drawer_modal.offset_top = -265
+	_drawer_modal.offset_right = 450
+	_drawer_modal.offset_bottom = 265
 	_drawer_modal.visible = false
+	_drawer_modal.visibility_changed.connect(func():
+		if _drawer_modal.visible and _fishing_panel != null and _fishing_panel.has_method("_dismiss_weigh_card"):
+			_fishing_panel._dismiss_weigh_card()
+	)
 	add_child(_drawer_modal)
 
 	_build_pond_rules_settings_modal()
@@ -417,10 +499,53 @@ func _build_top_left_profile_and_currencies() -> void:
 	_xp_lbl.text = "0 / 350"
 	xp_row.add_child(_xp_lbl)
 
-	# 2. Three Currency Pills (Gold, Diamond, Ticket) with "+" tap action
+	# 2. Three Currency Pills (Gold, Diamond, Ticket) with "+" tap action + Live Pond Weather Pill
 	_gold_lbl = _create_currency_pill(bar, "gold", "500", func(): _drawer_modal.open_tab(2))
 	_diamond_lbl = _create_currency_pill(bar, "diamond", "0", func(): _drawer_modal.open_tab(2))
 	_ticket_lbl = _create_currency_pill(bar, "ticket", "3", func(): _drawer_modal.open_tab(2))
+
+	var weather_pill := PanelContainer.new()
+	var wsb := Widgets.make_glass_pill(Color(0.06, 0.10, 0.15, 0.84), 20)
+	wsb.content_margin_top = 5
+	wsb.content_margin_bottom = 5
+	weather_pill.add_theme_stylebox_override("panel", wsb)
+	weather_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bar.add_child(weather_pill)
+	var wrow := HBoxContainer.new()
+	wrow.add_theme_constant_override("separation", 6)
+	weather_pill.add_child(wrow)
+	_weather_icon = Widgets.VectorIcon.new("weather_sun", Vector2(18, 18))
+	wrow.add_child(_weather_icon)
+	_weather_lbl = Label.new()
+	_weather_lbl.add_theme_font_size_override("font_size", 12)
+	_weather_lbl.modulate = Color(0.92, 0.96, 1.0)
+	_weather_lbl.text = "Cerah 30°C"
+	wrow.add_child(_weather_lbl)
+
+	var time_pill := PanelContainer.new()
+	var tsb := Widgets.make_glass_pill(Color(0.06, 0.11, 0.17, 0.86), 20, Color(0.96, 0.82, 0.30, 0.36), 1)
+	tsb.content_margin_top = 4
+	tsb.content_margin_bottom = 4
+	tsb.content_margin_left = 10
+	tsb.content_margin_right = 10
+	time_pill.add_theme_stylebox_override("panel", tsb)
+	time_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bar.add_child(time_pill)
+	var trow := HBoxContainer.new()
+	trow.add_theme_constant_override("separation", 6)
+	time_pill.add_child(trow)
+	_time_icon = Widgets.VectorIcon.new("weather_sun", Vector2(16, 16))
+	trow.add_child(_time_icon)
+	_time_btn = Button.new()
+	_time_btn.flat = true
+	_time_btn.add_theme_font_size_override("font_size", 12)
+	_time_btn.text = "Siang"
+	_time_btn.tooltip_text = "Ganti Sesi Waktu Kolam: Siang ☀ / Senja 🌅 / Malam Starlight 🌙"
+	_time_btn.pressed.connect(func():
+		AudioManager.play_ui_tap()
+		RoomManager.request_set_time_of_day()
+	)
+	trow.add_child(_time_btn)
 
 
 func _create_currency_pill(parent: HBoxContainer, icon_kind: String, init_val: String, on_tap: Callable) -> Label:
@@ -610,14 +735,14 @@ func _build_bottom_left_joystick_and_location() -> void:
 	loc_pill.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	loc_pill.offset_left = 16
 	loc_pill.offset_top = -66
-	loc_pill.offset_right = 255
+	loc_pill.offset_right = 342
 	loc_pill.offset_bottom = -16
 	_ingame_hud_root.add_child(loc_pill)
 
 	var l_row := HBoxContainer.new()
-	l_row.add_theme_constant_override("separation", 8)
+	l_row.add_theme_constant_override("separation", 6)
 	loc_pill.add_child(l_row)
-	var pin_ic := Widgets.VectorIcon.new("pin", Vector2(22, 24))
+	var pin_ic := Widgets.VectorIcon.new("pin", Vector2(20, 22))
 	pin_ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	l_row.add_child(pin_ic)
 
@@ -637,10 +762,20 @@ func _build_bottom_left_joystick_and_location() -> void:
 	_loc_lapak_lbl.text = "Selasar [Duduk]"
 	lv.add_child(_loc_lapak_lbl)
 
+	_kocok_btn = Button.new()
+	_kocok_btn.text = "🎲 Kocok"
+	_kocok_btn.tooltip_text = "Undian Nomor Lapak Resmi Panitia Galatama (#1–#50)"
+	_kocok_btn.custom_minimum_size = Vector2(78, 38)
+	_kocok_btn.add_theme_font_size_override("font_size", 12)
+	_kocok_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.16, 0.24, 0.14, 0.90), 14, Color(0.98, 0.82, 0.28, 0.65), 1))
+	_kocok_btn.pressed.connect(func(): RoomManager.request_draw_lapak())
+	l_row.add_child(_kocok_btn)
+
 	_sit_tap = Button.new()
 	_sit_tap.text = "Duduk"
 	_sit_tap.tooltip_text = "Duduk / Berdiri dari Lapak [E]"
-	_sit_tap.custom_minimum_size = Vector2(106, 42)
+	_sit_tap.custom_minimum_size = Vector2(96, 38)
+	_sit_tap.add_theme_font_size_override("font_size", 12)
 	_sit_tap.pressed.connect(_on_station_btn_pressed)
 	l_row.add_child(_sit_tap)
 
@@ -736,16 +871,48 @@ func _build_pond_rules_settings_modal() -> void:
 	var gfx_b := Button.new()
 	gfx_b.text = "Grafis: %s" % GraphicsSettingsManager.preset_name()
 	gfx_b.pressed.connect(func():
+		AudioManager.play_ui_tap()
 		var next_p := (GraphicsSettingsManager.current_preset + 1) % 3
 		GraphicsSettingsManager.apply_preset(next_p)
 		gfx_b.text = "Grafis: %s" % GraphicsSettingsManager.preset_name()
 	)
 	btn_row.add_child(gfx_b)
 
+	var sfx_b := Button.new()
+	sfx_b.text = "Suara: Bisu" if AudioManager.master_muted else "Suara: Aktif"
+	sfx_b.pressed.connect(func():
+		var muted := AudioManager.toggle_mute()
+		sfx_b.text = "Suara: Bisu" if muted else "Suara: Aktif"
+		if not muted:
+			AudioManager.play_ui_tap()
+	)
+	btn_row.add_child(sfx_b)
+
+	var vib_b := Button.new()
+	vib_b.text = "Getar: Aktif" if HapticManager.haptics_enabled else "Getar: Mati"
+	vib_b.pressed.connect(func():
+		var next_h := not HapticManager.haptics_enabled
+		HapticManager.set_haptics_enabled(next_h)
+		vib_b.text = "Getar: Aktif" if next_h else "Getar: Mati"
+		if next_h:
+			HapticManager.play_nibble()
+	)
+	btn_row.add_child(vib_b)
+
 	var shop_b := Button.new()
 	shop_b.text = "Toko Peralatan"
 	shop_b.pressed.connect(func(): _rules_modal.visible = false; _drawer_modal.open_tab(2))
 	btn_row.add_child(shop_b)
+
+	var guide_b := Button.new()
+	guide_b.text = "Panduan Pemula"
+	guide_b.pressed.connect(func():
+		AudioManager.play_ui_tap()
+		_rules_modal.visible = false
+		if _fishing_panel != null and _fishing_panel.has_method("set_onboarding_enabled"):
+			_fishing_panel.set_onboarding_enabled(true)
+	)
+	btn_row.add_child(guide_b)
 
 	var soc_b := Button.new()
 	soc_b.text = "Teman & Klan"
@@ -769,13 +936,51 @@ func _open_rules_and_settings_modal() -> void:
 	_rules_modal.visible = true
 
 
+func _on_pond_atmosphere_updated(conds: Dictionary, _clues: Array, aroma_sat: float) -> void:
+	if _weather_lbl == null or _weather_icon == null:
+		return
+	var w: String = String(conds.get("weather", "clear"))
+	var temp_c: int = int(round(float(conds.get("temperature_c", 30.0))))
+	var sat_tag: String = " · Essen Jenuh" if aroma_sat > 0.58 else ""
+	match w:
+		"light_rain":
+			_weather_icon.icon_kind = "weather_rain"
+			_weather_lbl.text = "Hujan %d°C%s" % [temp_c, sat_tag]
+		"overcast":
+			_weather_icon.icon_kind = "weather_cloud"
+			_weather_lbl.text = "Mendung %d°C%s" % [temp_c, sat_tag]
+		_:
+			_weather_icon.icon_kind = "weather_sun"
+			_weather_lbl.text = "Cerah %d°C%s" % [temp_c, sat_tag]
+	_weather_icon.queue_redraw()
+	var tod: String = String(conds.get("time_of_day", "day"))
+	if _time_btn != null and _time_icon != null:
+		if tod == "night":
+			_time_icon.icon_kind = "moon"
+			_time_btn.text = "Malam Starlight"
+		elif tod == "dusk":
+			_time_icon.icon_kind = "dusk"
+			_time_btn.text = "Sore Senja"
+		else:
+			_time_icon.icon_kind = "weather_sun"
+			_time_btn.text = "Siang"
+		_time_icon.queue_redraw()
+
+
 static func _format_pond_rules_text(r: Dictionary) -> String:
 	if r.is_empty():
 		return "ATURAN KOLAM\n\n• Gunakan satu joran dan kail tanpa kait balik.\n• Hanya kail di mulut ikan yang dihitung.\n• Lepaskan ikan setelah ditimbang."
 	var lines: PackedStringArray = []
 	lines.append("Lokasi: %s" % String(r.get("venue_name", "Kolam Galatama")))
+	var tech_raw: String = String(r.get("rig_technique", "Pelampung / Glosor"))
+	var tech_map := {
+		"float_and_glosor": "Pelampung / Glosor",
+		"glosor_bottom_only": "Khusus Glosor (Dasaran)",
+		"float_pelampung_only": "Khusus Pelampung",
+	}
+	var tech_lbl: String = String(tech_map.get(tech_raw, tech_raw))
 	lines.append("Teknik: %s | Maks Kail: %d | Batas Senar: %.1f kg" % [
-		String(r.get("rig_technique", "Pelampung / Glosor")),
+		tech_lbl,
 		int(r.get("max_hooks_per_rig", 1)),
 		float(r.get("max_line_tension_kg", 16.0)),
 	])
@@ -951,77 +1156,159 @@ func _build_venue_browser() -> void:
 			_refresh_lobby_pond_rules_preview()
 		)
 
+	var lob_top := PanelContainer.new()
+	lob_top.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.05, 0.09, 0.14, 0.88), 20, Color(0.95, 0.80, 0.25, 0.42), 1))
+	lob_top.position = Vector2(42, 24)
+	_lobby_panel.add_child(lob_top)
+	var lt_row := HBoxContainer.new()
+	lt_row.add_theme_constant_override("separation", 12)
+	lob_top.add_child(lt_row)
+	lt_row.add_child(Widgets.AvatarBadge.new())
+	lt_row.add_child(Widgets.VectorIcon.new("gold", Vector2(18, 18)))
+	_lobby_gold_lbl = Label.new()
+	_lobby_gold_lbl.add_theme_font_size_override("font_size", 14)
+	_lobby_gold_lbl.text = "500"
+	lt_row.add_child(_lobby_gold_lbl)
+	lt_row.add_child(Widgets.VectorIcon.new("ticket", Vector2(18, 18)))
+	_lobby_tix_lbl = Label.new()
+	_lobby_tix_lbl.add_theme_font_size_override("font_size", 14)
+	_lobby_tix_lbl.text = "3"
+	lt_row.add_child(_lobby_tix_lbl)
+
+	var lob_bag_btn := Button.new()
+	lob_bag_btn.text = "🎒 Tas & Toko Alat"
+	lob_bag_btn.custom_minimum_size = Vector2(142, 34)
+	lob_bag_btn.add_theme_font_size_override("font_size", 12)
+	Art.primary(lob_bag_btn)
+	lob_bag_btn.pressed.connect(func():
+		AudioManager.play_ui_tap()
+		_drawer_modal.open_tab(2)
+	)
+	lt_row.add_child(lob_bag_btn)
+
+	var lob_rec_btn := Button.new()
+	lob_rec_btn.text = "🏛 Rekor & Fishdex"
+	lob_rec_btn.custom_minimum_size = Vector2(138, 34)
+	lob_rec_btn.add_theme_font_size_override("font_size", 12)
+	lob_rec_btn.pressed.connect(func():
+		AudioManager.play_ui_tap()
+		_drawer_modal._lb_submode = "hall_of_fame"
+		_drawer_modal.open_tab(0)
+	)
+	lt_row.add_child(lob_rec_btn)
+
 	var lob_v := VBoxContainer.new()
 	_lobby_panel.add_child(lob_v)
 	lob_v.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	lob_v.offset_left = -462
+	lob_v.offset_left = -486
 	lob_v.offset_right = -42
-	lob_v.offset_top = 30
-	lob_v.offset_bottom = 515
-	lob_v.add_theme_constant_override("separation", 12)
-	Art.heading(lob_v, "Pilih kolam", 32, Color.WHITE)
-	var sel_row := HBoxContainer.new()
-	lob_v.add_child(sel_row)
-	_room_type_select = OptionButton.new()
-	_room_type_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	for rt in ROOM_TYPES:
-		_room_type_select.add_item(rt[1])
-	sel_row.add_child(_room_type_select)
+	lob_v.offset_top = 24
+	lob_v.offset_bottom = 528
+	lob_v.add_theme_constant_override("separation", 10)
+	Art.heading(lob_v, "Pilih Sesi & Kolam", 30, Color.WHITE)
+
+	# Sleek Segmented Mode Pills (replaces raw native OptionButton!)
+	var mode_pills_row := HBoxContainer.new()
+	mode_pills_row.add_theme_constant_override("separation", 6)
+	lob_v.add_child(mode_pills_row)
+	var mode_defs := [
+		["public", "Umum 50P", false],
+		["tournament", "Turnamen", false],
+		["night_public", "Malam 🌙", true],
+		["casual", "Santai", false],
+		["private", "Privat", false],
+	]
 
 	# Pre-Join Active Pond Rules Box (Section 1 Mandatory Requirement!)
 	var rules_preview_card := PanelContainer.new()
-	rules_preview_card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.09, 0.14, 0.19, 0.90), 12, Color(0.95, 0.80, 0.25, 0.35), 1))
+	rules_preview_card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.07, 0.12, 0.17, 0.92), 14, Color(0.95, 0.80, 0.25, 0.38), 1))
 	var details := ScrollContainer.new()
-	details.custom_minimum_size.y = 152
+	details.custom_minimum_size.y = 148
 	details.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	lob_v.add_child(details)
 	rules_preview_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	details.add_child(rules_preview_card)
 	_lobby_rules_lbl = Label.new()
 	_lobby_rules_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_lobby_rules_lbl.add_theme_font_size_override("font_size", 15)
+	_lobby_rules_lbl.add_theme_font_size_override("font_size", 13)
 	_lobby_rules_lbl.modulate = Color(0.92, 0.96, 1.0)
 	_lobby_rules_lbl.text = "Memuat peraturan resmi kolam..."
 	rules_preview_card.add_child(_lobby_rules_lbl)
+
+	var cta_row := HBoxContainer.new()
+	cta_row.add_theme_constant_override("separation", 8)
+	lob_v.add_child(cta_row)
+
+	var qp_btn := Button.new()
+	qp_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	qp_btn.custom_minimum_size = Vector2(0, 40)
+	qp_btn.text = "Setuju Aturan & Masuk"
+	qp_btn.pressed.connect(func():
+		_auto_draw_on_join = false
+		_on_quickplay_pressed()
+	)
+	Art.primary(qp_btn)
+	cta_row.add_child(qp_btn)
+
+	var qp_kocok_btn := Button.new()
+	qp_kocok_btn.custom_minimum_size = Vector2(158, 40)
+	qp_kocok_btn.add_theme_font_size_override("font_size", 12)
+	qp_kocok_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.14, 0.28, 0.20, 0.94), 14, Color(0.98, 0.82, 0.28, 0.78), 1))
+	qp_kocok_btn.text = "🎲 Masuk + Kocok Lapak"
+	qp_kocok_btn.pressed.connect(func():
+		_auto_draw_on_join = true
+		_on_quickplay_pressed()
+	)
+	cta_row.add_child(qp_kocok_btn)
 
 	var action_row := HBoxContainer.new()
 	action_row.add_theme_constant_override("separation", 8)
 	lob_v.add_child(action_row)
 
-	var qp_btn := Button.new()
-	qp_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	qp_btn.custom_minimum_size = Vector2(0, 38)
-	qp_btn.text = "Setuju aturan dan masuk"
-	qp_btn.pressed.connect(_on_quickplay_pressed)
-	Art.primary(qp_btn)
-	lob_v.add_child(qp_btn)
-	lob_v.move_child(action_row, -1)
-
 	var create_btn := Button.new()
-	create_btn.text = "Buat ruangan"
+	create_btn.text = "Buat Ruangan Baru"
 	create_btn.pressed.connect(_on_create_room_pressed)
 	action_row.add_child(create_btn)
 
 	var refresh_btn := Button.new()
-	refresh_btn.text = "Segarkan"
+	refresh_btn.text = "Segarkan Daftar"
 	refresh_btn.pressed.connect(func(): RoomManager.fetch_public_rooms())
 	var browse := Button.new()
-	browse.text = "Cari ruangan"
+	browse.text = "Daftar Ruangan Aktif"
 	browse.toggle_mode = true
 	browse.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	create_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	action_row.add_child(browse)
 	var extra := VBoxContainer.new()
+	extra.add_theme_constant_override("separation", 8)
 	lob_v.add_child(extra)
 	extra.hide()
-	_room_type_select.item_selected.connect(func(idx):
-		browse.button_pressed = ROOM_TYPES[idx][0] == "private"
-	)
+
+	for mdef in mode_defs:
+		var mid: String = String(mdef[0])
+		var mlbl: String = String(mdef[1])
+		var is_night_m: bool = bool(mdef[2])
+		var mb := Button.new()
+		mb.text = mlbl
+		mb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		mb.custom_minimum_size = Vector2(0, 34)
+		mb.add_theme_font_size_override("font_size", 12)
+		mb.pressed.connect(func():
+			AudioManager.play_ui_tap()
+			_selected_mode_id = "public" if mid == "night_public" else mid
+			_prefer_night_session = is_night_m
+			_style_lobby_mode_pills(mid)
+			browse.button_pressed = (_selected_mode_id == "private")
+		)
+		mode_pills_row.add_child(mb)
+		_mode_pill_buttons[mid] = mb
+	_style_lobby_mode_pills("public")
+
 	browse.toggled.connect(func(open):
-		browse.text = "Kembali" if open else "Cari ruangan"
+		browse.text = "← Kembali ke Aturan" if open else "Daftar Ruangan Aktif"
 		extra.visible = open
 		details.visible = not open
-		qp_btn.visible = not open
+		cta_row.visible = not open
 		if open:
 			RoomManager.fetch_public_rooms()
 	)
@@ -1042,7 +1329,7 @@ func _build_venue_browser() -> void:
 	priv_row.add_child(_password_input)
 
 	var join_code_btn := Button.new()
-	join_code_btn.text = "Gabung"
+	join_code_btn.text = "Gabung Kode"
 	join_code_btn.pressed.connect(_on_join_code_pressed)
 	priv_row.add_child(join_code_btn)
 
@@ -1050,11 +1337,12 @@ func _build_venue_browser() -> void:
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	extra.add_child(scroll)
-	scroll.custom_minimum_size.y = 128
+	scroll.custom_minimum_size.y = 148
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 
 	_room_list_box = VBoxContainer.new()
 	_room_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_room_list_box.add_theme_constant_override("separation", 6)
 	scroll.add_child(_room_list_box)
 
 	_lobby_info_lbl = Label.new()
@@ -1063,12 +1351,24 @@ func _build_venue_browser() -> void:
 	lob_v.add_child(_lobby_info_lbl)
 
 
+func _style_lobby_mode_pills(active_key: String) -> void:
+	for k in _mode_pill_buttons.keys():
+		var b: Button = _mode_pill_buttons[k]
+		var act: bool = (String(k) == active_key)
+		b.add_theme_stylebox_override("normal", Widgets.make_glass_pill(
+			Color(0.16, 0.34, 0.38, 0.95) if act else Color(0.08, 0.13, 0.18, 0.85),
+			12,
+			Color(0.98, 0.82, 0.26, 0.88) if act else Color(0.60, 0.76, 0.88, 0.20),
+			2 if act else 1
+		))
+
+
 func _selected_pond_id() -> String:
 	return PONDS[_venue_index][0]
 
 
 func _selected_room_type() -> String:
-	return ROOM_TYPES[_room_type_select.selected][0]
+	return _selected_mode_id
 
 
 func _refresh_lobby_pond_rules_preview() -> void:
@@ -1123,8 +1423,10 @@ func _on_auth_failed(err: String) -> void:
 func _on_ws_authenticated(_payload: Dictionary) -> void:
 	_auth_panel.visible = false
 	_lobby_panel.visible = true
+	_refresh_telemetry_bar()
 	RoomManager.fetch_public_rooms()
-	if _auto_online:
+	RoomManager.fetch_pond_records()
+	if _auto_online and _auto_scene_preview != "lobby":
 		RoomManager.join_quickplay(_auto_pond, "public")
 
 
@@ -1156,41 +1458,89 @@ func _on_room_list_updated(rooms: Array, ponds: Dictionary) -> void:
 	for child in _room_list_box.get_children():
 		child.queue_free()
 	if rooms.is_empty():
+		var empty_card := PanelContainer.new()
+		empty_card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.08, 0.13, 0.18, 0.84), 12))
+		_room_list_box.add_child(empty_card)
 		var empty_lbl := Label.new()
 		empty_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		empty_lbl.text = "Belum ada kolam aktif. Masuk langsung atau buat ruangan baru."
-		_room_list_box.add_child(empty_lbl)
+		empty_lbl.modulate = Color(0.80, 0.88, 0.94)
+		empty_lbl.text = "Belum ada ruangan publik aktif. Klik [Setuju Aturan & Masuk] atau [Buat Ruangan Baru]."
+		empty_card.add_child(empty_lbl)
 		return
 	for item in rooms:
 		if typeof(item) != TYPE_DICTIONARY:
 			continue
 		var r: Dictionary = item
+		var cur_p: int = int(r.get("current_players", 0))
+		var max_p: int = maxi(1, int(r.get("max_players", 50)))
+		var r_type: String = String(r.get("room_type", "public")).to_upper()
+		var p_id: String = String(r.get("pond_id", ""))
+		var p_title: String = String(ponds.get(p_id, p_id))
+
+		var rcard := PanelContainer.new()
+		rcard.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.07, 0.13, 0.18, 0.92), 14, Color(0.62, 0.82, 0.96, 0.25), 1))
+		_room_list_box.add_child(rcard)
+
 		var row := HBoxContainer.new()
-		var lbl := Label.new()
-		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var p_id := String(r.get("pond_id", ""))
-		var p_title := String(ponds.get(p_id, p_id))
-		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		lbl.text = "%s · %s · %d/%d" % [
-			p_title,
-			String(r.get("room_type", "public")).to_upper(),
-			int(r.get("current_players", 0)),
-			int(r.get("max_players", 50)),
-		]
-		row.add_child(lbl)
+		row.add_theme_constant_override("separation", 10)
+		rcard.add_child(row)
+
+		var info_v := VBoxContainer.new()
+		info_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info_v.add_theme_constant_override("separation", 3)
+		row.add_child(info_v)
+
+		var title_l := Label.new()
+		title_l.add_theme_font_size_override("font_size", 13)
+		title_l.text = "%s  •  [%s]" % [p_title, r_type]
+		info_v.add_child(title_l)
+
+		var occ_row := HBoxContainer.new()
+		occ_row.add_theme_constant_override("separation", 8)
+		info_v.add_child(occ_row)
+		var pb := ProgressBar.new()
+		pb.custom_minimum_size = Vector2(120, 7)
+		pb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		pb.show_percentage = false
+		pb.max_value = float(max_p)
+		pb.value = float(cur_p)
+		var pbg := StyleBoxFlat.new()
+		pbg.bg_color = Color(0.04, 0.07, 0.10, 0.9)
+		pbg.set_corner_radius_all(4)
+		var pfg := StyleBoxFlat.new()
+		pfg.bg_color = Color(0.32, 0.92, 0.64) if cur_p < max_p - 5 else Color(0.98, 0.72, 0.22)
+		pfg.set_corner_radius_all(4)
+		pb.add_theme_stylebox_override("background", pbg)
+		pb.add_theme_stylebox_override("fill", pfg)
+		occ_row.add_child(pb)
+
+		var occ_l := Label.new()
+		occ_l.add_theme_font_size_override("font_size", 11)
+		occ_l.modulate = Color(0.76, 0.88, 0.94)
+		occ_l.text = "%d / %d Lapak Terisi" % [cur_p, max_p]
+		occ_row.add_child(occ_l)
+
 		var jbtn := Button.new()
-		jbtn.text = "Gabung"
-		var target_id := String(r.get("room_id", ""))
+		jbtn.text = "Masuk"
+		jbtn.custom_minimum_size = Vector2(74, 34)
+		Art.primary(jbtn)
+		var target_id: String = String(r.get("room_id", ""))
 		jbtn.pressed.connect(func(): RoomManager.join_direct_room(target_id, _password_input.text))
 		row.add_child(jbtn)
-		_room_list_box.add_child(row)
 
 
 func _on_room_joined(_info: Dictionary) -> void:
 	_auth_panel.visible = false
 	_lobby_panel.visible = false
+	_drawer_modal.visible = false
 	_ingame_hud_root.visible = true
 	_refresh_telemetry_bar()
+	if _prefer_night_session:
+		_prefer_night_session = false
+		get_tree().create_timer(0.25).timeout.connect(func(): RoomManager.request_set_time_of_day("night"))
+	if _auto_draw_on_join:
+		_auto_draw_on_join = false
+		get_tree().create_timer(0.35).timeout.connect(func(): RoomManager.request_draw_lapak())
 
 
 func _on_room_left(_reason: String) -> void:
@@ -1233,15 +1583,24 @@ func _show_trophy_toast(msg: String) -> void:
 	_trophy_timer = 4.5
 
 
+func _on_lapak_lottery_drawn(st_id: int) -> void:
+	var wil: String = "WILAYAH A" if st_id <= 25 else "WILAYAH B"
+	_show_trophy_toast("🎲 UNDIAN PANITIA GALATAMA: ANDA MENDAPAT LAPAK #%02d (%s)!" % [st_id, wil])
+
+
 func _on_catch_announced(payload: Dictionary) -> void:
 	var tag := String(payload.get("clan_tag", ""))
 	var prefix := ("[" + tag + "] ") if not tag.is_empty() else ""
-	_show_trophy_toast("BABON SAH DI MULUT! %s%s menaikkan %s %.3f kg di Lapak #%d!" % [
+	var ribbon_tag := " 🎀 IKAN PITA!" if bool(payload.get("has_jackpot_ribbon", false)) else ""
+	var rec_tag := " 🏅 REKOR BARU KOLAM!" if bool(payload.get("is_new_pond_record", false)) else ""
+	_show_trophy_toast("📢 [TOA PANITIA] %s%s menaikkan %s %.3f kg SAH DI MULUT di Lapak #%d!%s%s" % [
 		prefix,
 		String(payload.get("display_name", "")),
 		String(payload.get("species_name", "Ikan")),
 		float(payload.get("weight_kg", 0.0)),
 		int(payload.get("station_id", 0)),
+		ribbon_tag,
+		rec_tag,
 	])
 
 
@@ -1325,6 +1684,9 @@ func _refresh_telemetry_bar() -> void:
 		_gold_lbl.text = Widgets.format_idr_number(EconomyController.gold_balance)
 		_diamond_lbl.text = Widgets.format_idr_number(EconomyController.diamond_balance)
 		_ticket_lbl.text = str(EconomyController.ticket_balance)
+	if _lobby_gold_lbl != null:
+		_lobby_gold_lbl.text = Widgets.format_idr_number(EconomyController.gold_balance)
+		_lobby_tix_lbl.text = str(EconomyController.ticket_balance)
 
 	if _round_players_lbl != null:
 		var total_in_room := RoomManager._remote_players.size() + 1
@@ -1345,26 +1707,55 @@ func _show_final_scores(kind: String, data: Dictionary, _env: Dictionary) -> voi
 		return
 	if is_instance_valid(_results):
 		_results.queue_free()
+	AudioManager.play_toa_announcement()
 	_trophy_banner.hide()
 	_fishing_panel.hide()
 	_results = ColorRect.new()
-	_results.color = Color("#021416ce")
+	_results.color = Color("#021416dc")
 	_results.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_results.theme = _auth_panel.theme
 	add_child(_results)
 	var card := PanelContainer.new()
 	card.set_anchors_preset(Control.PRESET_CENTER)
-	card.offset_left = -336
-	card.offset_right = 336
-	card.offset_top = -200
-	card.offset_bottom = 200
-	card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color("#08282c"), 20, Art.GOLD))
+	card.offset_left = -410
+	card.offset_right = 410
+	card.offset_top = -245
+	card.offset_bottom = 245
+	card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color("#072227"), 20, Art.GOLD, 2))
 	_results.add_child(card)
 	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 12)
+	column.add_theme_constant_override("separation", 10)
 	card.add_child(column)
-	Art.heading(column, "HASIL TURNAMEN", 30)
-	var prize := Art.heading(column, "Belum ada tangkapan sah untukmu", 17, Color.WHITE)
+	Art.heading(column, "🏆 PODIUM KEJUARAAN GALATAMA RESMI", 26)
+	var prize := Art.heading(column, "Belum ada tangkapan sah untukmu pada ronde ini", 16, Color("#ffe89c"))
+
+	var cats: Dictionary = data.get("categories", {}) if typeof(data.get("categories")) == TYPE_DICTIONARY else (_lb_ctrl_ref.categories if _lb_ctrl_ref != null else {})
+	if not cats.is_empty():
+		var pod_row := GridContainer.new()
+		pod_row.columns = 3
+		pod_row.add_theme_constant_override("h_separation", 8)
+		pod_row.add_theme_constant_override("v_separation", 6)
+		column.add_child(pod_row)
+		for cpair in [
+			["🥇 INDUK C1", cats.get("induk_c1", {}), false],
+			["🥈 INDUK C2", cats.get("induk_c2", {}), false],
+			["🥉 INDUK C3", cats.get("induk_c3", {}), false],
+			["🚩 WILAYAH A (1–25)", cats.get("total_wilayah_a", {}), true],
+			["🚩 WILAYAH B (26–50)", cats.get("total_wilayah_b", {}), true],
+		]:
+			var w_dict: Dictionary = cpair[1] if typeof(cpair[1]) == TYPE_DICTIONARY else {}
+			var is_tot: bool = bool(cpair[2])
+			var pchip := PanelContainer.new()
+			pchip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			pchip.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.08, 0.16, 0.20, 0.92), 10, Color(0.96, 0.80, 0.24, 0.42), 1))
+			pod_row.add_child(pchip)
+			var pl := Label.new()
+			pl.add_theme_font_size_override("font_size", 11)
+			var nm_s: String = String(w_dict.get("display_name", "—"))
+			var kg_f: float = float(w_dict.get("total_weight_kg" if is_tot else "weight_kg", 0.0))
+			pl.text = "%s\n%s (%.3f kg)" % [String(cpair[0]), nm_s, kg_f] if not w_dict.is_empty() and not nm_s.is_empty() else "%s\n—" % String(cpair[0])
+			pchip.add_child(pl)
+
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	column.add_child(scroll)
@@ -1374,19 +1765,19 @@ func _show_final_scores(kind: String, data: Dictionary, _env: Dictionary) -> voi
 	for entry in data.results:
 		var rank := int(entry.final_rank)
 		if entry.user_id == AuthenticationManager.player_id:
-			prize.text = "Peringkat %d    •    +%d koin    •    +%d tiket" % [rank, entry.reward_gold, entry.reward_tickets]
+			prize.text = "Peringkat #%d    •    +%d Gold    •    +%d Tiket Turnamen" % [rank, int(entry.reward_gold), int(entry.reward_tickets)]
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 16)
-		row.custom_minimum_size.y = 44
+		row.custom_minimum_size.y = 38
 		rows.add_child(row)
-		Art.heading(row, "#%02d" % rank, 18, Art.GOLD if rank <= 3 else Color.WHITE)
-		var player := Art.heading(row, entry.get("display_name", "Pemancing"), 17, Color.WHITE)
+		Art.heading(row, "#%02d" % rank, 17, Art.GOLD if rank <= 3 else Color.WHITE)
+		var player := Art.heading(row, String(entry.get("display_name", "Pemancing")), 16, Color.WHITE)
 		player.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		player.clip_text = true
 		player.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		Art.heading(row, "Terberat %.3f kg   •   %d poin" % [entry.best_fish_kg, entry.tournament_points], 16, Color("#b3d9cf"))
+		Art.heading(row, "Induk %.3f kg   •   %d poin" % [float(entry.best_fish_kg), int(entry.tournament_points)], 15, Color("#b3d9cf"))
 	var leave := Button.new()
-	leave.text = "Kembali ke lobi"
+	leave.text = "Kembali ke Lobi Kolam"
 	Art.primary(leave)
 	leave.pressed.connect(_on_leave_pressed)
 	column.add_child(leave)

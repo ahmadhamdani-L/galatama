@@ -14,7 +14,24 @@ func (r *Room) Join(ctx context.Context, req JoinRequest) (*JoinResult, error) {
 	var res *JoinResult
 	var joinErr error
 
+	// Pre-fetch player's blocked peers outside the 15 Hz room actor loop so chat moderation is O(1) zero-I/O
+	var initialBlocked []string
+	if r.cfg.Store != nil && req.PlayerID != "" {
+		bCtx, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
+		if rels, errR := r.cfg.Store.ListFriendRelations(bCtx, req.PlayerID); errR == nil {
+			for _, rel := range rels {
+				if rel.Status == "blocked" && rel.FriendUserID != "" {
+					initialBlocked = append(initialBlocked, rel.FriendUserID)
+				}
+			}
+		}
+		cancel()
+	}
+
 	err := r.enqueue(ctx, func(acc *roomStateAccess) {
+		for _, bPeer := range initialBlocked {
+			acc.addBlockEdge(req.PlayerID, bPeer)
+		}
 		if *acc.state == StateClosed || *acc.state == StateEnding {
 			joinErr = ErrRoomClosed
 			return
@@ -124,6 +141,13 @@ func (r *Room) Join(ctx context.Context, req JoinRequest) (*JoinResult, error) {
 	return res, joinErr
 }
 
+// RegisterBlockRelation updates the O(1) in-memory room block graph immediately when a block occurs via REST.
+func (r *Room) RegisterBlockRelation(userA, userB string) {
+	r.enqueueAsync(func(acc *roomStateAccess) {
+		acc.addBlockEdge(userA, userB)
+	})
+}
+
 // Leave cleanly removes a player from the room and releases any occupied station.
 func (r *Room) Leave(ctx context.Context, playerID, reason string) error {
 	return r.enqueue(ctx, func(acc *roomStateAccess) {
@@ -180,10 +204,14 @@ func (r *Room) RequestSnapshot(playerID, reqID string) {
 			now := time.Now()
 			if !enc.HookedAt.IsZero() {
 				acc.sendDirect(slot.sub, "", "HOOK_RESULT", map[string]any{
-					"player_id":    playerID,
-					"encounter_id": enc.EncounterID,
-					"hooked":       true,
-					"reason":       "reconnected",
+					"player_id":     playerID,
+					"encounter_id":  enc.EncounterID,
+					"hooked":        true,
+					"hook_location": string(enc.HookLocation),
+					"foul_hooked":   !enc.HookLocation.IsMouthValid(),
+					"size_tier":     enc.Rolled.SizeTier,
+					"fish_family":   fishFamilyForSpecies(enc.SpeciesID),
+					"reason":        "reconnected",
 				})
 				acc.sendDirect(slot.sub, "", "FIGHT_STATE", enc.ClientFightSnapshot())
 			} else if !now.Before(enc.BiteAt) && now.Before(enc.BiteExpiresAt) {
@@ -357,6 +385,51 @@ func (r *Room) HandleStationAction(playerID, reqID, action string, stationID int
 				"yaw":        stTf.Yaw,
 			}, "")
 
+		case "draw":
+			// Authentic Galatama "Kocok / Undian Lapak" — server fairly draws a random unoccupied lapak (1..50)!
+			if enc, active := acc.encounters[playerID]; active {
+				delete(acc.encounters, playerID)
+				slot.data.HasActiveBobber = false
+				enc.ResultState = "no_bite"
+				r.persistFailedAttempt(enc)
+			}
+			freeList := make([]int, 0, player.MaxStationsPerPond)
+			for s := 1; s <= player.MaxStationsPerPond; s++ {
+				if acc.stations[s] == "" || acc.stations[s] == playerID {
+					freeList = append(freeList, s)
+				}
+			}
+			if len(freeList) == 0 {
+				acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+					"code":    "ERR_ROOM_FULL",
+					"message": "Seluruh 50 lapak sedang terisi penuh.",
+				})
+				return
+			}
+			drawnID := freeList[acc.rng.Intn(len(freeList))]
+			stTf, _ := player.StationTransform(drawnID)
+			if prev := slot.data.StationID; prev >= 1 && prev <= player.MaxStationsPerPond && acc.stations[prev] == playerID {
+				acc.stations[prev] = ""
+			}
+			acc.stations[drawnID] = playerID
+			slot.data.StationID = drawnID
+			slot.data.Transform = stTf
+			slot.data.AnimState = player.AnimSit
+			slot.data.FishingState = player.FishingSeated
+			slot.data.LastMoveAt = time.Now()
+			slot.dirtyMove = false
+
+			acc.broadcast("STATION_UPDATED", map[string]any{
+				"player_id":      playerID,
+				"station_id":     drawnID,
+				"action":         "draw",
+				"drawn_randomly": true,
+				"x":              stTf.X,
+				"y":              stTf.Y,
+				"z":              stTf.Z,
+				"yaw":            stTf.Yaw,
+			}, "")
+
 		case "stand":
 			if enc, active := acc.encounters[playerID]; active {
 				delete(acc.encounters, playerID)
@@ -400,9 +473,48 @@ func (r *Room) HandleStationAction(playerID, reqID, action string, stationID int
 		default:
 			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
 				"code":    "ERR_INVALID_ACTION",
-				"message": "station action must be 'sit' or 'stand'",
+				"message": "station action must be 'sit', 'stand', or 'draw'",
 			})
 		}
+	})
+}
+
+// HandleSetTimeOfDay switches or cycles the pond's time-of-day ("day", "dusk", "night") and broadcasts POND_ATMOSPHERE.
+func (r *Room) HandleSetTimeOfDay(playerID, reqID, requested string) {
+	r.enqueueAsync(func(acc *roomStateAccess) {
+		if _, ok := acc.members[playerID]; !ok {
+			return
+		}
+		next := requested
+		if next != "day" && next != "dusk" && next != "night" {
+			switch acc.conditions.TimeOfDay {
+			case "day":
+				next = "dusk"
+			case "dusk":
+				next = "night"
+			default:
+				next = "day"
+			}
+		}
+		acc.conditions.TimeOfDay = next
+		switch next {
+		case "night":
+			acc.conditions.TimeLabel = "Malam Galatama (Starlight)"
+			acc.conditions.TemperatureC = 24.4
+			acc.conditions.PreferredAroma = "Amis Gurih Tajam"
+		case "dusk":
+			acc.conditions.TimeLabel = "Sore Senja"
+			acc.conditions.TemperatureC = 27.2
+		default:
+			acc.conditions.TimeLabel = "Siang Galatama"
+			acc.conditions.TemperatureC = 30.2
+		}
+		acc.updateSummary()
+		acc.broadcast("POND_ATMOSPHERE", map[string]any{
+			"conditions":      *acc.conditions,
+			"surface_clues":   *acc.hotspots,
+			"weather_changed": true,
+		}, "")
 	})
 }
 

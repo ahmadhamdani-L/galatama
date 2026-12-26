@@ -233,19 +233,46 @@ func (s *PostgresStore) AdjustInventoryItem(ctx context.Context, userID, itemTyp
 
 func (s *PostgresStore) SaveBaitRecipe(ctx context.Context, rec BaitRecipe) (*BaitRecipe, error) {
 	rawIng, _ := json.Marshal(rec.IngredientRatios)
+	if rec.LiquidRatio <= 0 {
+		rec.LiquidRatio = 0.50
+	}
+	if rec.KneadLevel <= 0 {
+		rec.KneadLevel = 0.55
+	}
+	if rec.BaitSize == "" {
+		rec.BaitSize = "medium"
+	}
 	var out BaitRecipe
 	var storedIng []byte
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO bait_recipes (user_id, recipe_name, ingredients_json, target_species, times_crafted)
-		VALUES ($1, $2, $3::jsonb, $4, $5)
+		INSERT INTO bait_recipes (
+			user_id, bait_item_id, recipe_name, ingredients_json, target_species,
+			liquid_ratio, knead_level, firmness, bait_size, texture_class, aroma_label, quality_tier, times_crafted
+		)
+		VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 		ON CONFLICT (user_id, recipe_name) DO UPDATE SET
+			bait_item_id = EXCLUDED.bait_item_id,
 			ingredients_json = EXCLUDED.ingredients_json,
 			target_species = EXCLUDED.target_species,
+			liquid_ratio = EXCLUDED.liquid_ratio,
+			knead_level = EXCLUDED.knead_level,
+			firmness = EXCLUDED.firmness,
+			bait_size = EXCLUDED.bait_size,
+			texture_class = EXCLUDED.texture_class,
+			aroma_label = EXCLUDED.aroma_label,
+			quality_tier = EXCLUDED.quality_tier,
 			times_crafted = bait_recipes.times_crafted + EXCLUDED.times_crafted,
 			updated_at = NOW()
-		RETURNING id::text, user_id::text, recipe_name, ingredients_json, COALESCE(target_species,''), times_crafted, created_at
-	`, rec.UserID, rec.RecipeName, string(rawIng), rec.TargetSpecies, rec.TimesCrafted).Scan(
-		&out.ID, &out.UserID, &out.RecipeName, &storedIng, &out.TargetSpecies, &out.TimesCrafted, &out.CreatedAt,
+		RETURNING id::text, user_id::text, COALESCE(bait_item_id,''), recipe_name, ingredients_json, COALESCE(target_species,''),
+		          liquid_ratio::float8, knead_level::float8, firmness::float8, COALESCE(bait_size,'medium'),
+		          COALESCE(texture_class,'soft_dough'), COALESCE(aroma_label,''), COALESCE(quality_tier,'average'),
+		          times_crafted, created_at
+	`, rec.UserID, rec.BaitItemID, rec.RecipeName, string(rawIng), rec.TargetSpecies,
+		rec.LiquidRatio, rec.KneadLevel, rec.Firmness, rec.BaitSize, rec.TextureClass, rec.AromaLabel, rec.QualityTier, rec.TimesCrafted).Scan(
+		&out.ID, &out.UserID, &out.BaitItemID, &out.RecipeName, &storedIng, &out.TargetSpecies,
+		&out.LiquidRatio, &out.KneadLevel, &out.Firmness, &out.BaitSize,
+		&out.TextureClass, &out.AromaLabel, &out.QualityTier,
+		&out.TimesCrafted, &out.CreatedAt,
 	)
 	if err != nil {
 		return nil, mapPgError(err)
@@ -256,7 +283,10 @@ func (s *PostgresStore) SaveBaitRecipe(ctx context.Context, rec BaitRecipe) (*Ba
 
 func (s *PostgresStore) ListBaitRecipes(ctx context.Context, userID string) ([]BaitRecipe, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id::text, user_id::text, recipe_name, ingredients_json, COALESCE(target_species,''), times_crafted, created_at
+		SELECT id::text, user_id::text, COALESCE(bait_item_id,''), recipe_name, ingredients_json, COALESCE(target_species,''),
+		       liquid_ratio::float8, knead_level::float8, firmness::float8, COALESCE(bait_size,'medium'),
+		       COALESCE(texture_class,'soft_dough'), COALESCE(aroma_label,''), COALESCE(quality_tier,'average'),
+		       times_crafted, created_at
 		FROM bait_recipes WHERE user_id = $1 ORDER BY recipe_name
 	`, userID)
 	if err != nil {
@@ -268,7 +298,12 @@ func (s *PostgresStore) ListBaitRecipes(ctx context.Context, userID string) ([]B
 	for rows.Next() {
 		var r BaitRecipe
 		var raw []byte
-		if err := rows.Scan(&r.ID, &r.UserID, &r.RecipeName, &raw, &r.TargetSpecies, &r.TimesCrafted, &r.CreatedAt); err != nil {
+		if err := rows.Scan(
+			&r.ID, &r.UserID, &r.BaitItemID, &r.RecipeName, &raw, &r.TargetSpecies,
+			&r.LiquidRatio, &r.KneadLevel, &r.Firmness, &r.BaitSize,
+			&r.TextureClass, &r.AromaLabel, &r.QualityTier,
+			&r.TimesCrafted, &r.CreatedAt,
+		); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal(raw, &r.IngredientRatios)

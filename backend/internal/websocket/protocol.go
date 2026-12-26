@@ -55,6 +55,7 @@ const (
 	MsgFightEvent        = "FIGHT_EVENT"
 	MsgLandingResult     = "LANDING_RESULT"
 	MsgRuleViolation     = "RULE_VIOLATION"
+	MsgPondAtmosphere    = "POND_ATMOSPHERE"
 	MsgCatchAnnouncement = "CATCH_ANNOUNCEMENT"
 	MsgLeaderboardUpdate = "LEADERBOARD_UPDATE"
 	MsgTournamentState   = "TOURNAMENT_STATE"
@@ -128,8 +129,9 @@ type JoinRoomPayload struct {
 }
 
 type StationActionPayload struct {
-	Action    string `json:"action"` // "sit" | "stand"
+	Action    string `json:"action"` // "sit" | "stand" | "draw" | "set_time"
 	StationID int    `json:"station_id"`
+	TimeOfDay string `json:"time_of_day,omitempty"` // "day" | "dusk" | "night"
 }
 
 type PlayerMovePayload struct {
@@ -162,6 +164,8 @@ type PlayerEmotePayload struct {
 
 type CastRequestPayload struct {
 	StandingCast bool    `json:"standing_cast,omitempty"`
+	RigType      string  `json:"rig_type,omitempty"`      // "float" | "glosor"
+	DepthSetting string  `json:"depth_setting,omitempty"` // "shallow" | "mid" | "bottom"
 	Power        float64 `json:"power"`
 	DirX         float64 `json:"dir_x"`
 	DirZ         float64 `json:"dir_z"`

@@ -75,9 +75,15 @@ type RoomPlayer struct {
 	RuleStrikes       int             `json:"rule_strikes,omitempty"`
 	Disqualified      bool            `json:"disqualified,omitempty"`
 	StandingCast      bool            `json:"standing_cast,omitempty"`
+	RigType           string          `json:"rig_type,omitempty"`
+	DepthSetting      string          `json:"depth_setting,omitempty"`
 	HasActiveBobber   bool            `json:"has_bobber,omitempty"`
 	BobberX           float64         `json:"bobber_x,omitempty"`
 	BobberZ           float64         `json:"bobber_z,omitempty"`
+	LastSpotX         float64         `json:"-"`
+	LastSpotZ         float64         `json:"-"`
+	HasLastSpot       bool            `json:"-"`
+	ScentPlume        float64         `json:"scent_plume,omitempty"`
 	LastCatchSpecies  string          `json:"last_catch_species,omitempty"`
 	LastCatchWeightKg float64         `json:"last_catch_weight_kg,omitempty"`
 	SessionCatchCount int             `json:"session_catch_count,omitempty"`
@@ -111,9 +117,12 @@ type PublicSnapshot struct {
 	BaitedItemID      string          `json:"baited_item_id,omitempty"`
 	Disqualified      bool            `json:"disqualified,omitempty"`
 	StandingCast      bool            `json:"standing_cast,omitempty"`
+	RigType           string          `json:"rig_type,omitempty"`
+	DepthSetting      string          `json:"depth_setting,omitempty"`
 	HasActiveBobber   bool            `json:"has_bobber,omitempty"`
 	BobberX           float64         `json:"bobber_x,omitempty"`
 	BobberZ           float64         `json:"bobber_z,omitempty"`
+	ScentPlume        float64         `json:"scent_plume,omitempty"`
 	LastCatchSpecies  string          `json:"last_catch_species,omitempty"`
 	LastCatchWeightKg float64         `json:"last_catch_weight_kg,omitempty"`
 	SessionCatchCount int             `json:"session_catch_count,omitempty"`
@@ -140,6 +149,8 @@ func (p *RoomPlayer) Snapshot() PublicSnapshot {
 		BaitedItemID:      p.BaitedItemID,
 		Disqualified:      p.Disqualified,
 		StandingCast:      p.StandingCast,
+		RigType:           p.RigType,
+		DepthSetting:      p.DepthSetting,
 		HasActiveBobber:   p.HasActiveBobber,
 		BobberX:           round3(p.BobberX),
 		BobberZ:           round3(p.BobberZ),

@@ -73,6 +73,20 @@ func main() {
 		}
 	}
 
+	var receiptVerifier shop.ReceiptVerifier = &shop.HMACReceiptVerifier{
+		ServerSecret: os.Getenv("BILLING_SANDBOX_SECRET"),
+	}
+	if saJSON := os.Getenv("GOOGLE_PLAY_SERVICE_ACCOUNT_JSON"); saJSON != "" {
+		pkgName := envOr("GOOGLE_PLAY_PACKAGE_NAME", "id.galatama.online")
+		gpVerifier, errGP := shop.NewGooglePlayVerifierFromServiceAccountJSON(pkgName, []byte(saJSON))
+		if errGP != nil {
+			logger.Error("invalid_google_play_service_account_json", "error", errGP)
+			os.Exit(1)
+		}
+		receiptVerifier = gpVerifier
+		logger.Info("google_play_verifier_initialized", "package", pkgName)
+	}
+
 	inst := server.NewInstance(server.Options{
 		RootCtx:     rootCtx,
 		Store:       store,
@@ -81,14 +95,13 @@ func main() {
 		GoogleVerifier: &auth.HTTPTokenInfoVerifier{
 			AllowedClientID: googleClientID,
 		},
-		ReceiptVerifier: &shop.HMACReceiptVerifier{
-			ServerSecret: os.Getenv("BILLING_SANDBOX_SECRET"),
-		},
-		AdMobSecret:    os.Getenv("ADMOB_SSV_SECRET"),
-		Logger:         logger,
-		TickRateHz:     15,
-		ReconnectGrace: 60 * time.Second,
-		BiteDelayScale: biteScale,
+		ReceiptVerifier:   receiptVerifier,
+		AdMobSecret:       os.Getenv("ADMOB_SSV_SECRET"),
+		AdMobPublicKeyPEM: os.Getenv("ADMOB_SSV_PUBLIC_KEY_PEM"),
+		Logger:            logger,
+		TickRateHz:        15,
+		ReconnectGrace:    60 * time.Second,
+		BiteDelayScale:    biteScale,
 	})
 
 	httpSrv := &http.Server{

@@ -8,6 +8,10 @@ extends Node3D
 
 const LeleScene := preload("res://assets/models/lele_galatama.glb")
 const CarpScene := preload("res://assets/models/ikan_mas_galatama.glb")
+const PatinScene := preload("res://assets/models/patin_jambal.glb")
+const BawalScene := preload("res://assets/models/bawal_merah.glb")
+const HumanoidScene := preload("res://assets/models/angler_humanoid.glb")
+const WetFishShader := preload("res://shaders/fish_wet_skin.gdshader")
 
 const POOL_SIZE: int = 10
 
@@ -17,19 +21,37 @@ var _fish_phases: Array[float] = []
 
 var _fight_fish_root: Node3D
 var _fight_fish_lele: Node3D
+var _fight_fish_carp: Node3D
+var _fight_fish_patin: Node3D
+var _fight_fish_bawal: Node3D
+var _fight_fish_models: Dictionary = {}
+var _fight_fish_anims: Dictionary = {}
+var _fight_ribbon_tag: Node3D
 var _fight_fish_anim: AnimationPlayer
+var _fight_fish_carp_anim: AnimationPlayer
 var _fight_active: bool = false
 var _fight_foul: bool = false
+var _fight_splash_cd: float = 0.0
 
 var _inspect_root: Node3D
 var _inspect_lele: Node3D
 var _inspect_carp: Node3D
+var _inspect_patin: Node3D
+var _inspect_bawal: Node3D
+var _inspect_models: Dictionary = {}
+var _inspect_ribbon_tag: Node3D
 var _inspect_hook_pin: Node3D
-var _inspect_hook_ring_mat: StandardMaterial3D
+var _panitia_judge: Node3D
+var _scale_cam := Camera3D.new()
+var _return_cam: Camera3D
+var _display := Label3D.new()
+var _tray := Node3D.new()
+var _sling_root := Node3D.new()
+var _hook_halo_mat: StandardMaterial3D
 var _inspect_timer: float = 0.0
 
 var _splash_pool: Array[Node3D] = []
-var _splash_timers: Array[float] = []
+
 var _splash_cursor: int = 0
 
 
@@ -49,7 +71,8 @@ func trigger_water_splash(world_pos: Vector3, intensity: float = 1.0) -> void:
 	root.global_position = Vector3(world_pos.x, 0.03, world_pos.z)
 	root.scale = Vector3.ONE * clampf(intensity, 0.6, 1.8)
 	root.visible = true
-	_splash_timers[idx] = 0.001
+	(root as CPUParticles3D).restart()
+	(root as CPUParticles3D).emitting = true
 
 
 ## Applies non-uniform anatomical proportions for Small, Medium, Large, Babon, and Rare Trophy Galatama Lele!
@@ -101,32 +124,161 @@ static func apply_fish_morphology(fish_instance: Node3D, size_tier: String, weig
 			skel.set_bone_pose_scale(head_idx, Vector3(head_broad, 1.0, 1.0))
 
 
-func update_active_fight_fish(world_pos: Vector3, angler_pos: Vector3, size_tier: String, hook_location: String, distance_m: float) -> void:
+static func resolve_species_key(species_or_family: String) -> String:
+	var low := species_or_family.to_lower()
+	if "lele" in low or "catfish" in low:
+		return "lele"
+	if "patin" in low:
+		return "patin"
+	if "bawal" in low or "pacu" in low:
+		return "bawal"
+	if "ikan_mas" in low or "carp" in low or low == "mas":
+		return "carp"
+	return "lele"
+
+
+static func scene_for_species(species_key: String) -> PackedScene:
+	match resolve_species_key(species_key):
+		"carp":
+			return CarpScene
+		"patin":
+			return PatinScene
+		"bawal":
+			return BawalScene
+		_:
+			return LeleScene
+
+
+static func apply_lifelike_wet_shader(fish_instance: Node3D, species_spec: Variant = "lele") -> void:
+	if fish_instance == null:
+		return
+	var skey: String = "carp" if (typeof(species_spec) == TYPE_BOOL and bool(species_spec)) else ("lele" if typeof(species_spec) == TYPE_BOOL else resolve_species_key(String(species_spec)))
+	for c in fish_instance.find_children("*", "MeshInstance3D", true, false):
+		var mi := c as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		for s in range(mi.mesh.get_surface_count()):
+			var bmat := mi.mesh.surface_get_material(s)
+			if bmat == null:
+				continue
+			var rname := bmat.resource_name
+			if "Iris" in rname or "Pupil" in rname or "Eye" in rname:
+				continue
+			var sh := ShaderMaterial.new()
+			sh.shader = WetFishShader
+			if "Fin" in rname:
+				sh.set_shader_parameter("species_kind", 2)
+				match skey:
+					"carp":
+						sh.set_shader_parameter("primary_tint", Color(0.26, 0.16, 0.08))
+						sh.set_shader_parameter("secondary_tint", Color(0.56, 0.32, 0.13))
+					"patin":
+						sh.set_shader_parameter("primary_tint", Color(0.18, 0.22, 0.28))
+						sh.set_shader_parameter("secondary_tint", Color(0.46, 0.52, 0.60))
+					"bawal":
+						sh.set_shader_parameter("primary_tint", Color(0.48, 0.10, 0.08))
+						sh.set_shader_parameter("secondary_tint", Color(0.86, 0.22, 0.12))
+					_:
+						sh.set_shader_parameter("primary_tint", Color(0.14, 0.14, 0.12))
+						sh.set_shader_parameter("secondary_tint", Color(0.28, 0.25, 0.19))
+			elif skey == "carp":
+				sh.set_shader_parameter("species_kind", 1)
+				sh.set_shader_parameter("primary_tint", Color(0.19, 0.22, 0.11))
+				sh.set_shader_parameter("secondary_tint", Color(0.58, 0.38, 0.14))
+				sh.set_shader_parameter("belly_tint", Color(0.76, 0.72, 0.62))
+			elif skey == "patin":
+				sh.set_shader_parameter("species_kind", 3)
+				sh.set_shader_parameter("primary_tint", Color(0.18, 0.24, 0.32))
+				sh.set_shader_parameter("secondary_tint", Color(0.68, 0.74, 0.80))
+				sh.set_shader_parameter("belly_tint", Color(0.90, 0.92, 0.94))
+			elif skey == "bawal":
+				sh.set_shader_parameter("species_kind", 4)
+				sh.set_shader_parameter("primary_tint", Color(0.17, 0.20, 0.24))
+				sh.set_shader_parameter("secondary_tint", Color(0.52, 0.56, 0.62))
+				sh.set_shader_parameter("belly_tint", Color(0.86, 0.22, 0.11))
+			else:
+				sh.set_shader_parameter("species_kind", 0)
+				sh.set_shader_parameter("primary_tint", Color(0.16, 0.18, 0.13))
+				sh.set_shader_parameter("secondary_tint", Color(0.32, 0.28, 0.19))
+				sh.set_shader_parameter("belly_tint", Color(0.70, 0.67, 0.59))
+			sh.set_shader_parameter("wetness", 0.95)
+			mi.set_surface_override_material(s, sh)
+
+
+static func _make_jackpot_ribbon_tag() -> Node3D:
+	var tag_root := Node3D.new()
+	var red_mat := StandardMaterial3D.new()
+	red_mat.albedo_color = Color(0.95, 0.14, 0.16)
+	red_mat.emission_enabled = true
+	red_mat.emission = Color(0.45, 0.05, 0.06)
+	red_mat.roughness = 0.35
+	var gold_mat := StandardMaterial3D.new()
+	gold_mat.albedo_color = Color(0.98, 0.82, 0.20)
+	gold_mat.metallic = 0.65
+	gold_mat.roughness = 0.25
+
+	var knot := MeshInstance3D.new()
+	var ks := SphereMesh.new()
+	ks.radius = 0.016
+	ks.height = 0.032
+	ks.material = gold_mat
+	knot.mesh = ks
+	tag_root.add_child(knot)
+
+	for side in [-1.0, 1.0]:
+		var tail := MeshInstance3D.new()
+		var tb := BoxMesh.new()
+		tb.size = Vector3(0.014, 0.095, 0.026)
+		tb.material = red_mat
+		tail.mesh = tb
+		tail.position = Vector3(side * 0.024, 0.042, -0.025)
+		tail.rotation_degrees = Vector3(-24.0, 0.0, side * -32.0)
+		tag_root.add_child(tail)
+	tag_root.visible = false
+	return tag_root
+
+
+func update_active_fight_fish(world_pos: Vector3, angler_pos: Vector3, size_tier: String, hook_location: String, distance_m: float, fish_family: String = "catfish", has_ribbon: bool = false) -> void:
 	if _fight_fish_root == null:
 		return
 	_fight_active = true
 	_fight_foul = (hook_location != "" and hook_location != "mouth")
-	_fight_fish_root.visible = distance_m < 14.5
+	_fight_fish_root.visible = distance_m < 17.5
 
-	apply_fish_morphology(_fight_fish_lele, size_tier)
-	var submerge_y: float = lerpf(-0.03, -0.18, clampf(distance_m / 12.0, 0.0, 1.0))
+	var skey := resolve_species_key(fish_family)
+	for k in _fight_fish_models.keys():
+		var m: Node3D = _fight_fish_models[k]
+		if m != null:
+			m.visible = (String(k) == skey)
+	var active_fish: Node3D = _fight_fish_models.get(skey, _fight_fish_lele)
+	var active_anim: AnimationPlayer = _fight_fish_anims.get(skey, _fight_fish_anim)
+	apply_fish_morphology(active_fish, size_tier)
+	if _fight_ribbon_tag != null:
+		_fight_ribbon_tag.visible = has_ribbon
+		var rib_y := 0.19 if skey == "bawal" else (0.14 if skey == "carp" else (0.11 if skey == "patin" else 0.08))
+		_fight_ribbon_tag.position = Vector3(0.0, rib_y * active_fish.scale.y, -0.26 * active_fish.scale.z)
+
+	# Keep struggling hooked fish breaking the water surface clearly with dorsal fin, head & tail boils!
+	var boil_bob: float = sin(Time.get_ticks_msec() * 0.014) * 0.028
+	var submerge_y: float = lerpf(0.035, -0.075, clampf(distance_m / 15.0, 0.0, 1.0)) + boil_bob
 	_fight_fish_root.global_position = Vector3(world_pos.x, submerge_y, world_pos.z)
 
 	var to_angler := angler_pos - world_pos
 	to_angler.y = 0.0
 	if to_angler.length_squared() > 0.01:
 		var base_yaw := atan2(to_angler.x, to_angler.z)
-		# Mouth-hooked fish faces toward/away along line axis; foul-hooked body/tail fish drags sideways!
 		_fight_fish_root.rotation.y = base_yaw + (PI * 0.48 if _fight_foul else 0.0)
 		_fight_fish_root.rotation.z = 0.35 if _fight_foul else 0.0
 
-	if _fight_fish_anim != null:
-		var target_clip := "fight_foul" if _fight_foul else "fight_mouth"
-		if _fight_fish_anim.current_animation != target_clip and _fight_fish_anim.has_animation(target_clip):
-			var anim := _fight_fish_anim.get_animation(target_clip)
+	if active_anim != null:
+		var target_clip := "fight_foul" if (_fight_foul and active_anim.has_animation("fight_foul")) else ("fight_mouth" if active_anim.has_animation("fight_mouth") else "swim_cruise")
+		if distance_m <= 2.7 and active_anim.has_animation("net_scoop_thrash"):
+			target_clip = "net_scoop_thrash"
+		if active_anim.current_animation != target_clip and active_anim.has_animation(target_clip):
+			var anim := active_anim.get_animation(target_clip)
 			if anim != null:
 				anim.loop_mode = Animation.LOOP_LINEAR
-			_fight_fish_anim.play(target_clip, 0.15, 1.35)
+			active_anim.play(target_clip, 0.15, 1.45)
 
 
 func hide_active_fight_fish() -> void:
@@ -144,13 +296,19 @@ func show_landed_fish_inspection(cam: Camera3D, payload: Dictionary) -> void:
 	var size_tier := String(payload.get("size_tier", "large"))
 	var weight_kg := float(payload.get("weight_kg", 4.8))
 	var hook_loc := String(payload.get("hook_location", "mouth"))
-	var is_valid := bool(payload.get("is_valid_catch", true))
+	var has_ribbon := bool(payload.get("has_jackpot_ribbon", false))
 
-	var use_lele := ("lele" in sp_id or "patin" in sp_id)
-	_inspect_lele.visible = use_lele
-	_inspect_carp.visible = not use_lele
-	var active_model := _inspect_lele if use_lele else _inspect_carp
+	var skey := resolve_species_key(sp_id)
+	for k in _inspect_models.keys():
+		var im: Node3D = _inspect_models[k]
+		if im != null:
+			im.visible = (String(k) == skey)
+	var active_model: Node3D = _inspect_models.get(skey, _inspect_lele)
 	apply_fish_morphology(active_model, size_tier, weight_kg)
+	if _inspect_ribbon_tag != null:
+		_inspect_ribbon_tag.visible = has_ribbon
+		var irib_y := 0.20 if skey == "bawal" else (0.145 if skey == "carp" else (0.115 if skey == "patin" else 0.085))
+		_inspect_ribbon_tag.position = Vector3(0.0, irib_y * active_model.scale.y, -0.26 * active_model.scale.z)
 
 	var ap := active_model.get_node_or_null("AnimationPlayer") as AnimationPlayer
 	if ap != null and ap.has_animation("weigh_present"):
@@ -176,17 +334,49 @@ func show_landed_fish_inspection(cam: Camera3D, payload: Dictionary) -> void:
 		"tail":
 			pin_local = Vector3(0.04, 0.01, -0.88)
 	_inspect_hook_pin.position = pin_local * active_model.scale
-	_inspect_hook_ring_mat.albedo_color = Color(0.18, 0.96, 0.48, 0.92) if is_valid else Color(1.0, 0.20, 0.18, 0.95)
+	_tray.scale = Vector3(maxf(1.0, active_model.scale.x), 1.0, maxf(1.0, active_model.scale.z))
+	_sling_root.scale = Vector3(clampf(active_model.scale.x, 0.85, 1.32), 1.0, clampf(active_model.scale.z, 0.82, 1.25))
+	# Elevate & tilt fish slightly toward camera (+X) well above open-front wet weigh cradle so head, eyes, barbels, mottled skin & fins are 100% unobstructed!
+	active_model.position = Vector3(0.015, 0.068 + 0.052 * active_model.scale.y, 0.02)
+	active_model.rotation_degrees = Vector3(0.0, 0.0, -8.0)
+	_inspect_hook_pin.position += active_model.position
+	if _inspect_ribbon_tag != null and _inspect_ribbon_tag.visible:
+		_inspect_ribbon_tag.position += active_model.position
+	if _hook_halo_mat != null:
+		var is_valid_mouth: bool = (hook_loc == "mouth")
+		var hcol := Color(0.16, 0.96, 0.56) if is_valid_mouth else Color(1.0, 0.28, 0.20)
+		_hook_halo_mat.albedo_color = Color(hcol.r, hcol.g, hcol.b, 0.88)
+		_hook_halo_mat.emission = hcol
 
-	# Present fish clearly in front-left of camera so Judge Weigh-In card on right stays unobstructed
-	var cam_xf := cam.global_transform
-	_inspect_root.global_position = cam_xf.origin - cam_xf.basis.z * 1.48 - cam_xf.basis.x * 0.34 - cam_xf.basis.y * 0.06
-	_inspect_root.rotation = Vector3(0.14, cam.global_rotation.y + PI * 0.42, -0.06)
+	# Trigger vivid bankside water splash at the pond lip as the angler scoops the fish, then cut after 0.65s to the Official Panitia Weigh-In Rig!
+	var station := maxi(1, RoomManager.local_station_id)
+	var yaw := RoomManager.get_station_yaw(station)
+	var st_pos := RoomManager.get_station_world_position(station)
+	var lip_pos := st_pos + Vector3(0.0, 0.02, 1.55).rotated(Vector3.UP, yaw)
+	trigger_water_splash(lip_pos, 1.35)
+
+	_return_cam = cam
+	_inspect_root.rotation = Vector3(0.0, yaw, 0.0)
+	_inspect_root.global_position = st_pos + Vector3(1.10, 1.02, -1.60).rotated(Vector3.UP, yaw)
+	_display.text = "%.3f KG" % weight_kg
 	_inspect_root.visible = true
-	_inspect_timer = 5.5
+	_scale_cam.position = Vector3(1.74, 0.48, 0.24)
+	_scale_cam.look_at(_inspect_root.to_global(Vector3(0.0, 0.14, -0.44)), Vector3.UP)
+	_inspect_timer = 6.2
+
+	# Brief 0.52s bankside serokan scoop moment before switching to close-up Panitia Weigh-Scale camera!
+	get_tree().create_timer(0.52).timeout.connect(func():
+		if _inspect_root != null and _inspect_root.visible and _inspect_timer > 0.0:
+			RoomManager.set_remote_nameplates_visible(false)
+			_scale_cam.make_current()
+	)
 
 
 func hide_landed_fish_inspection() -> void:
+	RoomManager.set_remote_nameplates_visible(true)
+	if is_instance_valid(_return_cam) and _scale_cam.current:
+		_return_cam.make_current()
+	_return_cam = null
 	_inspect_timer = 0.0
 	if _inspect_root != null:
 		_inspect_root.visible = false
@@ -194,10 +384,13 @@ func hide_landed_fish_inspection() -> void:
 
 func _build_underwater_galatama_fish() -> void:
 	var tiers := ["small", "medium", "large", "babon", "rare_trophy", "medium"]
+	var species_cycle := ["lele", "patin", "carp", "bawal", "lele", "patin", "carp", "bawal", "lele", "patin", "bawal", "carp"]
 	var z_bands: Array[float] = [-9.4, 9.4, -8.8, 8.8, -5.2, 5.2, -4.4, 4.4, -1.4, 1.4, 0.0, -0.4]
 	for i in range(z_bands.size()):
 		var holder := Node3D.new()
-		var fish_inst: Node3D = (LeleScene.instantiate() if i % 3 != 2 else CarpScene.instantiate()) as Node3D
+		var skey: String = species_cycle[i % species_cycle.size()]
+		var fish_inst: Node3D = scene_for_species(skey).instantiate() as Node3D
+		apply_lifelike_wet_shader(fish_inst, skey)
 		var tier: String = tiers[i % tiers.size()]
 		if absf(z_bands[i]) < 2.2:
 			tier = "babon" if i % 2 == 0 else "rare_trophy"
@@ -208,11 +401,13 @@ func _build_underwater_galatama_fish() -> void:
 			var anim := ap.get_animation("swim_cruise")
 			if anim != null:
 				anim.loop_mode = Animation.LOOP_LINEAR
-			ap.play("swim_cruise", 0.0, 0.85 + float(i % 4) * 0.12)
+			var base_spd := 1.12 if skey == "patin" else (1.05 if skey == "bawal" else 0.85)
+			ap.play("swim_cruise", 0.0, base_spd + float(i % 4) * 0.10)
 
 		holder.add_child(fish_inst)
 		var px: float = -21.0 + float(i % 6) * 8.4
-		holder.position = Vector3(px, -0.15, z_bands[i])
+		var depth_y: float = -0.24 if skey == "lele" else (-0.14 if skey == "patin" else -0.17)
+		holder.position = Vector3(px, depth_y, z_bands[i])
 		add_child(holder)
 		_ambient_fish.append(holder)
 		_fish_zones.append(z_bands[i])
@@ -224,9 +419,23 @@ func _build_active_fight_fish_actor() -> void:
 	_fight_fish_root.visible = false
 	add_child(_fight_fish_root)
 
-	_fight_fish_lele = LeleScene.instantiate() as Node3D
-	_fight_fish_root.add_child(_fight_fish_lele)
-	_fight_fish_anim = _fight_fish_lele.get_node_or_null("AnimationPlayer") as AnimationPlayer
+	for skey in ["lele", "carp", "patin", "bawal"]:
+		var inst := scene_for_species(skey).instantiate() as Node3D
+		apply_lifelike_wet_shader(inst, skey)
+		inst.visible = (skey == "lele")
+		_fight_fish_root.add_child(inst)
+		_fight_fish_models[skey] = inst
+		_fight_fish_anims[skey] = inst.get_node_or_null("AnimationPlayer") as AnimationPlayer
+
+	_fight_fish_lele = _fight_fish_models["lele"]
+	_fight_fish_carp = _fight_fish_models["carp"]
+	_fight_fish_patin = _fight_fish_models["patin"]
+	_fight_fish_bawal = _fight_fish_models["bawal"]
+	_fight_fish_anim = _fight_fish_anims["lele"]
+	_fight_fish_carp_anim = _fight_fish_anims["carp"]
+
+	_fight_ribbon_tag = _make_jackpot_ribbon_tag()
+	_fight_fish_root.add_child(_fight_ribbon_tag)
 
 
 func _build_catch_inspection_actor() -> void:
@@ -234,33 +443,268 @@ func _build_catch_inspection_actor() -> void:
 	_inspect_root.visible = false
 	add_child(_inspect_root)
 
-	_inspect_lele = LeleScene.instantiate() as Node3D
-	_inspect_root.add_child(_inspect_lele)
+	for skey in ["lele", "carp", "patin", "bawal"]:
+		var inst := scene_for_species(skey).instantiate() as Node3D
+		apply_lifelike_wet_shader(inst, skey)
+		inst.visible = (skey == "lele")
+		_inspect_root.add_child(inst)
+		_inspect_models[skey] = inst
 
-	_inspect_carp = CarpScene.instantiate() as Node3D
-	_inspect_carp.visible = false
-	_inspect_root.add_child(_inspect_carp)
+	_inspect_lele = _inspect_models["lele"]
+	_inspect_carp = _inspect_models["carp"]
+	_inspect_patin = _inspect_models["patin"]
+	_inspect_bawal = _inspect_models["bawal"]
+
+	_inspect_ribbon_tag = _make_jackpot_ribbon_tag()
+	_inspect_root.add_child(_inspect_ribbon_tag)
 
 	_inspect_hook_pin = Node3D.new()
 	_inspect_root.add_child(_inspect_hook_pin)
 
-	_inspect_hook_ring_mat = StandardMaterial3D.new()
-	_inspect_hook_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_inspect_hook_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_inspect_hook_ring_mat.albedo_color = Color(0.2, 0.95, 0.5, 0.9)
+	# Dedicated Soft 3-Point Weigh-Station Illumination (balanced exposure so scales & mottled skin retain rich color depth!)
+	var key_l := OmniLight3D.new()
+	key_l.position = Vector3(1.20, 0.92, -0.10)
+	key_l.light_color = Color(1.0, 0.96, 0.88)
+	key_l.light_energy = 0.72
+	key_l.omni_range = 3.4
+	_inspect_root.add_child(key_l)
 
-	var ring := TorusMesh.new()
-	ring.inner_radius = 0.042
-	ring.outer_radius = 0.058
-	ring.rings = 16
-	ring.ring_segments = 8
-	ring.material = _inspect_hook_ring_mat
-	var r_mi := MeshInstance3D.new()
-	r_mi.mesh = ring
-	r_mi.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-	_inspect_hook_pin.add_child(r_mi)
+	var rim_l := OmniLight3D.new()
+	rim_l.position = Vector3(-0.68, 0.78, -0.95)
+	rim_l.light_color = Color(0.76, 0.92, 1.0)
+	rim_l.light_energy = 0.50
+	rim_l.omni_range = 2.8
+	_inspect_root.add_child(rim_l)
 
-	# Metallic hook shank visible right inside the ring
+	# Official Panitia Weigh Judge ("Kang Dedi") standing beside the gantry inspecting the digital scale!
+	_panitia_judge = HumanoidScene.instantiate() as Node3D
+	_panitia_judge.position = Vector3(-0.62, -1.02, -0.46)
+	_panitia_judge.rotation.y = PI * 0.46
+	var j_body := _panitia_judge.get_node_or_null("AnglerRig/Skeleton3D/AnglerBodyMesh") as MeshInstance3D
+	if j_body != null and j_body.mesh != null:
+		var judge_vest := StandardMaterial3D.new()
+		judge_vest.albedo_color = Color(0.20, 0.34, 0.22)
+		judge_vest.roughness = 0.68
+		for s in range(j_body.mesh.get_surface_count()):
+			var bmat := j_body.mesh.surface_get_material(s)
+			if bmat != null and (bmat.resource_name.begins_with("Mat_Shirt") or bmat.resource_name == "Mat_IndonesianJersey"):
+				j_body.set_surface_override_material(s, judge_vest)
+	var j_cap := _panitia_judge.get_node_or_null("AnglerRig/Skeleton3D/HatCapMesh") as Node3D
+	var j_caping := _panitia_judge.get_node_or_null("AnglerRig/Skeleton3D/HatCapingMesh") as Node3D
+	if j_cap != null:
+		j_cap.visible = false
+	if j_caping != null:
+		j_caping.visible = true
+	var j_anim := _panitia_judge.get_node_or_null("AnimationPlayer") as AnimationPlayer
+	if j_anim != null and j_anim.has_animation("idle_standing"):
+		var ja := j_anim.get_animation("idle_standing")
+		if ja != null:
+			ja.loop_mode = Animation.LOOP_LINEAR
+		j_anim.play("idle_standing")
+	_inspect_root.add_child(_panitia_judge)
+
+	_inspect_root.add_child(_scale_cam)
+	_scale_cam.current = false
+	_scale_cam.fov = 46.0
+	_inspect_root.add_child(_tray)
+	_inspect_root.add_child(_sling_root)
+
+	# 1. Lower Catch & Release Water Basin Table (Bak Air Timbang Panitia)
+	var coating := StandardMaterial3D.new()
+	coating.albedo_color = Color("#1e2d35")
+	coating.roughness = 0.62
+	for item in [[Vector3(0, -0.36, -0.45), Vector3(0.92, 0.08, 1.66)], [Vector3(0, -0.27, -0.45), Vector3(0.70, 0.12, 1.42)]]:
+		var base := MeshInstance3D.new()
+		var slab := BoxMesh.new()
+		slab.size = item[1]
+		slab.material = coating
+		base.mesh = slab
+		base.position = item[0]
+		_inspect_root.add_child(base)
+
+	var leg_mat := StandardMaterial3D.new()
+	leg_mat.albedo_color = Color(0.58, 0.63, 0.66)
+	leg_mat.metallic = 0.68
+	leg_mat.roughness = 0.34
+	for x in [-0.38, 0.38]:
+		for z in [-1.18, 0.26]:
+			var leg := MeshInstance3D.new()
+			var beam := BoxMesh.new()
+			beam.size = Vector3(0.05, 0.72, 0.05)
+			beam.material = leg_mat
+			leg.mesh = beam
+			leg.position = Vector3(x, -0.74, z)
+			_inspect_root.add_child(leg)
+
+	# 2. Overhead Galvanized Weigh Gantry Frame + Hanging Digital Crane Scale (Timbangan Gantung Digital Panitia!)
+	for z_post in [-1.12, 0.22]:
+		var post := MeshInstance3D.new()
+		var pcyl := CylinderMesh.new()
+		pcyl.top_radius = 0.024
+		pcyl.bottom_radius = 0.028
+		pcyl.height = 1.24
+		pcyl.material = leg_mat
+		post.mesh = pcyl
+		post.position = Vector3(0.0, 0.30, z_post)
+		_inspect_root.add_child(post)
+	var crossbar := MeshInstance3D.new()
+	var cbox := BoxMesh.new()
+	cbox.size = Vector3(0.06, 0.055, 1.44)
+	cbox.material = leg_mat
+	crossbar.mesh = cbox
+	crossbar.position = Vector3(0.0, 0.91, -0.45)
+	_inspect_root.add_child(crossbar)
+
+	# Beveled Industrial Digital Crane Scale Housing + Physical Tare/Hold Buttons + Top/Bottom Steel Hooks + Illuminated LCD!
+	var scale_body_mat := StandardMaterial3D.new()
+	scale_body_mat.albedo_color = Color(0.10, 0.27, 0.52)
+	scale_body_mat.roughness = 0.30
+	scale_body_mat.metallic = 0.24
+	var bezel_trim_mat := StandardMaterial3D.new()
+	bezel_trim_mat.albedo_color = Color(0.14, 0.16, 0.19)
+	bezel_trim_mat.roughness = 0.45
+	var scale_body := MeshInstance3D.new()
+	var sbox := BoxMesh.new()
+	sbox.size = Vector3(0.11, 0.20, 0.21)
+	sbox.material = scale_body_mat
+	scale_body.mesh = sbox
+	scale_body.position = Vector3(0.0, 0.56, -0.45)
+	_inspect_root.add_child(scale_body)
+
+	var bumper := MeshInstance3D.new()
+	var bbox := BoxMesh.new()
+	bbox.size = Vector3(0.122, 0.032, 0.224)
+	bbox.material = bezel_trim_mat
+	bumper.mesh = bbox
+	bumper.position = Vector3(0.0, 0.65, -0.45)
+	_inspect_root.add_child(bumper)
+
+	for btn_i in range(3):
+		var pbtn := MeshInstance3D.new()
+		var pc := CylinderMesh.new()
+		pc.top_radius = 0.011
+		pc.bottom_radius = 0.011
+		pc.height = 0.012
+		var bm_c := StandardMaterial3D.new()
+		bm_c.albedo_color = Color(0.92, 0.26, 0.20) if btn_i == 0 else Color(0.95, 0.78, 0.18)
+		pc.material = bm_c
+		pbtn.mesh = pc
+		pbtn.rotation.z = PI * 0.5
+		pbtn.position = Vector3(0.058, 0.495, -0.50 + float(btn_i) * 0.05)
+		_inspect_root.add_child(pbtn)
+
+	var lcd_bezel := MeshInstance3D.new()
+	var lbox := BoxMesh.new()
+	lbox.size = Vector3(0.018, 0.082, 0.155)
+	var lcd_mat := StandardMaterial3D.new()
+	lcd_mat.albedo_color = Color(0.04, 0.13, 0.07)
+	lcd_mat.emission_enabled = true
+	lcd_mat.emission = Color(0.08, 0.32, 0.14)
+	lbox.material = lcd_mat
+	lcd_bezel.mesh = lbox
+	lcd_bezel.position = Vector3(0.062, 0.57, -0.45)
+	_inspect_root.add_child(lcd_bezel)
+
+	_display.pixel_size = 0.00076
+	_display.font_size = 38
+	_display.outline_size = 6
+	_display.modulate = Color("#a8ff96")
+	_display.position = Vector3(0.074, 0.57, -0.45)
+	_display.rotation.y = PI / 2.0
+	_inspect_root.add_child(_display)
+
+	for hook_y in [0.75, 0.44]:
+		var shackle := MeshInstance3D.new()
+		var scyl := CylinderMesh.new()
+		scyl.top_radius = 0.010
+		scyl.bottom_radius = 0.010
+		scyl.height = 0.11
+		scyl.material = leg_mat
+		shackle.mesh = scyl
+		shackle.position = Vector3(0.0, hook_y, -0.45)
+		_inspect_root.add_child(shackle)
+
+	# 3. Suspended Dark-Mesh Wet Weigh Sling / Cradle + 4 Braided Support Straps holding the landed fish!
+	var strap_mat := StandardMaterial3D.new()
+	strap_mat.albedo_color = Color(0.14, 0.16, 0.19)
+	strap_mat.roughness = 0.78
+	# Open-Front Translucent Knitted Nylon Weigh Cradle (low front lip on +X so 100% of the fish body is crystal-clear to camera!)
+	var mesh_net_mat := StandardMaterial3D.new()
+	mesh_net_mat.albedo_color = Color(0.13, 0.18, 0.20, 0.46)
+	mesh_net_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mesh_net_mat.roughness = 0.42
+
+	# Dual top spreader bars (front +X bar dropped low below belly at Y=-0.04 so zero metal bar crosses the fish face/body!)
+	for pair_bar in [[-0.20, 0.14], [0.20, -0.04]]:
+		var side_x: float = float(pair_bar[0])
+		var bar_y: float = float(pair_bar[1])
+		var bar := MeshInstance3D.new()
+		var bcyl := CylinderMesh.new()
+		bcyl.top_radius = 0.010
+		bcyl.bottom_radius = 0.010
+		bcyl.height = 1.06
+		bcyl.material = leg_mat
+		bar.mesh = bcyl
+		bar.rotation.x = PI / 2.0
+		bar.position = Vector3(side_x, bar_y, -0.45)
+		_sling_root.add_child(bar)
+
+		for end_z in [-0.90, 0.00]:
+			var top_pt := Vector3(0.0, 0.44, -0.45)
+			var bot_pt := Vector3(side_x, bar_y, end_z)
+			var delta_v := bot_pt - top_pt
+			var strap := MeshInstance3D.new()
+			var st_cyl := CylinderMesh.new()
+			st_cyl.top_radius = 0.0055
+			st_cyl.bottom_radius = 0.0055
+			st_cyl.height = delta_v.length()
+			st_cyl.material = strap_mat
+			strap.mesh = st_cyl
+			strap.position = (top_pt + bot_pt) * 0.5
+			var up_axis := delta_v.normalized()
+			var right_axis := up_axis.cross(Vector3.FORWARD)
+			if right_axis.length_squared() < 0.001:
+				right_axis = Vector3.RIGHT
+			else:
+				right_axis = right_axis.normalized()
+			var fwd_axis := right_axis.cross(up_axis).normalized()
+			strap.basis = Basis(right_axis, up_axis, fwd_axis)
+			_sling_root.add_child(strap)
+
+	# Asymmetric open-front U-cradle under the fish belly (rear -1.15 rad -> front +0.62 rad so camera sees the entire fish!)
+	var hammock_segs := 7
+	for hi in range(hammock_segs):
+		var u0: float = float(hi) / float(hammock_segs)
+		var u1: float = float(hi + 1) / float(hammock_segs)
+		var ang0: float = lerpf(-1.16, 0.58, u0)
+		var ang1: float = lerpf(-1.16, 0.58, u1)
+		var p0 := Vector2(sin(ang0) * 0.21, 0.14 - cos(ang0) * 0.19)
+		var p1 := Vector2(sin(ang1) * 0.21, 0.14 - cos(ang1) * 0.19)
+		var mid2 := (p0 + p1) * 0.5
+		var seg_len := p0.distance_to(p1)
+		var panel := MeshInstance3D.new()
+		var pbox := BoxMesh.new()
+		pbox.size = Vector3(seg_len + 0.004, 0.008, 1.04)
+		pbox.material = mesh_net_mat
+		panel.mesh = pbox
+		panel.position = Vector3(mid2.x, mid2.y, -0.45)
+		panel.rotation.z = atan2(p1.y - p0.y, p1.x - p0.x)
+		_sling_root.add_child(panel)
+
+	# Lower stainless splash pan inside basin
+	var steel := StandardMaterial3D.new()
+	steel.albedo_color = Color("#5f7d84")
+	steel.metallic = 0.64
+	steel.roughness = 0.30
+	var pan := MeshInstance3D.new()
+	var pan_box := BoxMesh.new()
+	pan_box.size = Vector3(0.52, 0.03, 1.28)
+	pan_box.material = steel
+	pan.mesh = pan_box
+	pan.position = Vector3(0.0, -0.20, -0.45)
+	_tray.add_child(pan)
+
+	# 4. Metallic Barbless Hook Pin + Glowing Judge Inspection Halo Ring (Emerald = Mouth Valid, Crimson = Foul Hook)
 	var hk_mat := StandardMaterial3D.new()
 	hk_mat.albedo_color = Color(0.90, 0.92, 0.95)
 	hk_mat.metallic = 0.95
@@ -269,46 +713,38 @@ func _build_catch_inspection_actor() -> void:
 	hk_cyl.top_radius = 0.004
 	hk_cyl.bottom_radius = 0.004
 	hk_cyl.height = 0.09
+	hk_cyl.radial_segments = 8
+	hk_cyl.rings = 1
 	hk_cyl.material = hk_mat
 	var hk_mi := MeshInstance3D.new()
 	hk_mi.mesh = hk_cyl
 	hk_mi.position = Vector3(0.0, 0.045, 0.0)
 	_inspect_hook_pin.add_child(hk_mi)
 
+	_hook_halo_mat = StandardMaterial3D.new()
+	_hook_halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_hook_halo_mat.albedo_color = Color(0.16, 0.96, 0.56, 0.85)
+	_hook_halo_mat.emission_enabled = true
+	_hook_halo_mat.emission = Color(0.16, 0.96, 0.56)
+	_hook_halo_mat.emission_energy_multiplier = 1.6
+	var halo_torus := TorusMesh.new()
+	halo_torus.inner_radius = 0.036
+	halo_torus.outer_radius = 0.048
+	halo_torus.rings = 20
+	halo_torus.ring_segments = 10
+	halo_torus.material = _hook_halo_mat
+	var halo_mi := MeshInstance3D.new()
+	halo_mi.mesh = halo_torus
+	halo_mi.rotation.z = PI / 2.0
+	_inspect_hook_pin.add_child(halo_mi)
+
 
 func _build_splash_pool() -> void:
-	var drop_mat := StandardMaterial3D.new()
-	drop_mat.albedo_color = Color(0.86, 0.93, 0.88, 0.82)
-	drop_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	drop_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-
-	var ring_mesh := TorusMesh.new()
-	ring_mesh.inner_radius = 0.18
-	ring_mesh.outer_radius = 0.26
-	ring_mesh.rings = 14
-	ring_mesh.ring_segments = 8
-	ring_mesh.material = drop_mat
-
-	var drop_mesh := SphereMesh.new()
-	drop_mesh.radius = 0.045
-	drop_mesh.height = 0.11
-	drop_mesh.material = drop_mat
-
-	for _p in range(POOL_SIZE):
-		var root := Node3D.new()
-		root.visible = false
-		var ring := MeshInstance3D.new()
-		ring.name = "Ring"
-		ring.mesh = ring_mesh
-		root.add_child(ring)
-		for d in range(5):
-			var drop := MeshInstance3D.new()
-			drop.name = "Drop%d" % d
-			drop.mesh = drop_mesh
-			root.add_child(drop)
-		add_child(root)
-		_splash_pool.append(root)
-		_splash_timers.append(0.0)
+	for i in POOL_SIZE:
+		var spray := preload("res://scripts/fishing/WaterSpray.gd").new()
+		spray.configure(false)
+		add_child(spray)
+		_splash_pool.append(spray)
 
 
 func _process(delta: float) -> void:
@@ -316,6 +752,12 @@ func _process(delta: float) -> void:
 		_inspect_timer -= delta
 		if _inspect_timer <= 0.0:
 			hide_landed_fish_inspection()
+
+	if _fight_active and _fight_fish_root != null and _fight_fish_root.visible:
+		_fight_splash_cd -= delta
+		if _fight_splash_cd <= 0.0:
+			_fight_splash_cd = 0.72
+			trigger_water_splash(_fight_fish_root.global_position, 0.72)
 
 	for i in range(_ambient_fish.size()):
 		_fish_phases[i] += delta * 0.42
@@ -331,26 +773,3 @@ func _process(delta: float) -> void:
 		if absf(dx) + absf(dz) > 0.0005:
 			node.rotation.y = atan2(dx, dz)
 
-	for i in range(_splash_pool.size()):
-		var t: float = _splash_timers[i]
-		if t <= 0.0:
-			continue
-		t += delta
-		if t >= 0.65:
-			_splash_timers[i] = 0.0
-			_splash_pool[i].visible = false
-			continue
-		_splash_timers[i] = t
-		var p: float = t / 0.65
-		var root := _splash_pool[i]
-		var ring := root.get_node_or_null("Ring") as Node3D
-		if ring != null:
-			var r_sc: float = 0.6 + p * 3.2
-			ring.scale = Vector3(r_sc, 0.35 * (1.0 - p), r_sc)
-		for d in range(5):
-			var drop := root.get_node_or_null("Drop%d" % d) as Node3D
-			if drop != null:
-				var ang: float = (float(d) / 5.0) * TAU + 0.4
-				var rad: float = 0.12 + p * 0.62
-				var h: float = sin(p * PI) * 0.52
-				drop.position = Vector3(cos(ang) * rad, h, sin(ang) * rad)

@@ -15,10 +15,13 @@ const UmbrellaScene := preload("res://assets/models/umbrella_lapak.glb")
 const WarungScene := preload("res://assets/models/warung_kopi.glb")
 const SaungScene := preload("res://assets/models/saung_bambu.glb")
 const BananaScene := preload("res://assets/models/tropical_banana_cluster.glb")
+const CoconutPalmScene := preload("res://assets/models/tropical_coconut_palm.glb")
+const ShadeTreeScene := preload("res://assets/models/tropical_shade_tree.glb")
 const TorenScene := preload("res://assets/models/toren_air.glb")
 const AeratorScene := preload("res://assets/models/aerator_kincir.glb")
 const BannerScene := preload("res://assets/models/galatama_banner.glb")
 const FlagScene := preload("res://assets/models/bendera_merah_putih.glb")
+const ScooterScene := preload("res://assets/models/motor_matic_parkir.glb")
 const HumanoidScene := preload("res://assets/models/angler_humanoid.glb")
 const BaitPrepStageScript := preload("res://scripts/fishing/BaitPrepStage3D.gd")
 
@@ -42,6 +45,27 @@ var _mat_sign_occupied: StandardMaterial3D
 # Ring buffer of 8 live shader ripple sources: Vector4(x, z, age_sec, strength)
 var _ripples: Array[Vector4] = []
 var _ripple_slot: int = 0
+var _hotspot_actors: Array[Node3D] = []
+var _hotspot_targets: Array[Vector3] = []
+var _hotspot_radii: Array[float] = []
+var _hotspot_pulse_t: float = 0.0
+var _offline_drift_t: float = 0.0
+var _rain_particles: CPUParticles3D
+var _active_weather: String = "clear"
+var _active_time_of_day: String = "day"
+var _sky_material: ShaderMaterial
+var _night_floodlights: Array[OmniLight3D] = []
+var _night_lamp_bulbs: Array[MeshInstance3D] = []
+var _lamp_bulb_mat: StandardMaterial3D
+var _sway_foliage: Array[Node3D] = []
+var _wind_strength_mps: float = 1.8
+var _sway_clock: float = 0.0
+var _env_night_cur: float = 0.0
+var _env_night_tgt: float = 0.0
+var _env_dusk_cur: float = 0.0
+var _env_dusk_tgt: float = 0.0
+var _env_rain_cur: float = 0.0
+var _env_rain_tgt: float = 0.0
 
 
 func _ready() -> void:
@@ -57,6 +81,7 @@ func _ready() -> void:
 	detail_props_root.name = "IndonesianVenueStorytelling"
 	add_child(detail_props_root)
 	_populate_indonesian_venue_details()
+	_build_hotspot_surface_clues_and_rain()
 	add_child(buildings)
 	_apply_venue("pond_jakarta_lele")
 	RoomManager.room_joined.connect(func(_info): _apply_venue(RoomManager.current_pond_id))
@@ -71,6 +96,7 @@ func _ready() -> void:
 	RoomManager.bind_pond_arena(self)
 	RoomManager.station_occupancy_changed.connect(_on_station_occupancy_changed)
 	GraphicsSettingsManager.register_scene_targets(sun_light, world_environment, water_material, detail_props_root)
+	AudioManager.set_pond_ambience_active(true)
 
 
 func register_water_splash(world_pos: Vector3, strength: float = 1.0) -> void:
@@ -81,21 +107,153 @@ func register_water_splash(world_pos: Vector3, strength: float = 1.0) -> void:
 
 
 func update_pond_wind(wind_dir: Vector2, wind_speed_mps: float, turbidity_val: float) -> void:
+	_wind_strength_mps = clampf(wind_speed_mps, 0.3, 5.5)
 	if water_material == null:
 		return
 	water_material.set_shader_parameter("wind_direction", wind_dir)
-	water_material.set_shader_parameter("wind_speed", clampf(wind_speed_mps, 0.3, 5.5))
+	water_material.set_shader_parameter("wind_speed", _wind_strength_mps)
 	water_material.set_shader_parameter("turbidity", clampf(turbidity_val + 0.30, 0.35, 0.92))
+
+
+func apply_pond_atmosphere(conditions: Dictionary, surface_clues: Array) -> void:
+	var w: String = String(conditions.get("weather", "clear"))
+	var tod: String = String(conditions.get("time_of_day", "day"))
+	if tod.is_empty():
+		tod = "day"
+	var env_dirty := (w != _active_weather) or (tod != _active_time_of_day)
+	_active_weather = w
+	_active_time_of_day = tod
+
+	if env_dirty:
+		var is_night := (tod == "night")
+		var is_dusk := (tod == "dusk")
+		_env_night_tgt = 1.0 if is_night else 0.0
+		_env_dusk_tgt = 1.0 if is_dusk else 0.0
+		_env_rain_tgt = 0.78 if w == "light_rain" else 0.0
+		if DisplayServer.get_name() == "headless":
+			_env_night_cur = _env_night_tgt
+			_env_dusk_cur = _env_dusk_tgt
+			_env_rain_cur = _env_rain_tgt
+		AudioManager.set_night_ambience(is_night)
+		if AudioManager.has_method("set_rain_ambience"):
+			AudioManager.set_rain_ambience(_env_rain_tgt)
+		if _rain_particles != null:
+			_rain_particles.emitting = (w == "light_rain")
+		_apply_blended_atmosphere_lighting()
+
+		# Sync Starlight phosphor sticks on local & remote rigs!
+		RoomManager.sync_starlight_for_time_of_day(is_night or is_dusk)
+
+	for idx in range(_hotspot_actors.size()):
+		if idx < surface_clues.size() and typeof(surface_clues[idx]) == TYPE_DICTIONARY:
+			var clue: Dictionary = surface_clues[idx]
+			_hotspot_targets[idx] = Vector3(float(clue.get("x", 0.0)), 0.015, float(clue.get("z", 0.0)))
+			_hotspot_radii[idx] = clampf(float(clue.get("radius_m", 3.2)), 1.8, 5.5)
+			_hotspot_actors[idx].visible = true
+		else:
+			_hotspot_actors[idx].visible = false
+
+
+func _apply_blended_atmosphere_lighting() -> void:
+	var n_f := _env_night_cur
+	var d_f := _env_dusk_cur
+	var r_f := _env_rain_cur
+	var water_n := clampf(n_f + d_f * 0.32, 0.0, 1.0)
+	if water_material != null:
+		water_material.set_shader_parameter("rain_intensity", r_f)
+		water_material.set_shader_parameter("night_factor", water_n)
+	if _sky_material != null:
+		_sky_material.set_shader_parameter("night_factor", n_f)
+		_sky_material.set_shader_parameter("dusk_factor", d_f)
+
+	var fl_level := clampf(n_f + d_f * 0.55, 0.0, 1.0)
+	for fl in _night_floodlights:
+		fl.visible = fl_level > 0.04
+		fl.light_energy = lerpf(0.0, 1.65, fl_level)
+	if _lamp_bulb_mat != null:
+		_lamp_bulb_mat.emission_energy_multiplier = lerpf(0.15, 3.2, fl_level)
+
+	if sun_light != null and world_environment != null and world_environment.environment != null:
+		var day_energy := 0.62 if _active_weather == "light_rain" else (0.78 if _active_weather == "overcast" else 1.05)
+		var day_amb_e := 0.96 if _active_weather == "light_rain" else (1.06 if _active_weather == "overcast" else 1.18)
+		var day_fog_d := 0.0038 if _active_weather == "light_rain" else (0.0024 if _active_weather == "overcast" else 0.0014)
+
+		var sc := Color(1.0, 0.96, 0.88).lerp(Color(1.0, 0.64, 0.36), d_f).lerp(Color(0.54, 0.68, 0.96), n_f)
+		var se := lerpf(lerpf(day_energy, 0.72, d_f), 0.22, n_f)
+		var ac := Color("#fce4c7").lerp(Color(0.96, 0.72, 0.54), d_f).lerp(Color(0.16, 0.22, 0.34), n_f)
+		var ae := lerpf(lerpf(day_amb_e, 0.92, d_f), 0.52, n_f)
+		var fc := Color(0.76, 0.83, 0.82).lerp(Color(0.72, 0.54, 0.44), d_f).lerp(Color(0.06, 0.09, 0.15), n_f)
+		var fd := lerpf(lerpf(day_fog_d, 0.0020, d_f), 0.0022, n_f)
+		sun_light.rotation_degrees.x = lerpf(lerpf(-46.0, -18.0, d_f), -52.0, n_f)
+		sun_light.light_color = sc
+		sun_light.light_energy = se
+		world_environment.environment.ambient_light_color = ac
+		world_environment.environment.ambient_light_energy = ae
+		world_environment.environment.fog_light_color = fc
+		world_environment.environment.fog_density = fd
 
 
 func _process(delta: float) -> void:
 	if water_material == null:
 		return
+	var needs_env := (absf(_env_night_cur - _env_night_tgt) > 0.002) or (absf(_env_dusk_cur - _env_dusk_tgt) > 0.002) or (absf(_env_rain_cur - _env_rain_tgt) > 0.002)
+	if needs_env:
+		var env_step := minf(1.0, delta * 2.2)
+		_env_night_cur = lerpf(_env_night_cur, _env_night_tgt, env_step)
+		_env_dusk_cur = lerpf(_env_dusk_cur, _env_dusk_tgt, env_step)
+		_env_rain_cur = lerpf(_env_rain_cur, _env_rain_tgt, env_step)
+		_apply_blended_atmosphere_lighting()
+
+	_sway_clock += delta * (1.2 + _wind_strength_mps * 0.35)
+	var sway_amp := clampf(0.012 + _wind_strength_mps * 0.006, 0.012, 0.045)
+	for fi in range(_sway_foliage.size()):
+		var fnode := _sway_foliage[fi]
+		if is_instance_valid(fnode):
+			fnode.rotation.z = sin(_sway_clock + float(fi) * 0.85) * sway_amp
+			fnode.rotation.x = cos(_sway_clock * 0.78 + float(fi) * 1.12) * sway_amp * 0.55
 	for i in range(8):
 		var r: Vector4 = _ripples[i]
 		if r.w > 0.001 and r.z < 4.0:
 			r.z += delta
 			_ripples[i] = r
+
+	# Offline singleplayer practice: drift 4 natural Blukutuk / Klepek hotspots smoothly across the pond!
+	if RoomManager.current_mode != RoomManager.GameMode.ONLINE_MULTIPLAYER:
+		_offline_drift_t += delta * 0.22
+		var offline_pts := [
+			Vector3(-12.6 + cos(_offline_drift_t) * 2.2, 0.015, sin(_offline_drift_t * 1.3) * 1.8),
+			Vector3(12.4 - cos(_offline_drift_t * 0.9) * 2.1, 0.015, cos(_offline_drift_t * 1.1) * 1.7),
+			Vector3(sin(_offline_drift_t * 0.7) * 8.5, 0.015, -4.6 + cos(_offline_drift_t * 0.85) * 1.9),
+			Vector3(-3.5 + cos(_offline_drift_t * 0.65) * 7.5, 0.015, 5.2 + sin(_offline_drift_t * 0.95) * 1.8),
+		]
+		for hi in range(mini(_hotspot_actors.size(), offline_pts.size())):
+			_hotspot_targets[hi] = offline_pts[hi]
+			_hotspot_radii[hi] = 3.2
+			_hotspot_actors[hi].visible = true
+
+	for hi in range(_hotspot_actors.size()):
+		var act := _hotspot_actors[hi]
+		if act.visible:
+			act.position = act.position.lerp(_hotspot_targets[hi], minf(1.0, delta * 2.4))
+			var ring_s: float = clampf(_hotspot_radii[hi] * 0.34, 0.75, 1.65)
+			act.scale = Vector3(ring_s, 1.0, ring_s)
+
+	# Periodically emit a subtle natural Blukutuk surface ripple from one active fish hotspot
+	_hotspot_pulse_t += delta
+	if _hotspot_pulse_t >= 1.35:
+		_hotspot_pulse_t = 0.0
+		if not _hotspot_actors.is_empty():
+			var pick: int = randi() % _hotspot_actors.size()
+			if _hotspot_actors[pick].visible:
+				var hp: Vector3 = _hotspot_actors[pick].position
+				_ripples[_ripple_slot] = Vector4(hp.x, hp.z, 0.0, 0.42)
+				_ripple_slot = (_ripple_slot + 1) % 8
+
+	if _rain_particles != null and _rain_particles.emitting:
+		var cam := get_viewport().get_camera_3d()
+		if cam != null:
+			_rain_particles.global_position = cam.global_position + Vector3(0.0, 7.5, 0.0) - cam.global_transform.basis.z * 7.0
+
 	water_material.set_shader_parameter("ripple_sources", _ripples)
 
 
@@ -115,11 +273,11 @@ func _init_badge_materials() -> void:
 
 
 func _build_tropical_lighting() -> void:
-	var sky_mat := ShaderMaterial.new()
-	sky_mat.shader = preload("res://shaders/jawa.gdshader")
-	sky_mat.set_shader_parameter("panorama", preload("res://assets/jawa.png"))
+	_sky_material = ShaderMaterial.new()
+	_sky_material.shader = preload("res://shaders/jawa.gdshader")
+	_sky_material.set_shader_parameter("panorama", preload("res://assets/jawa.png"))
 	var sky := Sky.new()
-	sky.sky_material = sky_mat
+	sky.sky_material = _sky_material
 
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
@@ -185,9 +343,10 @@ func _build_pond_basin_and_water() -> void:
 	_add_slab(Vector3(28.12, -0.58, 0.0), Vector3(0.28, 1.50, 24.5), wall_mat)
 
 	# Raised weathered concrete pond coping / curb lip with water stains
-	var curb_mat := StandardMaterial3D.new()
-	curb_mat.albedo_color = Color(0.45, 0.45, 0.41)
-	curb_mat.roughness = 0.88
+	var curb_mat := ShaderMaterial.new()
+	curb_mat.shader = preload("res://shaders/bank_surface.gdshader")
+	curb_mat.set_shader_parameter("tone",Color("#9d9888"))
+	curb_mat.set_shader_parameter("shoreline",true)
 	_add_slab(Vector3(0.0, 0.08, -12.18), Vector3(56.8, 0.16, 0.38), curb_mat)
 	_add_slab(Vector3(0.0, 0.08, 12.18), Vector3(56.8, 0.16, 0.38), curb_mat)
 	_add_slab(Vector3(-28.18, 0.08, 0.0), Vector3(0.38, 0.16, 24.7), curb_mat)
@@ -228,21 +387,104 @@ func _build_50_authentic_lapak_stalls() -> void:
 	add_child(stalls_root)
 
 	var badge_mesh := BoxMesh.new()
-	badge_mesh.size = Vector3(0.34, 0.22, 0.06)
+	badge_mesh.size = Vector3(0.24, 0.028, 0.028)
+	var curb_plate_mesh := BoxMesh.new()
+	curb_plate_mesh.size = Vector3(0.24, 0.145, 0.024)
+	var curb_plate_mat := StandardMaterial3D.new()
+	curb_plate_mat.albedo_color = Color(0.92, 0.91, 0.87)
+	curb_plate_mat.roughness = 0.72
 
 	# Continuous open-backed corrugated Galatama spectator/rain canopy behind both North & South lapak rows
 	# Raised to Y = 3.85m so seated over-the-shoulder cameras stay completely clear beneath the awning!
 	_build_bank_shelter_roof(stalls_root, -15.2, 0.08)
 	_build_bank_shelter_roof(stalls_root, 15.2, -0.08)
 
+	# Extract shared Lapak Mesh once and GPU-instance all 50 stations via a single MultiMeshInstance3D!
+	var proto_lapak := LapakScene.instantiate() as Node3D
+	var lapak_mesh: Mesh = null
+	var lapak_local_xf := Transform3D.IDENTITY
+	for c in proto_lapak.find_children("*", "MeshInstance3D", true, false):
+		var mi := c as MeshInstance3D
+		if mi != null and mi.mesh != null:
+			lapak_mesh = mi.mesh
+			lapak_local_xf = mi.transform
+			break
+	proto_lapak.free()
+
+	var lapak_mm: MultiMesh = null
+	if lapak_mesh != null:
+		lapak_mm = MultiMesh.new()
+		lapak_mm.transform_format = MultiMesh.TRANSFORM_3D
+		var surfaces := lapak_mesh.duplicate() as Mesh
+		for index in surfaces.get_surface_count():
+			var base := surfaces.surface_get_material(index) as StandardMaterial3D
+			if base and base.resource_name in ["Mat_WeatheredConcrete","Mat_PlasticChair","Mat_PaintBucket"]:
+				var detail := ShaderMaterial.new()
+				detail.shader = preload("res://shaders/lapak_surface.gdshader")
+				detail.set_shader_parameter("tone",base.albedo_color)
+				detail.set_shader_parameter("concrete",base.resource_name == "Mat_WeatheredConcrete")
+				surfaces.surface_set_material(index,detail)
+		lapak_mm.mesh = surfaces
+		lapak_mm.instance_count = 50
+		var lapak_mmi := MultiMeshInstance3D.new()
+		lapak_mmi.name = "LapakStallsMultiMesh50"
+		lapak_mmi.multimesh = lapak_mm
+		stalls_root.add_child(lapak_mmi)
+
+	var stake_mesh := CylinderMesh.new()
+	stake_mesh.top_radius = 0.016
+	stake_mesh.bottom_radius = 0.016
+	stake_mesh.height = 0.25
+	stake_mesh.radial_segments = 8
+	stake_mesh.rings = 1
+	var stake_mm := MultiMesh.new()
+	stake_mm.transform_format = MultiMesh.TRANSFORM_3D
+	stake_mm.mesh = stake_mesh
+	stake_mm.instance_count = 50
+	var stake_mmi := MultiMeshInstance3D.new()
+	stake_mmi.name = "LapakStakesMultiMesh50"
+	stake_mmi.multimesh = stake_mm
+	stalls_root.add_child(stake_mmi)
+
+	# GPU-instanced soft Ambient Occlusion Contact Shadows under all 50 lapak chairs & tackle buckets!
+	var ao_grad := GradientTexture2D.new()
+	ao_grad.width = 64
+	ao_grad.height = 64
+	ao_grad.fill = GradientTexture2D.FILL_RADIAL
+	ao_grad.fill_from = Vector2(0.5, 0.5)
+	ao_grad.fill_to = Vector2(1.0, 0.5)
+	var g := Gradient.new()
+	g.offsets = PackedFloat32Array([0.0, 0.55, 1.0])
+	g.colors = PackedColorArray([Color(0.03, 0.04, 0.03, 0.58), Color(0.03, 0.04, 0.03, 0.26), Color(0.03, 0.04, 0.03, 0.0)])
+	ao_grad.gradient = g
+	var ao_mat := StandardMaterial3D.new()
+	ao_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ao_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ao_mat.albedo_texture = ao_grad
+	var ao_quad := PlaneMesh.new()
+	ao_quad.size = Vector2(1.0, 1.0)
+	ao_quad.material = ao_mat
+	var ao_mm := MultiMesh.new()
+	ao_mm.transform_format = MultiMesh.TRANSFORM_3D
+	ao_mm.mesh = ao_quad
+	ao_mm.instance_count = 100
+	var ao_mmi := MultiMeshInstance3D.new()
+	ao_mmi.name = "LapakContactShadowsMultiMesh50"
+	ao_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ao_mmi.multimesh = ao_mm
+	stalls_root.add_child(ao_mmi)
+
 	for st_id in range(1, 51):
 		var st_pos := RoomManager.get_station_world_position(st_id)
 		var st_yaw := RoomManager.get_station_yaw(st_id)
+		var st_xf := Transform3D(Basis(Vector3.UP, st_yaw), st_pos)
 
-		var lapak := LapakScene.instantiate() as Node3D
-		lapak.position = st_pos
-		lapak.rotation.y = st_yaw
-		stalls_root.add_child(lapak)
+		if lapak_mm != null:
+			lapak_mm.set_instance_transform(st_id - 1, st_xf * lapak_local_xf)
+		var chair_ao_pos := st_pos + Vector3(0.0, 0.014, -0.05).rotated(Vector3.UP, st_yaw)
+		var bucket_ao_pos := st_pos + Vector3(0.46, 0.014, 0.42).rotated(Vector3.UP, st_yaw)
+		ao_mm.set_instance_transform((st_id - 1) * 2, Transform3D(Basis.from_scale(Vector3(0.95, 1.0, 0.95)), chair_ao_pos))
+		ao_mm.set_instance_transform((st_id - 1) * 2 + 1, Transform3D(Basis.from_scale(Vector3(0.62, 1.0, 0.62)), bucket_ao_pos))
 
 		# Place striped Galatama sun umbrellas along the outer promenade lounge (-4.35m behind lapak, well clear of seated angler cameras!)
 		if st_id % 6 == 1:
@@ -252,49 +494,42 @@ func _build_50_authentic_lapak_stalls() -> void:
 			umb.rotation.y = float(st_id) * 0.7
 			stalls_root.add_child(umb)
 
-		# Status-colored Numbered Lapak Sign Plate + crisp 3D Number Label
-		var sign_local := Vector3(-0.78, 0.34, 0.95).rotated(Vector3.UP, st_yaw)
+		# Authentic Flush Concrete Pond-Curb Number Plate + Slim Top Occupancy Strip (eliminating bulky cube signs on sticks!)
+		var plate_local := Vector3(0.28, 0.085, 1.17).rotated(Vector3.UP, st_yaw)
+		var plate_mi := MeshInstance3D.new()
+		plate_mi.mesh = curb_plate_mesh
+		plate_mi.material_override = curb_plate_mat
+		plate_mi.position = st_pos + plate_local
+		plate_mi.rotation.y = st_yaw
+		stalls_root.add_child(plate_mi)
+
 		var badge := MeshInstance3D.new()
 		badge.mesh = badge_mesh
 		badge.material_override = _mat_sign_free
-		badge.position = st_pos + sign_local
-		var stake := MeshInstance3D.new()
-		var stake_mesh := CylinderMesh.new()
-		stake_mesh.top_radius = 0.016
-		stake_mesh.bottom_radius = 0.016
-		stake_mesh.height = 0.25
-		stake.mesh = stake_mesh
-		stake.position = badge.position - Vector3.UP * 0.21
-		stalls_root.add_child(stake)
+		badge.position = st_pos + Vector3(0.28, 0.165, 1.17).rotated(Vector3.UP, st_yaw)
 		badge.rotation.y = st_yaw
 		stalls_root.add_child(badge)
 		_station_sign_badges[st_id] = badge
+		stake_mm.set_instance_transform(st_id - 1, Transform3D(Basis.from_scale(Vector3(0.01, 0.01, 0.01)), Vector3(0, -5.0, 0)))
 
-		var lbl := Label3D.new()
-		lbl.text = "%02d" % st_id
-		lbl.font_size = 22
-		lbl.outline_size = 7
-		lbl.position = st_pos + sign_local + Vector3(0.0, 0.0, -0.034).rotated(Vector3.UP, st_yaw)
-		lbl.rotation.y = st_yaw + PI
-		stalls_root.add_child(lbl)
-
-		# Authentic Painted White/Black Concrete Pond-Curb Number Plate (just like "23" on the concrete wall in reference image!)
-		var curb_plate_pos := st_pos + Vector3(0.32, 0.08, 1.18).rotated(Vector3.UP, st_yaw)
-		var curb_lbl := Label3D.new()
-		curb_lbl.text = "%d" % st_id
-		curb_lbl.font_size = 30
-		curb_lbl.outline_size = 8
-		curb_lbl.modulate = Color(0.95, 0.95, 0.93)
-		curb_lbl.position = curb_plate_pos
-		curb_lbl.rotation.y = st_yaw + PI
-		stalls_root.add_child(curb_lbl)
+		# Crisp dark-navy stenciled lapak number facing the angler & camera (plus water-facing side for opposite bank visibility)
+		for side_dir in [-1.0, 1.0]:
+			var curb_lbl := Label3D.new()
+			curb_lbl.text = "%d" % st_id
+			curb_lbl.font_size = 28
+			curb_lbl.outline_size = 3
+			curb_lbl.modulate = Color(0.10, 0.13, 0.17)
+			curb_lbl.outline_modulate = Color(0.94, 0.93, 0.90)
+			curb_lbl.position = st_pos + Vector3(0.28, 0.082, 1.17 + side_dir * 0.015).rotated(Vector3.UP, st_yaw)
+			curb_lbl.rotation.y = st_yaw + (PI if side_dir < 0.0 else 0.0)
+			stalls_root.add_child(curb_lbl)
 
 
 func _build_bank_shelter_roof(parent: Node3D, z_center: float, tilt_rad: float) -> void:
-	var roof_mat := StandardMaterial3D.new()
-	roof_mat.albedo_color = Color(0.46, 0.24, 0.19)
-	roof_mat.roughness = 0.62
-	roof_mat.metallic = 0.32
+	var roof_mat := ShaderMaterial.new()
+	roof_mat.shader = preload("res://shaders/bank_surface.gdshader")
+	roof_mat.set_shader_parameter("tone", Color(0.50, 0.25, 0.19))
+	roof_mat.set_shader_parameter("tiles", true)
 
 	var post_mat := StandardMaterial3D.new()
 	post_mat.albedo_color = Color(0.22, 0.27, 0.29)
@@ -321,12 +556,45 @@ func _build_bank_shelter_roof(parent: Node3D, z_center: float, tilt_rad: float) 
 	post_cyl.top_radius = 0.055
 	post_cyl.bottom_radius = 0.065
 	post_cyl.height = 3.85
+	post_cyl.radial_segments = 10
+	post_cyl.rings = 1
 	post_cyl.material = post_mat
+	if _lamp_bulb_mat == null:
+		_lamp_bulb_mat = StandardMaterial3D.new()
+		_lamp_bulb_mat.albedo_color = Color(1.0, 0.93, 0.75)
+		_lamp_bulb_mat.emission_enabled = true
+		_lamp_bulb_mat.emission = Color(1.0, 0.84, 0.46)
+		_lamp_bulb_mat.emission_energy_multiplier = 0.15
+
+	var bulb_box := BoxMesh.new()
+	bulb_box.size = Vector3(0.62, 0.08, 0.18)
+	bulb_box.material = _lamp_bulb_mat
+
 	for px in range(-27, 28, 9):
 		var post := MeshInstance3D.new()
 		post.mesh = post_cyl
 		post.position = Vector3(float(px), 1.92, z_center + (0.95 if z_center > 0 else -0.95))
 		parent.add_child(post)
+
+		# Under-eaves Stadium LED Tube Floodlight Fixture + Night OmniLight3D illuminating lapak & pond edge!
+		var lamp_z: float = z_center - signf(z_center) * 1.82
+		var bulb_mi := MeshInstance3D.new()
+		bulb_mi.mesh = bulb_box
+		bulb_mi.position = Vector3(float(px), 3.44, lamp_z)
+		parent.add_child(bulb_mi)
+		_night_lamp_bulbs.append(bulb_mi)
+
+		if absi(px) <= 18:
+			var fl := OmniLight3D.new()
+			fl.position = Vector3(float(px), 3.25, lamp_z - signf(z_center) * 0.65)
+			fl.light_color = Color(1.0, 0.88, 0.64)
+			fl.light_energy = 1.65
+			fl.omni_range = 14.5
+			fl.omni_attenuation = 1.25
+			fl.shadow_enabled = false
+			fl.visible = false
+			parent.add_child(fl)
+			_night_floodlights.append(fl)
 
 
 func _populate_indonesian_venue_details() -> void:
@@ -335,6 +603,23 @@ func _populate_indonesian_venue_details() -> void:
 		var aer := AeratorScene.instantiate() as Node3D
 		aer.position = aer_pos
 		detail_props_root.add_child(aer)
+		for side in [-1,1]:
+			var spray := preload("res://scripts/fishing/WaterSpray.gd").new()
+			spray.position = Vector3(side*0.42,0.15,0.22)
+			aer.add_child(spray)
+			spray.configure(true)
+			var wheel := Node3D.new()
+			aer.add_child(wheel)
+			wheel.position = Vector3(side*0.42,0.18,0)
+			for vane in 6:
+				var blade := MeshInstance3D.new()
+				var mesh := BoxMesh.new()
+				mesh.size = Vector3(0.32,0.09,0.22)
+				blade.mesh = mesh
+				blade.rotation.x = TAU*vane/6
+				blade.position = Vector3(0,0.33,0).rotated(Vector3.RIGHT,blade.rotation.x)
+				wheel.add_child(blade)
+			wheel.create_tween().set_loops().tween_property(wheel,"rotation:x",TAU,1.1).from(0.0)
 		_ripples[_ripple_slot] = Vector4(aer_pos.x, aer_pos.z, 0.2, 0.55)
 		_ripple_slot = (_ripple_slot + 1) % 8
 
@@ -385,15 +670,31 @@ func _populate_indonesian_venue_details() -> void:
 		detail_props_root.add_child(flg)
 
 	var banner_specs := [
-		[Vector3(-29.2, 0.0, 0.0), PI * 0.5, "WAJIB SAH KAIL DI MULUT — FOUL HOOK TIDAK DIHITUNG"],
-		[Vector3(29.2, 0.0, 0.0), -PI * 0.5, "RACIK UMPAN OPLOSAN TERBAIKMU — JUNJUNG SPORTIVITAS"],
+		[Vector3(-29.2, 0.0, 0.0), PI * 0.5, "WAJIB SAH KAIL DI MULUT\nFOUL HOOK TIDAK DIHITUNG", Color(0.12, 0.24, 0.20), Color(0.98, 0.84, 0.26)],
+		[Vector3(29.2, 0.0, 0.0), -PI * 0.5, "RACIK OPLOSAN TERBAIKMU\nJUNJUNG SPORTIVITAS", Color(0.14, 0.18, 0.34), Color(0.98, 0.82, 0.24)],
 	]
 	for bs in banner_specs:
 		var bnode := BannerScene.instantiate() as Node3D
 		bnode.position = bs[0]
 		bnode.rotation.y = bs[1]
+		var graphic_mat := StandardMaterial3D.new()
+		graphic_mat.albedo_texture = _create_banner_graphic_texture(bs[3], bs[4], true)
+		graphic_mat.roughness = 0.56
+		for c in bnode.find_children("*", "MeshInstance3D", true, false):
+			var mi := c as MeshInstance3D
+			if mi != null and mi.mesh != null and mi.mesh.get_surface_count() >= 2:
+				mi.set_surface_override_material(1, graphic_mat)
 		detail_props_root.add_child(bnode)
-		_add_venue_sign(bs[0] + Vector3(0.0, 1.56, 0.0), bs[2], Color(1.0, 0.94, 0.65), 20)
+		var blbl := Label3D.new()
+		blbl.text = bs[2]
+		blbl.font_size = 28
+		blbl.pixel_size = 0.0040
+		blbl.outline_size = 8
+		blbl.double_sided = false
+		blbl.modulate = bs[4]
+		blbl.position = bs[0] + Vector3(0.0, 1.56, 0.0) + Vector3(0.0, 0.0, 0.11).rotated(Vector3.UP, bs[1])
+		blbl.rotation.y = bs[1]
+		detail_props_root.add_child(blbl)
 
 	# 6. Small Indonesian Motorbike Parking Corner (Parkiran Motor Matic Pemancing)
 	_build_motorbike_parking(Vector3(32.0, 0.0, -15.5))
@@ -408,6 +709,29 @@ func _populate_indonesian_venue_details() -> void:
 		ban.position = banana_coords[j]
 		ban.rotation.y = float(j) * 0.95
 		detail_props_root.add_child(ban)
+		_sway_foliage.append(ban)
+
+	for p_cfg in [
+		[Vector3(-34.5, 0.0, 21.0), 0.4, 1.05],
+		[Vector3(-24.0, 0.0, 25.5), 1.8, 1.15],
+		[Vector3(24.5, 0.0, 25.0), 2.6, 1.10],
+		[Vector3(35.0, 0.0, 20.5), 0.9, 1.00],
+		[Vector3(-34.0, 0.0, -21.5), 2.1, 1.08],
+		[Vector3(34.5, 0.0, -21.0), 3.0, 1.12],
+	]:
+		var palm := CoconutPalmScene.instantiate() as Node3D
+		palm.position = p_cfg[0]
+		palm.rotation.y = p_cfg[1]
+		palm.scale = Vector3.ONE * float(p_cfg[2])
+		detail_props_root.add_child(palm)
+		_sway_foliage.append(palm)
+
+	for t_pos in [Vector3(-42.5, 0.0, -4.0), Vector3(42.5, 0.0, 2.5), Vector3(-12.0, 0.0, 27.5), Vector3(12.5, 0.0, 27.5)]:
+		var shade := ShadeTreeScene.instantiate() as Node3D
+		shade.position = t_pos
+		shade.rotation.y = t_pos.x * 0.3
+		detail_props_root.add_child(shade)
+		_sway_foliage.append(shade)
 
 	# 8. Decorative Non-Competitor Venue Staff (Petugas Umbul / Penjaga Warung)
 	# Strictly outside player lapak slots (#1-#50) and clearly labeled as venue staff, NEVER fake competitors!
@@ -426,33 +750,212 @@ func _add_venue_sign(pos: Vector3, text_str: String, col: Color, fsize: int = 24
 	detail_props_root.add_child(lbl)
 
 
+func _build_hotspot_surface_clues_and_rain() -> void:
+	# Subtle natural Blukutuk (rising mud bubbles) & Klepek (surface boil rings) so observant anglers read live fish hotspots!
+	var ring_grad := GradientTexture2D.new()
+	ring_grad.width = 96
+	ring_grad.height = 96
+	ring_grad.fill = GradientTexture2D.FILL_RADIAL
+	ring_grad.fill_from = Vector2(0.5, 0.5)
+	ring_grad.fill_to = Vector2(1.0, 0.5)
+	var rg := Gradient.new()
+	rg.offsets = PackedFloat32Array([0.0, 0.45, 0.72, 0.88, 1.0])
+	rg.colors = PackedColorArray([
+		Color(0.78, 0.86, 0.72, 0.04),
+		Color(0.80, 0.88, 0.75, 0.13),
+		Color(0.90, 0.96, 0.86, 0.26),
+		Color(0.84, 0.92, 0.80, 0.10),
+		Color(0.80, 0.88, 0.75, 0.0),
+	])
+	ring_grad.gradient = rg
+	var ring_mat := StandardMaterial3D.new()
+	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring_mat.albedo_texture = ring_grad
+	var ring_plane := PlaneMesh.new()
+	ring_plane.size = Vector2(1.75, 1.75)
+	ring_plane.material = ring_mat
+
+	var bub_grad := GradientTexture2D.new()
+	bub_grad.width = 32
+	bub_grad.height = 32
+	bub_grad.fill = GradientTexture2D.FILL_RADIAL
+	bub_grad.fill_from = Vector2(0.5, 0.5)
+	bub_grad.fill_to = Vector2(1.0, 0.5)
+	var bg := Gradient.new()
+	bg.offsets = PackedFloat32Array([0.0, 0.65, 0.88, 1.0])
+	bg.colors = PackedColorArray([
+		Color(0.88, 0.95, 0.90, 0.22),
+		Color(0.92, 0.98, 0.94, 0.55),
+		Color(0.96, 1.0, 0.98, 0.68),
+		Color(0.90, 0.96, 0.92, 0.0),
+	])
+	bub_grad.gradient = bg
+	var bub_mat := StandardMaterial3D.new()
+	bub_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	bub_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	bub_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bub_mat.albedo_texture = bub_grad
+	var bub_quad := QuadMesh.new()
+	bub_quad.size = Vector2(0.085, 0.085)
+	bub_quad.material = bub_mat
+
+	var init_spots := [
+		Vector3(-12.8, 0.015, 0.5),
+		Vector3(12.8, 0.015, -0.5),
+		Vector3(0.0, 0.015, -4.5),
+		Vector3(-4.0, 0.015, 5.0),
+	]
+	for i in range(4):
+		var root := Node3D.new()
+		root.position = init_spots[i]
+		add_child(root)
+		var boil := MeshInstance3D.new()
+		boil.mesh = ring_plane
+		boil.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(boil)
+
+		var bubbles := CPUParticles3D.new()
+		bubbles.amount = 14
+		bubbles.lifetime = 1.4
+		bubbles.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+		bubbles.emission_sphere_radius = 0.72
+		bubbles.direction = Vector3(0.0, 1.0, 0.0)
+		bubbles.spread = 22.0
+		bubbles.initial_velocity_min = 0.14
+		bubbles.initial_velocity_max = 0.34
+		bubbles.gravity = Vector3(0.0, 0.08, 0.0)
+		bubbles.scale_amount_min = 0.55
+		bubbles.scale_amount_max = 1.35
+		bubbles.mesh = bub_quad
+		bubbles.emitting = true
+		root.add_child(bubbles)
+
+		_hotspot_actors.append(root)
+		_hotspot_targets.append(init_spots[i])
+		_hotspot_radii.append(3.2)
+
+	# Camera-anchored light tropical rain streaks (active only when weather == "light_rain")
+	_rain_particles = CPUParticles3D.new()
+	_rain_particles.emitting = false
+	_rain_particles.amount = 140
+	_rain_particles.lifetime = 0.85
+	_rain_particles.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_rain_particles.emission_box_extents = Vector3(11.0, 2.0, 9.0)
+	_rain_particles.direction = Vector3(-0.14, -1.0, -0.05)
+	_rain_particles.spread = 4.0
+	_rain_particles.initial_velocity_min = 10.5
+	_rain_particles.initial_velocity_max = 13.5
+	_rain_particles.gravity = Vector3(0.0, -6.0, 0.0)
+	var rain_mat := StandardMaterial3D.new()
+	rain_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rain_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	rain_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rain_mat.albedo_color = Color(0.84, 0.91, 0.98, 0.34)
+	var rain_q := QuadMesh.new()
+	rain_q.size = Vector2(0.016, 0.38)
+	rain_q.material = rain_mat
+	_rain_particles.mesh = rain_q
+	add_child(_rain_particles)
+
+
+func _create_banner_graphic_texture(base_col: Color, accent_col: Color, is_primary: bool) -> ImageTexture:
+	var w := 512
+	var h := 128
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var dark_edge := base_col.darkened(0.35)
+	var mid_glow := base_col.lightened(0.18)
+	for y in range(h):
+		var vy: float = float(y) / float(h - 1)
+		for x in range(w):
+			var vx: float = float(x) / float(w - 1)
+			var radial: float = 1.0 - clampf(Vector2((vx - 0.5) * 1.4, (vy - 0.5) * 1.8).length(), 0.0, 1.0)
+			var c: Color = dark_edge.lerp(mid_glow, radial * 0.85)
+			# Dynamic diagonal tournament speed ribbons on left & right wings
+			var diag_l: float = vx * 2.2 + vy * 0.55
+			var diag_r: float = (1.0 - vx) * 2.2 + (1.0 - vy) * 0.55
+			if (diag_l > 0.24 and diag_l < 0.33) or (diag_r > 0.24 and diag_r < 0.33):
+				c = c.lerp(accent_col, 0.42)
+			elif (diag_l > 0.36 and diag_l < 0.40) or (diag_r > 0.36 and diag_r < 0.40):
+				c = c.lerp(Color(0.88, 0.16, 0.16) if is_primary else accent_col.lightened(0.25), 0.48)
+			# Crisp double gold tournament border & hem
+			var bx: int = mini(x, w - 1 - x)
+			var by: int = mini(y, h - 1 - y)
+			if bx < 5 or by < 5:
+				c = accent_col.darkened(0.18)
+			elif (bx >= 9 and bx <= 11 and by >= 9) or (by >= 9 and by <= 11 and bx >= 9):
+				c = accent_col.lerp(c, 0.25)
+			# Stylized Golden Catfish / Trophy Medallion crests flanking the text on left (cx=58) and right (cx=454)
+			for cx_med in [58.0, float(w - 58)]:
+				var md := Vector2(float(x) - cx_med, (float(y) - 64.0) * 1.05).length()
+				if md < 33.0 and md > 28.5:
+					c = accent_col
+				elif md <= 28.5:
+					c = c.darkened(0.28)
+					# Lele broad head + curved body silhouette inside medallion!
+					var sgn_x: float = 1.0 if cx_med < 256.0 else -1.0
+					var lx: float = (float(x) - cx_med) * sgn_x
+					var ly: float = float(y) - 64.0
+					var fish_curve: float = sin((lx + 18.0) * 0.12) * 5.0
+					var body_half: float = clampf(9.5 - absf(lx - 2.0) * 0.36, 1.8, 9.5)
+					if lx > -20.0 and lx < 19.0 and absf(ly - fish_curve) < body_half:
+						c = accent_col.lightened(0.10)
+					# Whisker barbels extending from mouth
+					if lx >= 15.0 and lx <= 24.0 and (absf(ly - (fish_curve - 5.0 - (lx - 15.0) * 0.5)) < 1.3 or absf(ly - (fish_curve + 5.0 + (lx - 15.0) * 0.5)) < 1.3):
+						c = accent_col
+			img.set_pixel(x, y, c)
+	return ImageTexture.create_from_image(img)
+
+
 func _build_stadium_banner(pos: Vector3, yaw: float, sz: Vector2, bg_col: Color, text_col: Color, title_text: String, fsize: int) -> void:
 	var holder := Node3D.new()
 	holder.position = pos
 	holder.rotation.y = yaw
 	detail_props_root.add_child(holder)
 
-	var bmat := StandardMaterial3D.new()
-	bmat.albedo_color = bg_col
-	bmat.roughness = 0.68
+	var fabric := ShaderMaterial.new()
+	fabric.shader = preload("res://shaders/banner_cloth.gdshader")
+	fabric.set_shader_parameter("dye", bg_col)
+	fabric.set_shader_parameter("graphic_tex", _create_banner_graphic_texture(bg_col, text_col, title_text.begins_with("GALATAMA")))
+	fabric.set_shader_parameter("has_graphic", true)
+	var cloth := QuadMesh.new()
+	cloth.size = sz
+	cloth.subdivide_width = 36
+	cloth.subdivide_depth = 6
+	cloth.material = fabric
 	var board := MeshInstance3D.new()
-	var bbox := BoxMesh.new()
-	bbox.size = Vector3(sz.x, sz.y, 0.08)
-	bbox.material = bmat
-	board.mesh = bbox
+	board.mesh = cloth
 	holder.add_child(board)
 
-	var tmat := StandardMaterial3D.new()
-	tmat.albedo_color = text_col
-	tmat.roughness = 0.45
-	for ty in [-sz.y * 0.48, sz.y * 0.48]:
-		var trim := MeshInstance3D.new()
-		var tbox := BoxMesh.new()
-		tbox.size = Vector3(sz.x + 0.08, 0.07, 0.10)
-		tbox.material = tmat
-		trim.mesh = tbox
-		trim.position = Vector3(0.0, ty, 0.0)
-		holder.add_child(trim)
+	var pole_mat := StandardMaterial3D.new()
+	pole_mat.albedo_color = Color(0.68, 0.72, 0.75)
+	pole_mat.metallic = 0.65
+	pole_mat.roughness = 0.34
+	var rope_mat := StandardMaterial3D.new()
+	rope_mat.albedo_color = Color(0.84, 0.78, 0.62)
+	rope_mat.roughness = 0.85
+
+	for side in [-1, 1]:
+		var pole := MeshInstance3D.new()
+		var tube := CylinderMesh.new()
+		tube.top_radius = 0.035
+		tube.bottom_radius = 0.045
+		tube.height = pos.y + sz.y / 2.0
+		tube.material = pole_mat
+		pole.mesh = tube
+		pole.position = Vector3(side * (sz.x / 2.0 + 0.24), sz.y / 2.0 - tube.height / 2.0, 0.0)
+		holder.add_child(pole)
+		for edge in [-1, 1]:
+			var cord := MeshInstance3D.new()
+			var tie := CylinderMesh.new()
+			tie.top_radius = 0.012
+			tie.bottom_radius = 0.012
+			tie.height = 0.27
+			tie.material = rope_mat
+			cord.mesh = tie
+			cord.position = Vector3(side * (sz.x / 2.0 + 0.12), edge * (sz.y / 2.0 - 0.05), 0.0)
+			cord.rotation.z = PI / 2.0 + side * edge * 0.15
+			holder.add_child(cord)
 
 	var lbl := Label3D.new()
 	lbl.text = title_text
@@ -508,37 +1011,19 @@ func _apply_venue(pond: String) -> void:
 
 func _build_motorbike_parking(origin: Vector3) -> void:
 	_add_venue_sign(origin + Vector3(0.0, 1.85, 0.0), "PARKIR MOTOR PEMANCING", Color(0.85, 0.92, 1.0), 20)
-	var body_colors := [Color(0.78, 0.14, 0.14), Color(0.12, 0.14, 0.18), Color(0.14, 0.38, 0.72), Color(0.90, 0.90, 0.92)]
-	var tire_mat := StandardMaterial3D.new()
-	tire_mat.albedo_color = Color(0.10, 0.10, 0.11)
-	var wheel_mesh := CylinderMesh.new()
-	wheel_mesh.top_radius = 0.24
-	wheel_mesh.bottom_radius = 0.24
-	wheel_mesh.height = 0.10
-	wheel_mesh.material = tire_mat
-
+	var body_colors := [Color(0.78, 0.14, 0.14), Color(0.11, 0.13, 0.17), Color(0.12, 0.36, 0.74), Color(0.91, 0.91, 0.93)]
 	for i in range(4):
-		var scooter := Node3D.new()
-		scooter.position = origin + Vector3(float(i) * 0.95 - 1.4, 0.0, 0.0)
-		scooter.rotation.y = 0.25
-
-		var bmat := StandardMaterial3D.new()
-		bmat.albedo_color = body_colors[i % body_colors.size()]
-		bmat.roughness = 0.35
-		var chassis := MeshInstance3D.new()
-		var cbox := BoxMesh.new()
-		cbox.size = Vector3(0.36, 0.52, 1.35)
-		cbox.material = bmat
-		chassis.mesh = cbox
-		chassis.position = Vector3(0.0, 0.48, 0.0)
-		scooter.add_child(chassis)
-
-		for wz in [-0.52, 0.52]:
-			var w := MeshInstance3D.new()
-			w.mesh = wheel_mesh
-			w.rotation_degrees.z = 90.0
-			w.position = Vector3(0.0, 0.24, wz)
-			scooter.add_child(w)
+		var scooter := ScooterScene.instantiate() as Node3D
+		scooter.position = origin + Vector3(float(i) * 0.98 - 1.45, 0.0, 0.0)
+		scooter.rotation.y = 0.24 + float(i % 2) * 0.06
+		for c in scooter.find_children("*", "MeshInstance3D", true, false):
+			var mi := c as MeshInstance3D
+			if mi != null and mi.mesh != null and mi.mesh.get_surface_count() > 0:
+				var pmat := StandardMaterial3D.new()
+				pmat.albedo_color = body_colors[i % body_colors.size()]
+				pmat.roughness = 0.28
+				pmat.metallic = 0.18
+				mi.set_surface_override_material(0, pmat)
 		detail_props_root.add_child(scooter)
 
 

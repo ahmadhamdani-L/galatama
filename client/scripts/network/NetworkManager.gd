@@ -55,19 +55,25 @@ func configure_server_url(base_http: String) -> void:
 
 
 func connect_with_token(access_token: String, resume_token: String = "") -> Error:
-	_access_token = access_token
 	if not resume_token.is_empty():
 		_resume_token = resume_token
+	if _should_maintain_connection and _access_token == access_token and _socket.get_ready_state() in [WebSocketPeer.STATE_CONNECTING, WebSocketPeer.STATE_OPEN]:
+		return OK
+	_access_token = access_token
 	_should_maintain_connection = true
 	_reconnect_attempt = 0
 	return _open_socket()
 
 
-func set_resume_token(token: String) -> void:
+func set_resume_token(token: String, room_id: String = "") -> void:
 	_resume_token = token
+	AuthenticationManager.save_resume_session(token, room_id)
 
 
 func get_resume_token() -> String:
+	if not _resume_token.is_empty():
+		return _resume_token
+	_resume_token = AuthenticationManager.load_valid_resume_token(65)
 	return _resume_token
 
 
@@ -186,8 +192,11 @@ func _handle_inbound_frame(raw_text: String) -> void:
 				last_rtt_ms = maxi(0, now_ms - client_ts)
 				latency_updated.emit(last_rtt_ms)
 		"ERROR":
+			var err_code := String(payload.get("code", "ERR_UNKNOWN"))
+			if err_code == "ERR_AUTH_FAILED" and not AuthenticationManager.refresh_token.is_empty():
+				AuthenticationManager.refresh_session()
 			protocol_error.emit(
-				String(payload.get("code", "ERR_UNKNOWN")),
+				err_code,
 				String(payload.get("message", "unknown protocol error")),
 				req_id
 			)

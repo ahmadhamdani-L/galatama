@@ -127,30 +127,213 @@ var GalatamaSpeciesCatalog = []SpeciesProfile{
 }
 
 type RolledFish struct {
-	Profile            SpeciesProfile
-	Zone               string
-	WeightKg           float64
-	LengthCm           float64
-	SizeTier           string // small | medium | large | babon | rare_trophy
-	Rarity             string
-	IsTrophy           bool
-	BiteDelaySec       float64
-	BiteWindowSec      float64
-	Intensity          string
-	RejectFirstPass    bool
-	ApproachAngleRad   float64
+	Profile          SpeciesProfile
+	Zone             string
+	WeightKg         float64
+	LengthCm         float64
+	SizeTier         string // small | medium | large | babon | rare_trophy
+	Rarity           string
+	IsTrophy         bool
+	HasJackpotRibbon bool
+	RibbonBonusGold  int64
+	RigType          string // float | glosor
+	DepthSetting     string // shallow | mid | bottom
+	BiteDelaySec     float64
+	BiteWindowSec    float64
+	Intensity        string
+	RejectFirstPass  bool
+	HasFalseRub      bool
+	HotspotBonus     float64
+	ScentPlumeBonus  float64
+	Spooked          bool
+	ApproachAngleRad float64
+}
+
+// PondHotspot represents an authoritative dynamic micro-school of fish ("titik kumpul / blukutuk") moving inside a pond room.
+type PondHotspot struct {
+	ID       string  `json:"id"`
+	ClueKind string  `json:"clue_kind"` // blukutuk_aerator | blukutuk_lumpur | klepek_permukaan
+	X        float64 `json:"x"`
+	Z        float64 `json:"z"`
+	RadiusM  float64 `json:"radius_m"`
+	Strength float64 `json:"strength"` // 0.4 .. 1.0
+	VelX     float64 `json:"-"`
+	VelZ     float64 `json:"-"`
+}
+
+func NewDefaultPondHotspots(rng *rand.Rand) []PondHotspot {
+	jitter := func(amp float64) float64 {
+		if rng == nil {
+			return 0
+		}
+		return (rng.Float64()*2.0 - 1.0) * amp
+	}
+	return []PondHotspot{
+		{
+			ID:       "hs_aerator_west",
+			ClueKind: "blukutuk_aerator",
+			X:        -13.2 + jitter(1.8),
+			Z:        0.4 + jitter(1.6),
+			RadiusM:  4.6,
+			Strength: 0.92,
+			VelX:     0.18,
+			VelZ:     0.14,
+		},
+		{
+			ID:       "hs_aerator_east",
+			ClueKind: "blukutuk_aerator",
+			X:        13.2 + jitter(1.8),
+			Z:        -0.4 + jitter(1.6),
+			RadiusM:  4.6,
+			Strength: 0.90,
+			VelX:     -0.16,
+			VelZ:     -0.15,
+		},
+		{
+			ID:       "hs_deep_palung",
+			ClueKind: "blukutuk_lumpur",
+			X:        jitter(6.0),
+			Z:        jitter(2.2),
+			RadiusM:  5.2,
+			Strength: 0.96,
+			VelX:     0.28,
+			VelZ:     0.12,
+		},
+		{
+			ID:       "hs_bank_cruise_n",
+			ClueKind: "klepek_permukaan",
+			X:        -6.5 + jitter(5.0),
+			Z:        -7.4 + jitter(1.2),
+			RadiusM:  4.2,
+			Strength: 0.82,
+			VelX:     0.34,
+			VelZ:     0.08,
+		},
+		{
+			ID:       "hs_bank_cruise_s",
+			ClueKind: "klepek_permukaan",
+			X:        6.5 + jitter(5.0),
+			Z:        7.4 + jitter(1.2),
+			RadiusM:  4.2,
+			Strength: 0.82,
+			VelX:     -0.32,
+			VelZ:     -0.08,
+		},
+	}
+}
+
+// StepPondHotspots advances fish school drift every 1s according to weather & dissolved oxygen patterns.
+func StepPondHotspots(hotspots []PondHotspot, weather string, dtSec float64, rng *rand.Rand) {
+	isRainOrOvercast := weather == "light_rain" || weather == "overcast" || weather == "tropical_rain"
+	for i := range hotspots {
+		h := &hotspots[i]
+		if rng != nil && rng.Float64() < 0.14 {
+			h.VelX += (rng.Float64()*2.0 - 1.0) * 0.12
+			h.VelZ += (rng.Float64()*2.0 - 1.0) * 0.09
+		}
+		h.VelX = math.Max(-0.48, math.Min(0.48, h.VelX))
+		h.VelZ = math.Max(-0.28, math.Min(0.28, h.VelZ))
+		h.X += h.VelX * dtSec
+		h.Z += h.VelZ * dtSec
+
+		// Keep aerator schools orbiting near oxygen-rich paddlewheels during hot clear weather
+		if h.ID == "hs_aerator_west" {
+			if math.Abs(h.X - -13.5) > 4.5 {
+				h.VelX = -h.VelX
+				h.X = math.Max(-18.0, math.Min(-9.0, h.X))
+			}
+			if math.Abs(h.Z) > 4.2 {
+				h.VelZ = -h.VelZ
+				h.Z = math.Max(-4.2, math.Min(4.2, h.Z))
+			}
+			if isRainOrOvercast {
+				h.Strength = 0.76
+			} else {
+				h.Strength = 0.96
+			}
+			continue
+		}
+		if h.ID == "hs_aerator_east" {
+			if math.Abs(h.X-13.5) > 4.5 {
+				h.VelX = -h.VelX
+				h.X = math.Max(9.0, math.Min(18.0, h.X))
+			}
+			if math.Abs(h.Z) > 4.2 {
+				h.VelZ = -h.VelZ
+				h.Z = math.Max(-4.2, math.Min(4.2, h.Z))
+			}
+			if isRainOrOvercast {
+				h.Strength = 0.76
+			} else {
+				h.Strength = 0.95
+			}
+			continue
+		}
+
+		if h.X < -23.5 || h.X > 23.5 {
+			h.VelX = -h.VelX
+			h.X = math.Max(-23.5, math.Min(23.5, h.X))
+		}
+		maxZ := 9.4
+		if h.ClueKind == "blukutuk_lumpur" {
+			maxZ = 4.6
+		}
+		if h.Z < -maxZ || h.Z > maxZ {
+			h.VelZ = -h.VelZ
+			h.Z = math.Max(-maxZ, math.Min(maxZ, h.Z))
+		}
+		if h.ClueKind == "klepek_permukaan" {
+			if isRainOrOvercast {
+				h.Strength = 0.94
+			} else {
+				h.Strength = 0.74
+			}
+		}
+		h.X = math.Round(h.X*100) / 100
+		h.Z = math.Round(h.Z*100) / 100
+	}
+}
+
+// EvaluateHotspotProximity returns normalized [0..1] proximity to the best fish school and whether a heavy cast spooked shallow fish.
+func EvaluateHotspotProximity(hotspots []PondHotspot, bobberX, bobberZ, castPower float64, baitSize string) (proximity float64, spooked bool) {
+	best := 0.0
+	for _, h := range hotspots {
+		d := math.Hypot(bobberX-h.X, bobberZ-h.Z)
+		rad := math.Max(2.0, h.RadiusM)
+		if d <= rad*1.35 {
+			score := (1.0 - math.Min(1.0, d/(rad*1.35))) * h.Strength
+			if score > best {
+				best = score
+			}
+			if h.ClueKind == "klepek_permukaan" && d < 0.85 && castPower > 0.84 && baitSize == "large" {
+				spooked = true
+			}
+		}
+	}
+	return math.Round(best*100) / 100, spooked
 }
 
 type EncounterRollContext struct {
-	PondID          string
-	Weather         string
-	WindSpeedMPS    float64
-	Turbidity       float64
-	Zone            string
-	PlayerLevel     int
-	BaitAffinity    map[string]float64
-	RejectionChance float64
-	DelayScale      float64
+	PondID           string
+	Weather          string
+	TimeOfDay        string // "day" | "dusk" | "night"
+	RigType          string // "float" | "glosor"
+	DepthSetting     string // "shallow" | "mid" | "bottom"
+	WaterTempC       float64
+	WindSpeedMPS     float64
+	Turbidity        float64
+	Zone             string
+	PlayerLevel      int
+	BaitAffinity     map[string]float64
+	AromaLabel       string
+	PreferredAroma   string
+	BaitPressure     float64 // 0..1 room-wide saturation of this exact aroma
+	HotspotProximity float64 // 0..1 accuracy to live fish blukutuk hotspot
+	ScentPlume       float64 // 0..1 angler's consistent spot-baiting ("nitik") buildup
+	LineVisibility   float64 // 0..1 line thickness/visibility in water
+	HeavySplashSpook bool
+	RejectionChance  float64
+	DelayScale       float64
 }
 
 // RollEncounter preserves backward compatibility and delegates to zone-aware RollEncounterForZone.
@@ -186,7 +369,20 @@ func RollEncounterForZone(rng *rand.Rand, ctx EncounterRollContext) RolledFish {
 	}
 
 	isRainOrOvercast := ctx.Weather == "light_rain" || ctx.Weather == "overcast" || ctx.Weather == "tropical_rain"
+	isNight := ctx.TimeOfDay == "night"
+	isDusk := ctx.TimeOfDay == "dusk"
 	isWindy := ctx.WindSpeedMPS >= 2.6
+	rigType := ctx.RigType
+	if rigType != "glosor" {
+		rigType = "float"
+	}
+	depthSetting := ctx.DepthSetting
+	if depthSetting != "shallow" && depthSetting != "bottom" {
+		depthSetting = "mid"
+	}
+	if rigType == "glosor" {
+		depthSetting = "bottom" // Glosor ledgering rig rests directly on the pond bottom mud!
+	}
 
 	weights := make([]float64, len(GalatamaSpeciesCatalog))
 	totalW := 0.0
@@ -264,6 +460,15 @@ func RollEncounterForZone(rng *rand.Rand, ctx EncounterRollContext) RolledFish {
 		if isRainOrOvercast && (sp.SpeciesID == "lele_master" || sp.SpeciesID == "patin") {
 			w *= 1.20
 		}
+		// Authentic Galatama Night Session: nocturnal Lele & Patin surge aggressively after sunset!
+		if isNight && (sp.SpeciesID == "lele_master" || sp.SpeciesID == "patin") {
+			w *= 1.38
+		} else if isDusk && sp.SpeciesID == "ikan_mas_babon" {
+			w *= 1.22
+		}
+		if rigType == "glosor" && (sp.SpeciesID == "lele_master" || sp.SpeciesID == "ikan_mas_babon") {
+			w *= 1.18
+		}
 		weights[i] = w
 		totalW += w
 	}
@@ -292,6 +497,21 @@ func RollEncounterForZone(rng *rand.Rand, ctx EncounterRollContext) RolledFish {
 	if ctx.PlayerLevel > 1 {
 		skillBonus := math.Min(0.06, float64(ctx.PlayerLevel-1)*0.004)
 		u = math.Min(1.0, u*(1.0+skillBonus))
+	}
+	// Hotspot accuracy & consistent spot-baiting ("nitik") attract larger cautious Babon!
+	spotQuality := math.Min(1.0, ctx.HotspotProximity*0.75+ctx.ScentPlume*0.65)
+	if spotQuality > 0.35 {
+		u = math.Min(1.0, u*(1.0+0.12*spotQuality))
+	}
+	// Ultra-thick visible line slightly reduces wary Babon size ceiling in clear daytime water (mitigated at night!)
+	if ctx.LineVisibility > 0.45 && ctx.Turbidity < 0.42 && !isNight {
+		u *= 0.94
+	}
+	if rigType == "glosor" {
+		u = math.Min(1.0, u*1.07) // Wary bottom Babon feed more confidently on sunken Glosor rigs
+	}
+	if isNight && (chosen.SpeciesID == "lele_master" || chosen.SpeciesID == "patin") {
+		u = math.Min(1.0, u*1.08)
 	}
 
 	weight := chosen.MinWeightKg + u*(chosen.MaxWeightKg-chosen.MinWeightKg)
@@ -325,7 +545,46 @@ func RollEncounterForZone(rng *rand.Rand, ctx EncounterRollContext) RolledFish {
 	if mult, ok := ctx.BaitAffinity[chosen.SpeciesID]; ok && mult > 1.0 {
 		bestAff = math.Min(1.45, mult)
 	}
-	rawDelay := ((2.1 + rng.Float64()*3.6) * zoneTimeFactor) / bestAff
+	// Dynamic weather aroma match bonus
+	if ctx.PreferredAroma != "" && ctx.AromaLabel != "" && ctx.AromaLabel == ctx.PreferredAroma {
+		bestAff = math.Min(1.58, bestAff*1.14)
+	}
+
+	// Spot accuracy multiplier:
+	// - Direct hit on active blukutuk hotspot or established scent plume ("nitik"): fast 0.58x..0.85x bite!
+	// - Blind cast into empty water (when hotspots are active): patient 1.55x..1.85x wait!
+	spotDelayFactor := 1.0
+	if spotQuality >= 0.45 {
+		spotDelayFactor = 1.0 - 0.42*spotQuality
+	} else if ctx.HotspotProximity == 0 && ctx.ScentPlume == 0 && ctx.WaterTempC > 0 {
+		spotDelayFactor = 1.58
+	}
+	if ctx.HeavySplashSpook {
+		spotDelayFactor *= 1.28
+	}
+	if ctx.LineVisibility > 0.42 && !isNight {
+		spotDelayFactor *= 1.0 + (ctx.LineVisibility-0.42)*0.32
+	}
+
+	// Depth Stopper ("Stoper Kedalaman") vs active feeding column matching:
+	// - Night or Rain: fish hug bottom mud -> "bottom" / "glosor" bites 16% faster; "shallow" waits 26% longer
+	// - Hot Clear Day: fish rise toward oxygenated upper/mid column near aerators -> "shallow"/"mid" bites faster
+	idealDepth := "mid"
+	if isNight || ctx.Weather == "light_rain" {
+		idealDepth = "bottom"
+	} else if ctx.Weather == "clear" && !isDusk {
+		idealDepth = "shallow"
+	}
+	if depthSetting == idealDepth {
+		spotDelayFactor *= 0.84
+	} else if (idealDepth == "bottom" && depthSetting == "shallow") || (idealDepth == "shallow" && depthSetting == "bottom" && rigType != "glosor") {
+		spotDelayFactor *= 1.24
+	}
+	if isNight {
+		spotDelayFactor *= 0.88
+	}
+
+	rawDelay := ((2.2 + rng.Float64()*3.8) * zoneTimeFactor * spotDelayFactor) / bestAff
 	biteDelay := math.Max(0.08, rawDelay*delayScale)
 
 	windowSec := 2.5
@@ -355,12 +614,23 @@ func RollEncounterForZone(rng *rand.Rand, ctx EncounterRollContext) RolledFish {
 		sizeTier = "rare_trophy"
 	}
 
-	rejProb := ctx.RejectionChance
+	rejProb := ctx.RejectionChance + ctx.BaitPressure*0.18
+	if ctx.PreferredAroma != "" && ctx.AromaLabel == ctx.PreferredAroma {
+		rejProb = math.Max(0.0, rejProb-0.08)
+	}
 	if rejProb < 0 {
 		rejProb = 0
 	}
-	rejectFirst := rejProb > 0 && rng.Float64() < rejProb
+	rejectFirst := rejProb > 0 && rng.Float64() < math.Min(0.75, rejProb)
+	hasFalseRub := !rejectFirst && (chosen.SpeciesID == "lele_master" || chosen.SpeciesID == "patin" || spotQuality > 0.3) && rng.Float64() < 0.34
 	approachAngle := (rng.Float64()*2.0 - 1.0) * 0.65
+
+	// Authentic Galatama "Ikan Berpita" (Committee Ribbon-Tagged Jackpot Fish): ~15% of large/babon fish carry a prize ribbon!
+	hasRibbon := weight >= 4.2 && rng.Float64() < 0.15
+	var ribbonGold int64
+	if hasRibbon {
+		ribbonGold = 250
+	}
 
 	return RolledFish{
 		Profile:          chosen,
@@ -370,10 +640,18 @@ func RollEncounterForZone(rng *rand.Rand, ctx EncounterRollContext) RolledFish {
 		SizeTier:         sizeTier,
 		Rarity:           rarity,
 		IsTrophy:         isTrophy,
+		HasJackpotRibbon: hasRibbon,
+		RibbonBonusGold:  ribbonGold,
+		RigType:          rigType,
+		DepthSetting:     depthSetting,
 		BiteDelaySec:     biteDelay,
 		BiteWindowSec:    windowSec,
 		Intensity:        intensity,
 		RejectFirstPass:  rejectFirst,
+		HasFalseRub:      hasFalseRub,
+		HotspotBonus:     ctx.HotspotProximity,
+		ScentPlumeBonus:  ctx.ScentPlume,
+		Spooked:          ctx.HeavySplashSpook,
 		ApproachAngleRad: approachAngle,
 	}
 }

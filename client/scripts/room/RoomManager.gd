@@ -17,6 +17,9 @@ signal room_snapshot_applied(room_summary: Dictionary, player_count: int)
 signal remote_player_spawned(player_id: String, snapshot: Dictionary)
 signal remote_player_removed(player_id: String, reason: String)
 signal station_occupancy_changed(stations: Dictionary)
+signal lapak_lottery_drawn(station_id: int)
+signal pond_atmosphere_updated(conditions: Dictionary, surface_clues: Array, aroma_saturation: float)
+signal pond_records_updated(records: Array)
 signal room_status_message(text: String)
 
 var current_mode: GameMode = GameMode.NONE
@@ -31,17 +34,26 @@ var all_pond_rules: Dictionary = {}
 var active_pond_rules: Dictionary = {}
 var pond_conditions: Dictionary = {
 	"weather": "clear",
+	"weather_label": "Cerah Terik",
+	"time_of_day": "day",
+	"time_label": "Siang Galatama",
+	"temperature_c": 30.2,
 	"wind_speed_mps": 1.8,
 	"wind_dir_x": 0.85,
 	"wind_dir_z": 0.35,
 	"turbidity": 0.36,
 }
+var pond_surface_clues: Array = []
+var pond_records: Array = []
+var room_aroma_saturation: float = 0.0
 
 var _http_list: HTTPRequest
 var _http_create: HTTPRequest
+var _http_records: HTTPRequest
 var _arena_node: Node3D = null
 var _local_player: Node3D = null
 var _remote_players: Dictionary = {} # player_id -> RemotePlayerController
+var _active_fight_fish_family: String = "catfish"
 
 const LocalPlayerScene := preload("res://scenes/player/LocalPlayer.tscn")
 const RemotePlayerScene := preload("res://scenes/player/RemotePlayer.tscn")
@@ -50,10 +62,13 @@ const RemotePlayerScene := preload("res://scenes/player/RemotePlayer.tscn")
 func _ready() -> void:
 	_http_list = HTTPRequest.new()
 	_http_create = HTTPRequest.new()
+	_http_records = HTTPRequest.new()
 	add_child(_http_list)
 	add_child(_http_create)
+	add_child(_http_records)
 	_http_list.request_completed.connect(_on_rooms_listed)
 	_http_create.request_completed.connect(_on_room_created)
+	_http_records.request_completed.connect(_on_records_fetched)
 
 	NetworkManager.socket_authenticated.connect(_on_socket_authenticated)
 	NetworkManager.message_received.connect(_on_ws_message)
@@ -71,11 +86,61 @@ func start_singleplayer_practice() -> void:
 	current_mode = GameMode.SINGLEPLAYER_PRACTICE
 	current_room_id = "offline_practice"
 	current_room_type = "offline_practice"
+	if current_pond_id.is_empty():
+		current_pond_id = "pond_jakarta_lele"
+	active_pond_rules = get_offline_pond_rules(current_pond_id)
+	pond_rules_updated.emit(active_pond_rules, all_pond_rules)
 	local_station_id = 0
 	station_owners.clear()
 	_spawn_local_player(Vector3(0.0, 0.0, -15.5), 0.0, "Pemancing (Latihan Offline)")
 	request_sit_station(13)
-	room_status_message.emit("Latihan • Racik umpan untuk mulai memancing")
+	room_status_message.emit("Latihan • Racik umpan sesuai aturan kolam untuk mulai memancing")
+
+
+static func get_offline_pond_rules(pond_id: String) -> Dictionary:
+	var presets := {
+		"pond_jakarta_lele": {
+			"pond_id": "pond_jakarta_lele",
+			"venue_name": "Kolam Utama Galatama Lele Jakarta",
+			"rig_technique": "Pelampung / Glosor",
+			"max_hooks_per_rig": 1,
+			"max_line_tension_kg": 16.0,
+			"babon_threshold_kg": 5.5,
+			"jackpot_threshold_kg": 8.2,
+			"jackpot_bonus_gold": 350,
+			"prohibited_ingredients": ["ing_kroto_kristal"],
+			"weighing_procedure": "Timbangan Digital Panitia & Cek Posisi Kail",
+			"summary_bullets": [
+				"Wajib 1 joran aktif & 1 kail tunggal barbless (tanpa kait balik).",
+				"Kroto dilarang keras di Kolam Utama Galatama Lele Jakarta.",
+				"WAJIB SAH KAIL DI MULUT — Foul-hook (badan/ekor/sirip/insang) diskualifikasi (0 poin).",
+				"Wajib Catch & Release (lepaskan ikan hidup-hidup setelah ditimbang).",
+			],
+		},
+		"pond_subang": {
+			"pond_id": "pond_subang",
+			"venue_name": "Kolam Galatama Subang Jaya",
+			"rig_technique": "Pelampung Halus",
+			"max_hooks_per_rig": 2,
+			"max_line_tension_kg": 14.0,
+			"babon_threshold_kg": 4.5,
+			"jackpot_threshold_kg": 6.8,
+			"jackpot_bonus_gold": 300,
+			"prohibited_ingredients": [],
+			"weighing_procedure": "Timbangan Digital Panitia & Cek Posisi Kail",
+			"summary_bullets": [
+				"Maksimal 2 mata kail barbless per rangkaian.",
+				"Hanya ikan yang terkait sah di mulut yang masuk klasemen.",
+				"Wajib Catch & Release setelah penimbangan.",
+			],
+		},
+	}
+	if presets.has(pond_id):
+		return presets[pond_id]
+	var fallback: Dictionary = presets["pond_jakarta_lele"].duplicate(true)
+	fallback["pond_id"] = pond_id
+	fallback["prohibited_ingredients"] = []
+	return fallback
 
 
 func fetch_public_rooms(pond_id: String = "", room_type: String = "") -> void:
@@ -184,6 +249,60 @@ func request_stand_station() -> void:
 	})
 
 
+func fetch_pond_records() -> void:
+	if _http_records == null or _http_records.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
+		return
+	_http_records.request(NetworkManager.http_base_url + "/api/v1/records")
+
+
+func request_draw_lapak() -> void:
+	AudioManager.play_lapak_draw()
+	if current_mode == GameMode.SINGLEPLAYER_PRACTICE:
+		var drawn := 1 + (randi() % 50)
+		_apply_offline_station(drawn, true)
+		lapak_lottery_drawn.emit(drawn)
+		return
+	if current_mode == GameMode.ONLINE_MULTIPLAYER:
+		NetworkManager.send_message("STATION_ACTION", {
+			"action": "draw",
+			"station_id": 0,
+		})
+
+
+func request_set_time_of_day(mode: String = "") -> void:
+	var next_tod := mode
+	if next_tod.is_empty():
+		var cur := String(pond_conditions.get("time_of_day", "day"))
+		next_tod = "dusk" if cur == "day" else ("night" if cur == "dusk" else "day")
+	if current_mode == GameMode.ONLINE_MULTIPLAYER:
+		NetworkManager.send_message("STATION_ACTION", {
+			"action": "set_time",
+			"time_of_day": next_tod,
+		})
+	else:
+		pond_conditions["time_of_day"] = next_tod
+		pond_conditions["time_label"] = "Malam Galatama (Starlight)" if next_tod == "night" else ("Sore Senja" if next_tod == "dusk" else "Siang Galatama")
+		pond_conditions["temperature_c"] = 24.5 if next_tod == "night" else (27.2 if next_tod == "dusk" else 30.2)
+		_push_atmosphere_to_arena()
+		pond_atmosphere_updated.emit(pond_conditions, pond_surface_clues, room_aroma_saturation)
+
+
+func sync_starlight_for_time_of_day(enabled: bool) -> void:
+	if _local_player != null and _local_player.get("_fishing_rig") != null:
+		_local_player._fishing_rig.set_starlight_active(enabled)
+	for pid in _remote_players.keys():
+		var rp = _remote_players[pid]
+		if rp != null and rp.get("_fishing_rig") != null:
+			rp._fishing_rig.set_starlight_active(enabled)
+
+
+func set_remote_nameplates_visible(vis: bool) -> void:
+	for pid in _remote_players.keys():
+		var rp = _remote_players[pid]
+		if rp != null and rp.get("_name_label") != null:
+			rp._name_label.visible = vis
+
+
 func find_nearest_free_station(world_pos: Vector3, max_dist: float = 4.2) -> int:
 	var best_id := 0
 	var best_d := max_dist
@@ -259,7 +378,10 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _envelope: Dictionary
 					float(payload.get("tension", 0.3)),
 					float(payload.get("rod_angle", 48.0)),
 					true,
-					bool(payload.get("can_land", false))
+					bool(payload.get("can_land", false)),
+					float(payload.get("line_out_speed_mps", payload.get("line_out_speed", 0.0))),
+					float(payload.get("fish_pull_dir", 0.0)),
+					float(payload.get("headshake_pulse", 0.0))
 				)
 				if _arena_node != null and _arena_node.get("fish_visuals") != null:
 					_arena_node.fish_visuals.update_active_fight_fish(
@@ -267,10 +389,14 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _envelope: Dictionary
 						_local_player.global_position,
 						String(payload.get("size_tier", "medium")),
 						String(payload.get("hook_location", "mouth")),
-						dist_m
+						dist_m,
+						_active_fight_fish_family,
+						bool(payload.get("has_jackpot_ribbon", false))
 					)
 		"FIGHT_EVENT":
 			_handle_fight_event(payload)
+		"POND_ATMOSPHERE":
+			_handle_pond_atmosphere(payload)
 		"LANDING_RESULT":
 			_handle_landing_result(payload)
 
@@ -287,7 +413,7 @@ func _handle_room_joined(payload: Dictionary) -> void:
 
 	var resume_tok := String(payload.get("resume_token", ""))
 	if not resume_tok.is_empty():
-		NetworkManager.set_resume_token(resume_tok)
+		NetworkManager.set_resume_token(resume_tok, current_room_id)
 
 	var spawn: Dictionary = payload.get("spawn", {})
 	var spawn_pos := Vector3(
@@ -308,14 +434,16 @@ func _handle_room_snapshot(payload: Dictionary) -> void:
 	if typeof(payload.get("rules")) == TYPE_DICTIONARY:
 		active_pond_rules = payload["rules"]
 		pond_rules_updated.emit(active_pond_rules, all_pond_rules)
+	if typeof(payload.get("pond_records")) == TYPE_ARRAY:
+		pond_records = payload["pond_records"]
+		pond_records_updated.emit(pond_records)
 	if typeof(payload.get("conditions")) == TYPE_DICTIONARY:
 		pond_conditions = payload["conditions"]
-		if _arena_node != null and _arena_node.has_method("update_pond_wind"):
-			_arena_node.update_pond_wind(
-				Vector2(float(pond_conditions.get("wind_dir_x", 0.85)), float(pond_conditions.get("wind_dir_z", 0.35))),
-				float(pond_conditions.get("wind_speed_mps", 1.8)),
-				float(pond_conditions.get("turbidity", 0.36))
-			)
+		if typeof(payload.get("surface_clues")) == TYPE_ARRAY:
+			pond_surface_clues = payload["surface_clues"]
+		room_aroma_saturation = float(payload.get("aroma_saturation", room_aroma_saturation))
+		_push_atmosphere_to_arena()
+		pond_atmosphere_updated.emit(pond_conditions, pond_surface_clues, room_aroma_saturation)
 	station_owners.clear()
 	var raw_stations: Dictionary = payload.get("stations", {})
 	for k in raw_stations.keys():
@@ -352,6 +480,32 @@ func _handle_room_snapshot(payload: Dictionary) -> void:
 	room_snapshot_applied.emit(room_summary, players_arr.size())
 
 
+func _handle_pond_atmosphere(payload: Dictionary) -> void:
+	if typeof(payload.get("pond_records")) == TYPE_ARRAY:
+		pond_records = payload["pond_records"]
+		pond_records_updated.emit(pond_records)
+	if typeof(payload.get("conditions")) == TYPE_DICTIONARY:
+		pond_conditions = payload["conditions"]
+	if typeof(payload.get("surface_clues")) == TYPE_ARRAY:
+		pond_surface_clues = payload["surface_clues"]
+	room_aroma_saturation = float(payload.get("aroma_saturation", room_aroma_saturation))
+	_push_atmosphere_to_arena()
+	pond_atmosphere_updated.emit(pond_conditions, pond_surface_clues, room_aroma_saturation)
+
+
+func _push_atmosphere_to_arena() -> void:
+	if _arena_node == null:
+		return
+	if _arena_node.has_method("update_pond_wind"):
+		_arena_node.update_pond_wind(
+			Vector2(float(pond_conditions.get("wind_dir_x", 0.85)), float(pond_conditions.get("wind_dir_z", 0.35))),
+			float(pond_conditions.get("wind_speed_mps", 1.8)),
+			float(pond_conditions.get("turbidity", 0.36))
+		)
+	if _arena_node.has_method("apply_pond_atmosphere"):
+		_arena_node.apply_pond_atmosphere(pond_conditions, pond_surface_clues)
+
+
 func _handle_player_joined(payload: Dictionary) -> void:
 	var snap: Dictionary = payload.get("player", {})
 	var pid := String(snap.get("player_id", ""))
@@ -376,18 +530,29 @@ func _handle_cast_accepted(payload: Dictionary) -> void:
 	var flight_ms := int(payload.get("flight_ms", 650))
 	if bool(payload.get("reconnected", false)):
 		flight_ms = 0
+	var rig_t := String(payload.get("rig_type", "float"))
 	if pid == AuthenticationManager.player_id and _local_player != null:
 		_local_player.set_cast_stance(bool(payload.get("standing_cast", _local_player.is_standing_cast())))
-		_local_player.on_cast_accepted(bpos, flight_ms, dist_m)
+		_local_player.on_cast_accepted(bpos, flight_ms, dist_m, rig_t)
 	elif _remote_players.has(pid):
-		_remote_players[pid].on_remote_cast(bpos, flight_ms, bool(payload.get("standing_cast", false)))
+		_remote_players[pid].on_remote_cast(bpos, flight_ms, bool(payload.get("standing_cast", false)), rig_t)
 
 
 func _handle_hook_result(payload: Dictionary) -> void:
 	var pid := String(payload.get("player_id", ""))
 	var hooked := bool(payload.get("hooked", false))
-	if pid == AuthenticationManager.player_id and _local_player != null and not hooked:
-		_local_player.on_line_cleared("bite_missed")
+	if pid == AuthenticationManager.player_id:
+		if hooked:
+			var sp_id := String(payload.get("species_id", ""))
+			var fam := String(payload.get("fish_family", ""))
+			if not sp_id.is_empty():
+				_active_fight_fish_family = sp_id
+			elif not fam.is_empty():
+				_active_fight_fish_family = fam
+			else:
+				_active_fight_fish_family = "carp" if current_pond_id in ["pond_subang", "pond_cikole"] else "catfish"
+		elif _local_player != null:
+			_local_player.on_line_cleared("bite_missed")
 	elif _remote_players.has(pid):
 		_remote_players[pid].on_remote_fight_event("hooked" if hooked else "bite_missed")
 
@@ -469,6 +634,8 @@ func _handle_station_updated(payload: Dictionary) -> void:
 		local_station_id = st_id
 		if _local_player != null:
 			_local_player.apply_station_state(st_id, pos, yaw)
+		if bool(payload.get("drawn_randomly", false)) and st_id > 0:
+			lapak_lottery_drawn.emit(st_id)
 	elif _remote_players.has(pid):
 		_remote_players[pid].apply_station_update(st_id, pos, yaw)
 
@@ -553,3 +720,14 @@ func _on_room_created(_result: int, code: int, _headers: PackedStringArray, body
 	var d: Dictionary = parsed
 	if code == 201 and typeof(d.get("room")) == TYPE_DICTIONARY:
 		room_created.emit(d["room"])
+
+
+func _on_records_fetched(_result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	if code != 200:
+		return
+	var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
+	if typeof(parsed) == TYPE_DICTIONARY:
+		var d: Dictionary = parsed
+		if typeof(d.get("records")) == TYPE_ARRAY:
+			pond_records = d["records"]
+			pond_records_updated.emit(pond_records)

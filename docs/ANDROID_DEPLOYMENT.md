@@ -36,8 +36,8 @@
   - `REDIS_URL` — Managed Redis 7 URL for presence locks, room registry, and HTTP rate limits.
   - `JWT_SECRET` — Cryptographically random 32+ byte secret.
   - `GOOGLE_OAUTH_CLIENT_ID` — Android/Web OAuth 2.0 Client ID for token audience (`aud`) enforcement.
-  - `ADMOB_SSV_SECRET` — Server-side AdMob verification key.
-  - Leave `BILLING_SANDBOX_SECRET` **unset** in production and inject the Google Play AndroidPublisher OAuth2 `ReceiptVerifier`.
+  - `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` & `GOOGLE_PLAY_PACKAGE_NAME` (`id.galatama.online`) — Enables live OAuth2 RS256 Google Play `androidpublisher` v3 purchase verification (`GooglePlayAndroidPublisherVerifier`). Leave `BILLING_SANDBOX_SECRET` unset in production.
+  - `ADMOB_SSV_PUBLIC_KEY_PEM` — Official Google AdMob ECDSA P-256 public key PEM for cryptographic Server-Side Verification of rewarded ad callbacks (`ADMOB_SSV_SECRET` remains optional for staging HMAC tests).
 - **TLS / WSS Reverse Proxy**:
   - Terminate TLS 1.3 at Cloudflare / Nginx / Envoy and proxy `/ws` with `Connection: Upgrade`, `Upgrade: websocket`, and `proxy_read_timeout 120s` (server heartbeat `PingTickerInterval` is `20s` and `PongReadTimeout` is `45s`).
 - **Observability & Graceful Drain**:

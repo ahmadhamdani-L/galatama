@@ -19,13 +19,30 @@ const LOOPING_ANIMS := {
 	"fish_fight": true,
 	"reeling": true,
 	"rod_bending_heavy": true,
+	"rod_pump_lift": true,
+	"line_pay_out": true,
 	"catch_celebration": true,
 }
 
 const ReelGrip := preload("res://scripts/player/ReelGrip.gd")
 var reel_grip := ReelGrip.new()
 var crank_bone := -1
+var rotor_bone := -1
+var spool_bone := -1
+var crank_rest := Quaternion.IDENTITY
+var rotor_rest := Quaternion.IDENTITY
+var spool_rest := Quaternion.IDENTITY
+var spool_rest_pos := Vector3.ZERO
 var crank_phase := 0.0
+var rotor_phase := 0.0
+var spool_phase := 0.0
+var _line_out_speed_mps := 0.0
+var _fish_pull_dir := 0.0
+var _headshake_impulse := 0.0
+var _bend_velocity := 0.0
+var _lateral_bend := 0.0
+var _lateral_vel := 0.0
+var _headshake_phase := 0.0
 
 var standing_cast := false
 
@@ -76,6 +93,16 @@ func _ready() -> void:
 	_cap_mesh = _humanoid_root.get_node_or_null("AnglerRig/Skeleton3D/HatCapMesh") as Node3D
 	_caping_mesh = _humanoid_root.get_node_or_null("AnglerRig/Skeleton3D/HatCapingMesh") as Node3D
 
+	for part in [_body_mesh,_cap_mesh]:
+		if part is MeshInstance3D:
+			for index in part.mesh.get_surface_count():
+				var base = part.mesh.surface_get_material(index)
+				if base is StandardMaterial3D and base.resource_name in ["Mat_Skin","Mat_Hair","Mat_Cap"]:
+					var detail := ShaderMaterial.new()
+					detail.shader = preload("res://shaders/angler_surface.gdshader")
+					detail.set_shader_parameter("pigment",base.albedo_color)
+					detail.set_shader_parameter("surface_kind",["Mat_Skin","Mat_Hair","Mat_Cap"].find(base.resource_name))
+					part.set_surface_override_material(index,detail)
 	_configure_animation_loops()
 	_attach_equipment_to_hands()
 	play_blended("idle_standing")
@@ -112,7 +139,18 @@ func _attach_equipment_to_hands() -> void:
 	_rod_tip_marker = Marker3D.new()
 	_rod_tip_marker.position = Vector3(0.0, 0.0, 2.13)
 	_rod_instance.add_child(_rod_tip_marker)
-	crank_bone = _rod_skeleton.find_bone("ReelCrank")
+	if _rod_skeleton != null:
+		crank_bone = _rod_skeleton.find_bone("ReelCrank")
+		rotor_bone = _rod_skeleton.find_bone("ReelRotor")
+		spool_bone = _rod_skeleton.find_bone("ReelSpool")
+		if crank_bone >= 0:
+			crank_rest = _rod_skeleton.get_bone_rest(crank_bone).basis.get_rotation_quaternion()
+		if rotor_bone >= 0:
+			rotor_rest = _rod_skeleton.get_bone_rest(rotor_bone).basis.get_rotation_quaternion()
+		if spool_bone >= 0:
+			var sp_rest := _rod_skeleton.get_bone_rest(spool_bone)
+			spool_rest = sp_rest.basis.get_rotation_quaternion()
+			spool_rest_pos = sp_rest.origin
 	reel_grip.influence = 0.0
 	reel_grip.rod_transform = _rod_instance.transform
 	_skeleton.add_child(reel_grip)
@@ -128,14 +166,52 @@ func _attach_equipment_to_hands() -> void:
 	_left_hand_attach.add_child(_hand_net_instance)
 
 
-func apply_appearance(skin_id: String, hat_id: String, is_remote: bool = false) -> void:
-	# Local angler wears the sleek Black & Crimson-Red Tournament Jersey (matching reference image!);
-	# remote competitors wear distinct Navy-Blue / Gold tournament jerseys so peers stand out naturally.
-	var shirt_col := Color(0.11, 0.12, 0.15) if not is_remote else Color(0.14, 0.24, 0.44)
-	var accent_col := Color(0.84, 0.14, 0.15) if not is_remote else Color(0.92, 0.72, 0.18)
+const REMOTE_CLUB_PALETTES := [
+	[Color(0.13, 0.25, 0.48), Color(0.95, 0.74, 0.18), Color(0.14, 0.16, 0.20), Color(0.08, 0.12, 0.24)], # Navy & Gold
+	[Color(0.11, 0.34, 0.24), Color(0.92, 0.86, 0.62), Color(0.24, 0.23, 0.19), Color(0.09, 0.20, 0.15)], # Subang Emerald & Khaki
+	[Color(0.42, 0.11, 0.14), Color(0.92, 0.92, 0.94), Color(0.15, 0.15, 0.17), Color(0.24, 0.08, 0.10)], # Bekasi Maroon & Silver
+	[Color(0.15, 0.28, 0.34), Color(0.24, 0.82, 0.88), Color(0.18, 0.21, 0.26), Color(0.10, 0.18, 0.22)], # Bogor Teal & Cyan
+	[Color(0.46, 0.30, 0.11), Color(0.96, 0.80, 0.28), Color(0.20, 0.18, 0.15), Color(0.26, 0.18, 0.08)], # Cikole Batik Amber
+	[Color(0.18, 0.19, 0.24), Color(0.96, 0.46, 0.14), Color(0.26, 0.28, 0.24), Color(0.12, 0.13, 0.16)], # Jakarta Charcoal & Orange
+]
+
+const SKIN_TONES := [
+	Color(0.56, 0.32, 0.19),
+	Color(0.48, 0.25, 0.14),
+	Color(0.62, 0.38, 0.24),
+	Color(0.43, 0.22, 0.12),
+]
+
+func apply_appearance(skin_id: String, hat_id: String, is_remote: bool = false, variant_key: String = "") -> void:
+	var hash_v: int = absi(variant_key.hash()) if not variant_key.is_empty() else 0
+	var shirt_col := Color(0.11, 0.12, 0.15)
+	var accent_col := Color(0.84, 0.14, 0.15)
+	var pants_col := Color(0.13, 0.14, 0.17)
+	var cap_col := Color(0.03, 0.04, 0.06)
+	var skin_col := Color(0.52, 0.28, 0.16)
+
+	if is_remote:
+		var pal: Array = REMOTE_CLUB_PALETTES[hash_v % REMOTE_CLUB_PALETTES.size()]
+		shirt_col = pal[0]
+		accent_col = pal[1]
+		pants_col = pal[2]
+		cap_col = pal[3]
+		skin_col = SKIN_TONES[hash_v % SKIN_TONES.size()]
+		# Subtle natural human build variation across pond stations!
+		var build_w: float = 0.96 + float(hash_v % 5) * 0.02
+		var build_h: float = 0.97 + float((hash_v / 5) % 4) * 0.02
+		if _humanoid_root != null:
+			_humanoid_root.scale = Vector3(build_w, build_h, build_w)
+
 	if skin_id == "angler_batik_gold":
 		shirt_col = Color(0.62, 0.40, 0.10)
 		accent_col = Color(0.98, 0.86, 0.32)
+	elif skin_id == "angler_emerald_subang":
+		shirt_col = Color(0.11, 0.36, 0.24)
+		accent_col = Color(0.95, 0.86, 0.45)
+	elif skin_id == "angler_navy_pro":
+		shirt_col = Color(0.12, 0.24, 0.46)
+		accent_col = Color(0.96, 0.76, 0.20)
 
 	if _body_mesh != null and _body_mesh.mesh != null:
 		for s in range(_body_mesh.mesh.get_surface_count()):
@@ -143,24 +219,54 @@ func apply_appearance(skin_id: String, hat_id: String, is_remote: bool = false) 
 			if base_mat == null:
 				continue
 			if base_mat.resource_name == "Mat_IndonesianJersey" and base_mat is StandardMaterial3D:
-				var jersey := base_mat.duplicate() as StandardMaterial3D
-				jersey.normal_enabled = true
-				jersey.normal_texture = preload("res://assets/jersey_folds.png")
-				jersey.normal_scale = 0.58
-				jersey.roughness = 0.86
-				_body_mesh.set_surface_override_material(s, jersey)
+				var j_sh := ShaderMaterial.new()
+				j_sh.shader = preload("res://shaders/angler_surface.gdshader")
+				j_sh.set_shader_parameter("surface_kind", 3)
+				j_sh.set_shader_parameter("use_albedo_tex", true)
+				j_sh.set_shader_parameter("albedo_tex", (base_mat as StandardMaterial3D).albedo_texture)
+				j_sh.set_shader_parameter("use_fold_normal", true)
+				j_sh.set_shader_parameter("fold_normal", preload("res://assets/jersey_folds.png"))
+				j_sh.set_shader_parameter("pigment", shirt_col.lightened(0.28) if (is_remote or skin_id != "angler_jacket_blue") else Color(1.0, 1.0, 1.0))
+				j_sh.set_shader_parameter("tint_mix", 0.56 if is_remote else (0.48 if skin_id != "angler_jacket_blue" else 0.0))
+				_body_mesh.set_surface_override_material(s, j_sh)
+			elif base_mat.resource_name.begins_with("Mat_Skin"):
+				var skin_sh := ShaderMaterial.new()
+				skin_sh.shader = preload("res://shaders/angler_surface.gdshader")
+				skin_sh.set_shader_parameter("pigment", skin_col)
+				skin_sh.set_shader_parameter("surface_kind", 0)
+				_body_mesh.set_surface_override_material(s, skin_sh)
 			elif base_mat.resource_name.begins_with("Mat_ShirtPrimary"):
-				var m := StandardMaterial3D.new()
-				m.albedo_color = shirt_col
-				m.roughness = 0.68
-				_body_mesh.set_surface_override_material(s, m)
+				var m_sh := ShaderMaterial.new()
+				m_sh.shader = preload("res://shaders/angler_surface.gdshader")
+				m_sh.set_shader_parameter("surface_kind", 3)
+				m_sh.set_shader_parameter("pigment", shirt_col)
+				m_sh.set_shader_parameter("use_fold_normal", true)
+				m_sh.set_shader_parameter("fold_normal", preload("res://assets/jersey_folds.png"))
+				_body_mesh.set_surface_override_material(s, m_sh)
 			elif base_mat.resource_name.begins_with("Mat_ShirtAccent"):
 				var ma := StandardMaterial3D.new()
 				ma.albedo_color = accent_col
-				ma.roughness = 0.52
+				ma.roughness = 0.50
 				_body_mesh.set_surface_override_material(s, ma)
+			elif base_mat.resource_name.begins_with("Mat_Pants"):
+				var mp := StandardMaterial3D.new()
+				mp.albedo_color = pants_col
+				mp.roughness = 0.78
+				_body_mesh.set_surface_override_material(s, mp)
 
-	var use_caping := (hat_id == "caping_sunda")
+	if _cap_mesh is MeshInstance3D:
+		var cmi := _cap_mesh as MeshInstance3D
+		if cmi.mesh != null:
+			var mc := ShaderMaterial.new()
+			mc.shader = preload("res://shaders/angler_surface.gdshader")
+			mc.set_shader_parameter("pigment", cap_col)
+			mc.set_shader_parameter("surface_kind", 2)
+			for s in range(cmi.mesh.get_surface_count()):
+				var bm := cmi.mesh.surface_get_material(s)
+				if bm != null and bm.resource_name.begins_with("Mat_Cap"):
+					cmi.set_surface_override_material(s, mc)
+
+	var use_caping := (hat_id == "caping_sunda") or (is_remote and not variant_key.is_empty() and (hash_v % 7 == 3))
 	if _caping_mesh != null:
 		_caping_mesh.visible = use_caping
 	if _cap_mesh != null:
@@ -176,15 +282,20 @@ var _net_catch: Node3D
 
 func show_net_catch(species: String) -> void:
 	set_landing_net_visible(false)
-	var model := preload("res://assets/models/lele_galatama.glb") if "lele" in species or "patin" in species else preload("res://assets/models/ikan_mas_galatama.glb")
+	var fv_script := preload("res://scripts/fishing/FishVisualController.gd")
+	var skey: String = fv_script.resolve_species_key(species)
+	var model: PackedScene = fv_script.scene_for_species(skey)
 	_net_catch = model.instantiate() as Node3D
+	fv_script.apply_lifelike_wet_shader(_net_catch, skey)
 	_net_catch.position = Vector3(0.0, -0.026, 1.51)
-	_net_catch.scale = Vector3.ONE * 0.54
+	_net_catch.scale = Vector3.ONE * 0.58
 	_hand_net_instance.add_child(_net_catch)
 	_hand_net_instance.show()
 	var clips := _net_catch.get_node_or_null("AnimationPlayer") as AnimationPlayer
-	if clips and clips.has_animation("weigh_present"):
-		clips.play("weigh_present")
+	if clips:
+		var cname := "net_scoop_thrash" if clips.has_animation("net_scoop_thrash") else "weigh_present"
+		if clips.has_animation(cname):
+			clips.play(cname)
 
 
 func set_landing_net_visible(vis: bool) -> void:
@@ -196,7 +307,13 @@ func set_landing_net_visible(vis: bool) -> void:
 
 
 func set_rod_bend(bend_factor: float) -> void:
-	_target_bend = clampf(bend_factor, -0.55, 1.15)
+	_target_bend = clampf(bend_factor, -0.55, 1.18)
+
+
+func set_fight_physics(line_out_mps: float, pull_dir: float, headshake: float = 0.0) -> void:
+	_line_out_speed_mps = maxf(0.0, line_out_mps)
+	_fish_pull_dir = clampf(pull_dir, -1.0, 1.0)
+	_headshake_impulse = clampf(headshake, 0.0, 1.0)
 
 
 func get_rod_tip_world_position() -> Vector3:
@@ -261,28 +378,60 @@ func _process(delta: float) -> void:
 			_current_anim = ""
 			play_blended(next_a, 0.24)
 
-	if crank_bone >= 0:
-		if _current_anim in ["reeling", "retrieve_line"]:
-			crank_phase = fmod(crank_phase + delta * TAU * 1.4, TAU)
-		_rod_skeleton.set_bone_pose_rotation(crank_bone, Quaternion(Vector3.UP, crank_phase))
+	if _rod_skeleton != null and crank_bone >= 0:
+		var is_reeling_anim := _current_anim in ["reeling", "retrieve_line"]
+		if is_reeling_anim:
+			crank_phase = fmod(crank_phase + delta * TAU * 1.45, TAU)
+			# Authentic 5.2:1 spinning reel gear ratio: rotor spins ~3.8x faster than handle!
+			rotor_phase = fmod(rotor_phase + delta * TAU * 5.2, TAU)
+		_rod_skeleton.set_bone_pose_rotation(crank_bone, crank_rest * Quaternion(Vector3.UP, crank_phase))
+		if rotor_bone >= 0:
+			_rod_skeleton.set_bone_pose_rotation(rotor_bone, rotor_rest * Quaternion(Vector3.UP, rotor_phase))
+		if spool_bone >= 0:
+			# Spool oscillates smoothly fore-and-aft when laying line on retrieve, AND spins backward rapidly when drag peels line out!
+			if _line_out_speed_mps > 0.10:
+				spool_phase = fmod(spool_phase - delta * TAU * (1.8 + _line_out_speed_mps * 2.4), TAU)
+			elif is_reeling_anim:
+				spool_phase = fmod(spool_phase + delta * 0.25, TAU)
+			_rod_skeleton.set_bone_pose_rotation(spool_bone, spool_rest * Quaternion(Vector3.UP, spool_phase))
+			var osc_offset := sin(crank_phase * 0.65) * 0.0095 if is_reeling_anim else 0.0
+			_rod_skeleton.set_bone_pose_position(spool_bone, spool_rest_pos + Vector3(0.0, 0.0, osc_offset))
+
 		var axle := Vector3(0.022, -0.075, -0.005)
 		var offset := Vector3(0.048, -0.025, -0.010)
-		reel_grip.knob = axle + offset.rotated(Vector3.RIGHT, crank_phase)
-		var holding := _rod_instance.visible and _current_anim in ["rod_holding", "waiting_bite", "bobber_observation", "casting_prepare", "casting_release", "hook_setting", "fish_fight", "rod_bending_heavy", "reeling", "retrieve_line"]
-		reel_grip.influence = move_toward(reel_grip.influence, float(holding), delta * 7.0)
-		reel_grip.active = reel_grip.influence > 0
+		var gripping_foregrip := _current_anim in ["rod_pump_lift", "rod_bending_heavy", "hook_setting", "casting_prepare", "casting_release"]
+		reel_grip.knob = Vector3(0.0, 0.0, -0.185) if gripping_foregrip else (axle + offset.rotated(Vector3.RIGHT, crank_phase))
+		var holding := _rod_instance.visible and _current_anim in ["rod_holding", "waiting_bite", "bobber_observation", "casting_prepare", "casting_release", "hook_setting", "fish_fight", "rod_bending_heavy", "rod_pump_lift", "line_pay_out", "reeling", "retrieve_line"]
+		reel_grip.influence = move_toward(reel_grip.influence, float(holding), delta * 7.5)
+		reel_grip.active = reel_grip.influence > 0.0
 
-	# Smoothly interpolate parabolic 5-bone rod flex
-	_current_bend = lerpf(_current_bend, _target_bend, minf(1.0, delta * 12.0))
+	# Physics-driven damped spring-mass parabolic 5-bone rod flex + lateral pull sway + fish headshake harmonics!
+	var dt := minf(delta, 0.05)
+	_headshake_phase += dt * (18.0 + _headshake_impulse * 14.0)
+	var headshake_kick := sin(_headshake_phase) * _headshake_impulse * 0.095 if _target_bend > 0.20 else 0.0
+	var spring_k := 135.0
+	var damping := 16.5
+	var accel := (_target_bend + headshake_kick - _current_bend) * spring_k - _bend_velocity * damping
+	_bend_velocity += accel * dt
+	_current_bend = clampf(_current_bend + _bend_velocity * dt, -0.62, 1.28)
+
+	var target_lat := _fish_pull_dir * clampf(_current_bend, 0.0, 1.0) * 0.55 if _target_bend > 0.15 else 0.0
+	var lat_accel := (target_lat - _lateral_bend) * 90.0 - _lateral_vel * 14.0
+	_lateral_vel += lat_accel * dt
+	_lateral_bend = clampf(_lateral_bend + _lateral_vel * dt, -0.65, 0.65)
+	_headshake_impulse = move_toward(_headshake_impulse, 0.0, dt * 1.4)
+	_line_out_speed_mps = move_toward(_line_out_speed_mps, 0.0, dt * 2.5)
+
 	if _rod_skeleton != null:
 		var seg_weights := [
-			["RodSeg1", 5.5],
-			["RodSeg2", 10.5],
-			["RodSeg3", 15.5],
-			["RodTip", 19.5],
+			["RodSeg1", 5.8, 3.0],
+			["RodSeg2", 11.0, 6.5],
+			["RodSeg3", 16.2, 10.5],
+			["RodTip", 20.5, 14.0],
 		]
 		for pair in seg_weights:
 			var bidx := _rod_skeleton.find_bone(pair[0])
 			if bidx >= 0:
 				var pitch_rad := deg_to_rad(-float(pair[1]) * _current_bend)
-				_rod_skeleton.set_bone_pose_rotation(bidx, Quaternion.from_euler(Vector3(pitch_rad, 0.0, 0.0)))
+				var yaw_rad := deg_to_rad(float(pair[2]) * _lateral_bend)
+				_rod_skeleton.set_bone_pose_rotation(bidx, Quaternion.from_euler(Vector3(pitch_rad, 0.0, yaw_rad)))

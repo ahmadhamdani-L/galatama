@@ -19,6 +19,8 @@ config/features=PackedStringArray("4.3", "Mobile")
 
 [autoload]
 
+AudioManager="*res://scripts/audio/AudioManager.gd"
+HapticManager="*res://scripts/audio/HapticManager.gd"
 NetworkManager="*res://scripts/network/NetworkManager.gd"
 AuthenticationManager="*res://scripts/auth/AuthenticationManager.gd"
 EconomyController="*res://scripts/economy/EconomyController.gd"

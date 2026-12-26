@@ -13,12 +13,19 @@ var current_distance_m: float = 15.0
 var current_drag: float = 0.50
 var current_rod_angle: float = 48.0
 var current_reel_rate: float = 0.0
+var current_phase: String = "pump_and_reel"
+var current_line_out_speed: float = 0.0
+var current_rod_load_ratio: float = 0.3
+var current_headshake: float = 0.0
+var current_fish_pull_dir: float = 0.0
+var current_tackle_hint: String = ""
 var can_land: bool = false
 var is_fighting: bool = false
 
 var _send_accum: float = 0.0
 var _last_sent_reel: float = -1.0
 var _last_sent_angle: float = -1.0
+var _last_sent_drag: float = -1.0
 
 
 func _ready() -> void:
@@ -31,17 +38,31 @@ func set_local_fight_controls(reel_rate: float, rod_angle_deg: float) -> void:
 
 
 func adjust_drag(delta_drag: float) -> void:
-	current_drag = clampf(current_drag + delta_drag, 0.12, 0.95)
+	set_drag(current_drag + delta_drag)
+
+
+func set_drag(new_drag: float) -> void:
+	current_drag = clampf(new_drag, 0.12, 0.95)
 	if is_fighting and RoomManager.current_mode == RoomManager.GameMode.ONLINE_MULTIPLAYER:
-		NetworkManager.send_message("DRAG_UPDATE", {
-			"encounter_id": active_encounter_id,
-			"drag": snappedf(current_drag, 0.01),
-		})
+		if absf(current_drag - _last_sent_drag) >= 0.025:
+			_last_sent_drag = current_drag
+			NetworkManager.send_message("DRAG_UPDATE", {
+				"encounter_id": active_encounter_id,
+				"drag": snappedf(current_drag, 0.01),
+			})
 
 
 func _process(delta: float) -> void:
 	if not is_fighting or RoomManager.current_mode != RoomManager.GameMode.ONLINE_MULTIPLAYER:
 		return
+	HapticManager.update_fight_haptics(
+		delta,
+		true,
+		current_tension,
+		current_line_out_speed,
+		current_headshake,
+		current_rod_load_ratio
+	)
 	_send_accum += delta
 	if _send_accum >= REEL_SEND_INTERVAL_SEC:
 		_send_accum = 0.0
@@ -69,6 +90,12 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _env: Dictionary) -> 
 			current_stamina_ratio = float(payload.get("stamina_ratio", current_stamina_ratio))
 			current_distance_m = float(payload.get("distance_m", current_distance_m))
 			current_drag = float(payload.get("drag", current_drag))
+			current_phase = String(payload.get("phase", current_phase))
+			current_line_out_speed = float(payload.get("line_out_speed_mps", 0.0))
+			current_rod_load_ratio = float(payload.get("rod_load_ratio", current_rod_load_ratio))
+			current_headshake = float(payload.get("headshake_pulse", 0.0))
+			current_fish_pull_dir = float(payload.get("fish_pull_dir", 0.0))
+			current_tackle_hint = String(payload.get("tackle_hint", ""))
 			can_land = bool(payload.get("can_land", false))
 			fight_state_updated.emit(payload)
 		"FIGHT_EVENT":
@@ -76,8 +103,12 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _env: Dictionary) -> 
 			if String(payload.get("player_id", "")) == AuthenticationManager.player_id and ev in ["line_snapped", "fish_escaped", "bite_missed", "line_retrieved"]:
 				is_fighting = false
 				can_land = false
+				current_line_out_speed = 0.0
+				HapticManager.update_fight_haptics(0.0, false, 0.0, 0.0, 0.0, 0.0)
 			fight_event_triggered.emit(ev, payload)
 		"LANDING_RESULT":
 			if String(payload.get("player_id", "")) == AuthenticationManager.player_id:
 				is_fighting = false
 				can_land = false
+				current_line_out_speed = 0.0
+				HapticManager.update_fight_haptics(0.0, false, 0.0, 0.0, 0.0, 0.0)
