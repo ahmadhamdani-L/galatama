@@ -1,0 +1,32 @@
+[gd_scene load_steps=8 format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/pond/PondArena.tscn" id="1_pond"]
+[ext_resource type="PackedScene" path="res://scenes/ui/MultiplayerHUD.tscn" id="2_hud"]
+[ext_resource type="Script" path="res://scripts/fishing/FishingController.gd" id="3_fish"]
+[ext_resource type="Script" path="res://scripts/fishing/FightController.gd" id="4_fight"]
+[ext_resource type="Script" path="res://scripts/tournament/TournamentController.gd" id="5_tourney"]
+[ext_resource type="Script" path="res://scripts/leaderboard/LeaderboardController.gd" id="6_lb"]
+[ext_resource type="Script" path="res://scripts/social/ChatController.gd" id="7_chat"]
+
+[node name="Main" type="Node"]
+
+[node name="PondArena" parent="." instance=ExtResource("1_pond")]
+
+[node name="MultiplayerHUD" parent="." instance=ExtResource("2_hud")]
+
+[node name="GameplayControllers" type="Node" parent="."]
+
+[node name="FishingController" type="Node" parent="GameplayControllers"]
+script = ExtResource("3_fish")
+
+[node name="FightController" type="Node" parent="GameplayControllers"]
+script = ExtResource("4_fight")
+
+[node name="TournamentController" type="Node" parent="GameplayControllers"]
+script = ExtResource("5_tourney")
+
+[node name="LeaderboardController" type="Node" parent="GameplayControllers"]
+script = ExtResource("6_lb")
+
+[node name="ChatController" type="Node" parent="GameplayControllers"]
+script = ExtResource("7_chat")

@@ -1,0 +1,659 @@
+package database
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"math"
+	"sort"
+	"strings"
+	"time"
+)
+
+func (m *MemoryStore) seedStarterGearLocked(userID string, now time.Time) {
+	if m.ownedEquipment[userID] == nil {
+		m.ownedEquipment[userID] = make(map[string]*OwnedEquipment)
+	}
+	starters := []string{
+		"rod_bamboo_starter",
+		"reel_spin_1000",
+		"line_mono_6lb",
+		"hook_carbon_s6",
+		"skin_angler_jacket_blue",
+		"hat_cap_galatama",
+	}
+	for _, eqID := range starters {
+		m.ownedEquipment[userID][eqID] = &OwnedEquipment{
+			EquipmentID:       eqID,
+			UserID:            userID,
+			DurabilityCurrent: 100,
+			UpgradeLevel:      0,
+			AcquiredSource:    "starter",
+			AcquiredAt:        now,
+		}
+	}
+	if m.inventory[userID] == nil {
+		m.inventory[userID] = make(map[string]*InventoryStack)
+	}
+	m.inventory[userID]["prepared_bait:bait_pelet_standar"] = &InventoryStack{
+		UserID:    userID,
+		ItemType:  "prepared_bait",
+		ItemID:    "bait_pelet_standar",
+		Quantity:  25,
+		Affinity:  map[string]float64{"ikan_mas": 1.05, "lele_master": 1.08},
+		UpdatedAt: now,
+	}
+	// Seed starter raw Galatama bait ingredients so anglers can mix & test recipes right away in Scene A
+	for _, ingID := range []string{"ing_pelet_halus", "ing_tepung_pengikat", "ing_essen_lele", "ing_jagung_manis", "ing_vanili_wangi"} {
+		m.inventory[userID]["bait_ingredient:"+ingID] = &InventoryStack{
+			UserID:    userID,
+			ItemType:  "bait_ingredient",
+			ItemID:    ingID,
+			Quantity:  4,
+			UpdatedAt: now,
+		}
+	}
+}
+
+func (m *MemoryStore) ListEquipmentCatalog(_ context.Context) ([]EquipmentItem, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]EquipmentItem, 0, len(m.equipmentCatalog))
+	for _, it := range m.equipmentCatalog {
+		out = append(out, it)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
+func (m *MemoryStore) ListOwnedEquipment(_ context.Context, userID string) ([]OwnedEquipment, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	owned := m.ownedEquipment[userID]
+	out := make([]OwnedEquipment, 0, len(owned))
+	for _, it := range owned {
+		out = append(out, *it)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].EquipmentID < out[j].EquipmentID })
+	return out, nil
+}
+
+func (m *MemoryStore) GrantEquipmentOwnership(_ context.Context, userID, equipmentID, source string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	eq, ok := m.equipmentCatalog[equipmentID]
+	if !ok {
+		return ErrNotFound
+	}
+	if m.ownedEquipment[userID] == nil {
+		m.ownedEquipment[userID] = make(map[string]*OwnedEquipment)
+	}
+	if _, exists := m.ownedEquipment[userID][equipmentID]; exists {
+		return ErrConflict
+	}
+	m.ownedEquipment[userID][equipmentID] = &OwnedEquipment{
+		EquipmentID:       equipmentID,
+		UserID:            userID,
+		DurabilityCurrent: eq.DurabilityMax,
+		UpgradeLevel:      0,
+		AcquiredSource:    source,
+		AcquiredAt:        time.Now().UTC(),
+	}
+	return nil
+}
+
+func (m *MemoryStore) EquipGearItem(_ context.Context, userID, equipmentID string) (*PlayerProfile, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.profiles[userID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	eq, ok := m.equipmentCatalog[equipmentID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	if m.ownedEquipment[userID] == nil || m.ownedEquipment[userID][equipmentID] == nil {
+		return nil, errors.New("equipment not owned by player")
+	}
+	switch eq.Category {
+	case "rod":
+		p.EquippedRodID = eq.ID
+	case "reel":
+		p.EquippedReelID = eq.ID
+	case "line":
+		p.EquippedLineID = eq.ID
+	case "hook":
+		p.EquippedHookID = eq.ID
+	case "cosmetic":
+		if eq.Stats["slot"] == "hat" {
+			p.HatCosmetic = eq.Stats["hat_id"]
+			if p.HatCosmetic == "" {
+				p.HatCosmetic = strings.TrimPrefix(eq.ID, "hat_")
+			}
+		} else {
+			p.CharacterSkin = eq.Stats["skin_id"]
+			if p.CharacterSkin == "" {
+				p.CharacterSkin = strings.TrimPrefix(eq.ID, "skin_")
+			}
+		}
+	default:
+		return nil, errors.New("unsupported equipment category")
+	}
+	p.UpdatedAt = time.Now().UTC()
+	return cloneProfile(p), nil
+}
+
+func (m *MemoryStore) ListBaitIngredients(_ context.Context) ([]BaitIngredient, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]BaitIngredient, 0, len(m.baitCatalog))
+	for _, b := range m.baitCatalog {
+		out = append(out, b)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
+func (m *MemoryStore) ListPlayerInventory(_ context.Context, userID string) ([]InventoryStack, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	inv := m.inventory[userID]
+	out := make([]InventoryStack, 0, len(inv))
+	for _, st := range inv {
+		if st.Quantity > 0 {
+			out = append(out, *st)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ItemID < out[j].ItemID })
+	return out, nil
+}
+
+func (m *MemoryStore) AdjustInventoryItem(_ context.Context, userID, itemType, itemID string, delta int, affinity map[string]float64) (*InventoryStack, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.inventory[userID] == nil {
+		m.inventory[userID] = make(map[string]*InventoryStack)
+	}
+	key := itemType + ":" + itemID
+	st, exists := m.inventory[userID][key]
+	if !exists {
+		if delta < 0 {
+			return nil, ErrInsufficientFunds
+		}
+		st = &InventoryStack{
+			UserID:   userID,
+			ItemType: itemType,
+			ItemID:   itemID,
+		}
+		m.inventory[userID][key] = st
+	}
+	if st.Quantity+delta < 0 {
+		return nil, ErrInsufficientFunds
+	}
+	st.Quantity += delta
+	if len(affinity) > 0 {
+		cpAff := make(map[string]float64, len(affinity))
+		for k, v := range affinity {
+			cpAff[k] = v
+		}
+		st.Affinity = cpAff
+	}
+	st.UpdatedAt = time.Now().UTC()
+	cp := *st
+	return &cp, nil
+}
+
+func (m *MemoryStore) SaveBaitRecipe(_ context.Context, rec BaitRecipe) (*BaitRecipe, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.recipes[rec.UserID] == nil {
+		m.recipes[rec.UserID] = make(map[string]*BaitRecipe)
+	}
+	if rec.ID == "" {
+		rec.ID = newRandomID("rcp_")
+	}
+	if rec.CreatedAt.IsZero() {
+		rec.CreatedAt = time.Now().UTC()
+	}
+	cp := rec
+	m.recipes[rec.UserID][rec.RecipeName] = &cp
+	return &cp, nil
+}
+
+func (m *MemoryStore) ListBaitRecipes(_ context.Context, userID string) ([]BaitRecipe, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	rmap := m.recipes[userID]
+	out := make([]BaitRecipe, 0, len(rmap))
+	for _, r := range rmap {
+		out = append(out, *r)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].RecipeName < out[j].RecipeName })
+	return out, nil
+}
+
+func (m *MemoryStore) EquipBait(_ context.Context, userID, baitItemID string) (*PlayerProfile, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.profiles[userID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	if baitItemID != "bait_pelet_standar" {
+		st := m.inventory[userID]["prepared_bait:"+baitItemID]
+		if st == nil || st.Quantity <= 0 {
+			return nil, errors.New("prepared bait not in inventory")
+		}
+	}
+	p.EquippedBaitID = baitItemID
+	p.UpdatedAt = time.Now().UTC()
+	return cloneProfile(p), nil
+}
+
+func (m *MemoryStore) SetVIPStatus(_ context.Context, userID string, tier int, expiresAt time.Time) (*PlayerProfile, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.profiles[userID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	p.VIPTier = tier
+	exp := expiresAt.UTC()
+	p.VIPExpiresAt = &exp
+	p.UpdatedAt = time.Now().UTC()
+	return cloneProfile(p), nil
+}
+
+func (m *MemoryStore) RecordFishingAttempt(_ context.Context, attempt FishingAttempt) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if attempt.CreatedAt.IsZero() {
+		attempt.CreatedAt = time.Now().UTC()
+	}
+	cp := attempt
+	m.attempts[attempt.EncounterID] = &cp
+	return nil
+}
+
+func (m *MemoryStore) RecordLandedCatch(_ context.Context, attempt FishingAttempt, catch CatchRecord, rewardIdempKey string) (*CatchRecord, *PlayerProfile, *Currencies, []AchievementRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	p, okP := m.profiles[catch.UserID]
+	c, okC := m.currencies[catch.UserID]
+	if !okP || !okC {
+		return nil, nil, nil, nil, ErrNotFound
+	}
+
+	// Idempotent replay protection on encounter_id
+	if existingCatch, exists := m.catches[catch.EncounterID]; exists {
+		cp := *existingCatch
+		return &cp, cloneProfile(p), cloneCurrencies(c), m.listAchievementsLocked(catch.UserID), nil
+	}
+
+	now := time.Now().UTC()
+	if attempt.CreatedAt.IsZero() {
+		attempt.CreatedAt = now
+	}
+	attempt.Outcome = "landed"
+	cpAtt := attempt
+	m.attempts[attempt.EncounterID] = &cpAtt
+
+	if catch.ID == "" {
+		catch.ID = newRandomID("ct_")
+	}
+	if catch.CaughtAt.IsZero() {
+		catch.CaughtAt = now
+	}
+	cpCatch := catch
+	m.catches[catch.EncounterID] = &cpCatch
+	m.catchesByUser[catch.UserID] = append(m.catchesByUser[catch.UserID], &cpCatch)
+
+	// Update profile progression
+	p.TotalCatches++
+	if catch.WeightKg > p.HeaviestCatchKg {
+		p.HeaviestCatchKg = math.Round(catch.WeightKg*1000) / 1000
+	}
+	p.XP += int64(catch.XPAwarded)
+	p.Level = LevelForXP(p.XP)
+	p.UpdatedAt = now
+
+	// Idempotent Gold grant
+	if catch.GoldAwarded > 0 && rewardIdempKey != "" {
+		if _, dup := m.txByIdempKey[rewardIdempKey]; !dup {
+			c.GoldBalance += catch.GoldAwarded
+			c.Version++
+			c.UpdatedAt = now
+			m.txByIdempKey[rewardIdempKey] = &CurrencyTransaction{
+				ID:             newRandomID("tx_"),
+				UserID:         catch.UserID,
+				IdempotencyKey: rewardIdempKey,
+				Currency:       CurrencyGold,
+				Delta:          catch.GoldAwarded,
+				BalanceAfter:   c.GoldBalance,
+				Reason:         "landed_catch",
+				ReferenceType:  "encounter",
+				ReferenceID:    catch.EncounterID,
+				CreatedAt:      now,
+			}
+		}
+	}
+
+	// Update milestones/achievements
+	m.advanceAchievementLocked(catch.UserID, "first_catch", int64(p.TotalCatches), 1, now)
+	m.advanceAchievementLocked(catch.UserID, "master_10_catches", int64(p.TotalCatches), 10, now)
+	if catch.WeightKg >= 5.0 {
+		m.advanceAchievementLocked(catch.UserID, "babon_hunter_5kg", 1, 1, now)
+	}
+
+	return &cpCatch, cloneProfile(p), cloneCurrencies(c), m.listAchievementsLocked(catch.UserID), nil
+}
+
+func (m *MemoryStore) advanceAchievementLocked(userID, code string, val, target int64, now time.Time) {
+	if m.achievements[userID] == nil {
+		m.achievements[userID] = make(map[string]*AchievementRecord)
+	}
+	rec, exists := m.achievements[userID][code]
+	if !exists {
+		rec = &AchievementRecord{
+			AchievementCode: code,
+			TargetValue:     target,
+		}
+		m.achievements[userID][code] = rec
+	}
+	if val > rec.ProgressValue {
+		rec.ProgressValue = val
+	}
+	if rec.ProgressValue >= rec.TargetValue && rec.UnlockedAt == nil {
+		t := now
+		rec.UnlockedAt = &t
+	}
+}
+
+func (m *MemoryStore) listAchievementsLocked(userID string) []AchievementRecord {
+	amap := m.achievements[userID]
+	out := make([]AchievementRecord, 0, len(amap))
+	for _, r := range amap {
+		out = append(out, *r)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].AchievementCode < out[j].AchievementCode })
+	return out
+}
+
+func (m *MemoryStore) ListRecentCatches(_ context.Context, userID string, limit int) ([]CatchRecord, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	arr := m.catchesByUser[userID]
+	out := make([]CatchRecord, 0, limit)
+	for i := len(arr) - 1; i >= 0 && len(out) < limit; i-- {
+		out = append(out, *arr[i])
+	}
+	return out, nil
+}
+
+func (m *MemoryStore) ListAchievements(_ context.Context, userID string) ([]AchievementRecord, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.listAchievementsLocked(userID), nil
+}
+
+func (m *MemoryStore) CreateTournamentRecord(_ context.Context, t TournamentRecord) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cp := t
+	m.tournaments[t.ID] = &cp
+	return nil
+}
+
+func (m *MemoryStore) RegisterTournamentEntry(_ context.Context, tournamentID, userID string, station int, _ string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.tourneyEntries[tournamentID] == nil {
+		m.tourneyEntries[tournamentID] = make(map[string]int)
+	}
+	m.tourneyEntries[tournamentID][userID] = station
+	return nil
+}
+
+func (m *MemoryStore) FinalizeTournamentResults(_ context.Context, tournamentID string, results []TournamentResultRecord) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if t, ok := m.tournaments[tournamentID]; ok {
+		t.Status = "completed"
+	}
+	cp := make([]TournamentResultRecord, len(results))
+	copy(cp, results)
+	m.tourneyResults[tournamentID] = cp
+	if len(results) > 0 && results[0].FinalRank == 1 {
+		if winner, ok := m.profiles[results[0].UserID]; ok {
+			winner.TournamentsWon++
+			m.advanceAchievementLocked(winner.UserID, "tournament_champion", int64(winner.TournamentsWon), 1, time.Now().UTC())
+		}
+	}
+	return nil
+}
+
+func (m *MemoryStore) UpsertFriendRelation(_ context.Context, userID, targetUserID, status, initiatedBy string) error {
+	if userID == targetUserID {
+		return errors.New("cannot add yourself")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	pUser, ok1 := m.profiles[userID]
+	pTarget, ok2 := m.profiles[targetUserID]
+	if !ok1 || !ok2 {
+		return ErrNotFound
+	}
+	now := time.Now().UTC()
+	if m.friends[userID] == nil {
+		m.friends[userID] = make(map[string]*FriendRelationView)
+	}
+	if m.friends[targetUserID] == nil {
+		m.friends[targetUserID] = make(map[string]*FriendRelationView)
+	}
+	m.friends[userID][targetUserID] = &FriendRelationView{
+		FriendUserID: targetUserID,
+		DisplayName:  pTarget.DisplayName,
+		Status:       status,
+		InitiatedBy:  initiatedBy,
+		UpdatedAt:    now,
+	}
+	if status != "blocked" {
+		m.friends[targetUserID][userID] = &FriendRelationView{
+			FriendUserID: userID,
+			DisplayName:  pUser.DisplayName,
+			Status:       status,
+			InitiatedBy:  initiatedBy,
+			UpdatedAt:    now,
+		}
+	}
+	return nil
+}
+
+func (m *MemoryStore) ListFriendRelations(_ context.Context, userID string) ([]FriendRelationView, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	fmap := m.friends[userID]
+	out := make([]FriendRelationView, 0, len(fmap))
+	for _, v := range fmap {
+		out = append(out, *v)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].DisplayName < out[j].DisplayName })
+	return out, nil
+}
+
+func (m *MemoryStore) IsBlockedBetween(_ context.Context, userA, userB string) (bool, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if rel, ok := m.friends[userA][userB]; ok && rel.Status == "blocked" {
+		return true, nil
+	}
+	if rel, ok := m.friends[userB][userA]; ok && rel.Status == "blocked" {
+		return true, nil
+	}
+	return false, nil
+}
+
+func (m *MemoryStore) CreateClan(_ context.Context, clan ClanRecord) (*ClanRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, inClan := m.userClan[clan.LeaderUserID]; inClan {
+		return nil, ErrConflict
+	}
+	tagUpper := strings.ToUpper(strings.TrimSpace(clan.Tag))
+	for _, existing := range m.clans {
+		if strings.EqualFold(existing.Tag, tagUpper) || strings.EqualFold(existing.Name, clan.Name) {
+			return nil, ErrConflict
+		}
+	}
+	if clan.ID == "" {
+		clan.ID = newRandomID("cln_")
+	}
+	clan.Tag = tagUpper
+	clan.MemberCount = 1
+	clan.CreatedAt = time.Now().UTC()
+	cp := clan
+	m.clans[clan.ID] = &cp
+	m.userClan[clan.LeaderUserID] = clan.ID
+	m.userClanRole[clan.LeaderUserID] = "leader"
+	if p, ok := m.profiles[clan.LeaderUserID]; ok {
+		p.ClanTag = tagUpper
+	}
+	return &cp, nil
+}
+
+func (m *MemoryStore) JoinClan(_ context.Context, clanID, userID string) (*ClanRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, inClan := m.userClan[userID]; inClan {
+		return nil, ErrConflict
+	}
+	cl, ok := m.clans[clanID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	if cl.MemberCount >= 50 {
+		return nil, errors.New("clan is full")
+	}
+	cl.MemberCount++
+	m.userClan[userID] = cl.ID
+	m.userClanRole[userID] = "member"
+	if p, ok := m.profiles[userID]; ok {
+		p.ClanTag = cl.Tag
+	}
+	cp := *cl
+	return &cp, nil
+}
+
+func (m *MemoryStore) LeaveClan(_ context.Context, userID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cid, ok := m.userClan[userID]
+	if !ok {
+		return ErrNotFound
+	}
+	delete(m.userClan, userID)
+	delete(m.userClanRole, userID)
+	if p, okP := m.profiles[userID]; okP {
+		p.ClanTag = ""
+	}
+	if cl, okC := m.clans[cid]; okC {
+		cl.MemberCount--
+		if cl.MemberCount <= 0 {
+			delete(m.clans, cid)
+		}
+	}
+	return nil
+}
+
+func (m *MemoryStore) GetPlayerClan(_ context.Context, userID string) (*ClanRecord, string, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	cid, ok := m.userClan[userID]
+	if !ok {
+		return nil, "", ErrNotFound
+	}
+	cl, ok := m.clans[cid]
+	if !ok {
+		return nil, "", ErrNotFound
+	}
+	cp := *cl
+	return &cp, m.userClanRole[userID], nil
+}
+
+func (m *MemoryStore) ListClans(_ context.Context) ([]ClanRecord, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]ClanRecord, 0, len(m.clans))
+	for _, cl := range m.clans {
+		out = append(out, *cl)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].MemberCount > out[j].MemberCount })
+	return out, nil
+}
+
+func (m *MemoryStore) RecordChatReport(_ context.Context, rep ChatReportRecord) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if rep.CreatedAt.IsZero() {
+		rep.CreatedAt = time.Now().UTC()
+	}
+	m.chatReports = append(m.chatReports, rep)
+	return nil
+}
+
+func (m *MemoryStore) RecordVerifiedPurchase(ctx context.Context, p PurchaseRecord, grantMut *CurrencyMutation) (*PurchaseRecord, *Currencies, error) {
+	m.mu.Lock()
+	if existing, dup := m.purchasesByOrder[p.ExternalOrderID]; dup {
+		curr := cloneCurrencies(m.currencies[p.UserID])
+		cp := *existing
+		m.mu.Unlock()
+		return &cp, curr, nil
+	}
+	if _, dupTok := m.purchasesByToken[p.PurchaseTokenHash]; dupTok {
+		m.mu.Unlock()
+		return nil, nil, ErrConflict
+	}
+	m.mu.Unlock()
+
+	var grantTxID string
+	var updatedCurr *Currencies
+	if grantMut != nil {
+		tx, curr, err := m.ApplyCurrencyMutation(ctx, *grantMut)
+		if err != nil {
+			return nil, nil, err
+		}
+		grantTxID = tx.ID
+		updatedCurr = curr
+	} else {
+		_, curr, err := m.GetProfileAndCurrencies(ctx, p.UserID)
+		if err != nil {
+			return nil, nil, err
+		}
+		updatedCurr = curr
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if p.ID == "" {
+		p.ID = newRandomID("pur_")
+	}
+	p.GrantTxID = grantTxID
+	p.Status = "fulfilled"
+	p.CreatedAt = time.Now().UTC()
+	cp := p
+	m.purchasesByOrder[p.ExternalOrderID] = &cp
+	m.purchasesByToken[p.PurchaseTokenHash] = &cp
+	return &cp, updatedCurr, nil
+}
+
+func newRandomID(prefix string) string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return prefix + hex.EncodeToString(b[:])
+}

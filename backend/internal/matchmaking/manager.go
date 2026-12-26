@@ -1,0 +1,518 @@
+package matchmaking
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"galatama/backend/internal/database"
+	"galatama/backend/internal/inventory"
+	"galatama/backend/internal/player"
+	"galatama/backend/internal/redis"
+	"galatama/backend/internal/room"
+	"galatama/backend/internal/rules"
+	"galatama/backend/internal/security"
+)
+
+var (
+	ErrRoomNotFound      = errors.New("requested room not found")
+	ErrInvalidInviteCode = errors.New("invalid private room invite code")
+	ErrWrongRoomPassword = errors.New("incorrect room password")
+	ErrInvalidPond       = errors.New("unknown fishing pond id")
+)
+
+var SupportedPonds = map[string]string{
+	"pond_jakarta_lele": "Kolam Utama Galatama Lele Jakarta",
+	"pond_subang":       "Kolam Galatama Subang Jaya",
+	"pond_bogor_vip":    "Telaga Babon Bogor VIP",
+	"pond_cikole":       "Pemancingan Cikole Asri",
+	"pond_bekasi":       "Arena Master Monster Bekasi",
+}
+
+type CreateRoomSpec struct {
+	PondID          string
+	RoomType        room.RoomType
+	OwnerPlayerID   string
+	Password        string
+	MaxPlayers      int
+	RankingMode     string
+	DurationSeconds int
+}
+
+type Manager struct {
+	mu             sync.RWMutex
+	rootCtx        context.Context
+	store          database.Store
+	coord          redis.Coordinator
+	logger         *slog.Logger
+	auditor        *security.Auditor
+	rooms          map[string]*room.Room
+	byInviteCode   map[string]string // invite_code -> room_id
+	playerRoom     map[string]string // player_id -> active/grace room_id
+	tickRateHz     int
+	reconnectGrace time.Duration
+	biteDelayScale float64
+	baitLookup     func(string) inventory.BaitPhysicsProfile
+	onBroadcast    func(bytesSent, msgsSent int)
+}
+
+func NewManager(
+	rootCtx context.Context,
+	store database.Store,
+	coord redis.Coordinator,
+	logger *slog.Logger,
+	auditor *security.Auditor,
+	tickRateHz int,
+	reconnectGrace time.Duration,
+	onBroadcast func(bytesSent, msgsSent int),
+) *Manager {
+	if tickRateHz <= 0 {
+		tickRateHz = 15
+	}
+	if reconnectGrace <= 0 {
+		reconnectGrace = 60 * time.Second
+	}
+	return &Manager{
+		rootCtx:        rootCtx,
+		store:          store,
+		coord:          coord,
+		logger:         logger,
+		auditor:        auditor,
+		rooms:          make(map[string]*room.Room),
+		byInviteCode:   make(map[string]string),
+		playerRoom:     make(map[string]string),
+		tickRateHz:     tickRateHz,
+		reconnectGrace: reconnectGrace,
+		biteDelayScale: 1.0,
+		onBroadcast:    onBroadcast,
+	}
+}
+
+func (m *Manager) SetBiteDelayScale(scale float64) {
+	if scale > 0 {
+		m.biteDelayScale = scale
+	}
+}
+
+func (m *Manager) SetBaitProfileLookup(fn func(string) inventory.BaitPhysicsProfile) {
+	m.baitLookup = fn
+}
+
+func (m *Manager) ActiveRoomCount() int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return len(m.rooms)
+}
+
+func (m *Manager) ActivePlayerCount() int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	total := 0
+	for _, rm := range m.rooms {
+		total += rm.GetSummary().CurrentPlayers
+	}
+	return total
+}
+
+func (m *Manager) ResumableRoomForPlayer(playerID string) string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	rid := m.playerRoom[playerID]
+	if rid == "" {
+		return ""
+	}
+	if _, exists := m.rooms[rid]; !exists {
+		return ""
+	}
+	return rid
+}
+
+func (m *Manager) GetRoom(roomID string) (*room.Room, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	rm, ok := m.rooms[roomID]
+	return rm, ok
+}
+
+func (m *Manager) ListPublicRooms(pondID string, roomType room.RoomType) []room.Summary {
+	m.mu.RLock()
+	list := make([]room.Summary, 0, len(m.rooms))
+	for _, rm := range m.rooms {
+		sum := rm.GetSummary()
+		if sum.RoomType == room.TypePrivate || sum.State == room.StateClosed {
+			continue
+		}
+		if pondID != "" && sum.PondID != pondID {
+			continue
+		}
+		if roomType != "" && sum.RoomType != roomType {
+			continue
+		}
+		list = append(list, sum)
+	}
+	m.mu.RUnlock()
+
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].CurrentPlayers != list[j].CurrentPlayers {
+			return list[i].CurrentPlayers > list[j].CurrentPlayers
+		}
+		return list[i].RoomID < list[j].RoomID
+	})
+	return list
+}
+
+func (m *Manager) CreateRoom(ctx context.Context, spec CreateRoomSpec) (*room.Room, error) {
+	if spec.PondID == "" {
+		spec.PondID = "pond_subang"
+	}
+	if _, ok := SupportedPonds[spec.PondID]; !ok {
+		return nil, ErrInvalidPond
+	}
+	if spec.RoomType == "" {
+		spec.RoomType = room.TypePublic
+	}
+	if spec.MaxPlayers <= 0 || spec.MaxPlayers > 50 {
+		spec.MaxPlayers = 50
+	}
+
+	roomID := "rm_" + string(spec.RoomType) + "_" + randomAlphaNum(8)
+	inviteCode := ""
+	if spec.RoomType == room.TypePrivate {
+		inviteCode = strings.ToUpper(randomAlphaNum(6))
+	}
+	pwHash := ""
+	if strings.TrimSpace(spec.Password) != "" {
+		pwHash = hashSecret(strings.TrimSpace(spec.Password))
+	}
+
+	var tournCfg *room.TournamentConfig
+	var tournRec *database.TournamentRecord
+	pondRule := rules.ForPond(spec.PondID)
+	if spec.RoomType == room.TypeTournament {
+		mode := spec.RankingMode
+		if mode == "" {
+			mode = pondRule.TournamentScoringMode
+		}
+		if mode == "" {
+			mode = "heaviest_single"
+		}
+		dur := spec.DurationSeconds
+		if dur < 10 {
+			dur = pondRule.TournamentDurationSec
+		}
+		if dur < 10 {
+			dur = 900
+		}
+		tID := newTournamentUUID()
+		now := time.Now().UTC()
+		tournCfg = &room.TournamentConfig{
+			TournamentID:    tID,
+			Title:           "Turnamen Galatama " + SupportedPonds[spec.PondID],
+			RankingMode:     mode,
+			DurationSeconds: dur,
+			EntryTicketCost: 1,
+		}
+		tournRec = &database.TournamentRecord{
+			ID:              tID,
+			RoomID:          roomID,
+			PondID:          spec.PondID,
+			Title:           tournCfg.Title,
+			RankingMode:     mode,
+			EntryTicketCost: 1,
+			MaxParticipants: spec.MaxPlayers,
+			DurationSeconds: dur,
+			Status:          "active",
+			StartsAt:        now,
+			EndsAt:          now.Add(time.Duration(dur) * time.Second),
+		}
+	} else if spec.RankingMode != "" {
+		// Private / Public rooms also support configurable leaderboard ranking rules
+		tournCfg = &room.TournamentConfig{
+			RankingMode: spec.RankingMode,
+		}
+	}
+
+	cfg := room.Config{
+		RoomID:         roomID,
+		PondID:         spec.PondID,
+		RoomType:       spec.RoomType,
+		OwnerPlayerID:  spec.OwnerPlayerID,
+		InviteCode:     inviteCode,
+		PasswordHash:   pwHash,
+		MaxPlayers:     spec.MaxPlayers,
+		TickRateHz:     m.tickRateHz,
+		ReconnectGrace: m.reconnectGrace,
+		BiteDelayScale: m.biteDelayScale,
+		Store:          m.store,
+		BaitLookup:     m.baitLookup,
+		Tournament:     tournCfg,
+		OnPlayerEvicted: func(rID, pID string) {
+			m.clearPlayerMapping(pID, rID)
+		},
+		OnRoomClosed: func(rID string, peak int) {
+			m.handleRoomClosed(rID, inviteCode, peak)
+		},
+	}
+
+	rm := room.NewRoom(cfg, m.logger, m.auditor, m.onBroadcast)
+
+	m.mu.Lock()
+	m.rooms[roomID] = rm
+	if inviteCode != "" {
+		m.byInviteCode[inviteCode] = roomID
+	}
+	m.mu.Unlock()
+
+	go rm.Run(m.rootCtx)
+
+	_ = m.store.RecordRoomStart(ctx, database.RoomHistoryRecord{
+		RoomID:           roomID,
+		PondID:           spec.PondID,
+		RoomType:         string(spec.RoomType),
+		OwnerUserID:      spec.OwnerPlayerID,
+		MaxPlayers:       spec.MaxPlayers,
+		PeakPlayers:      0,
+		WeatherCondition: "clear",
+		WaterTurbidity:   0.32,
+		StartedAt:        time.Now().UTC(),
+	})
+	if tournRec != nil && m.store != nil {
+		_ = m.store.CreateTournamentRecord(ctx, *tournRec)
+	}
+	m.syncRoomToRedis(rm)
+	return rm, nil
+}
+
+// AllocateQuickPlayRoom packs players into the fullest non-full active room for (pondID, roomType) before creating a new room.
+func (m *Manager) AllocateQuickPlayRoom(ctx context.Context, pondID string, roomType room.RoomType) (*room.Room, error) {
+	if pondID == "" {
+		pondID = "pond_subang"
+	}
+	if _, ok := SupportedPonds[pondID]; !ok {
+		return nil, ErrInvalidPond
+	}
+	if roomType == "" || roomType == room.TypePrivate {
+		roomType = room.TypePublic
+	}
+
+	m.mu.RLock()
+	var best *room.Room
+	bestCount := -1
+	for _, rm := range m.rooms {
+		sum := rm.GetSummary()
+		if sum.PondID != pondID || sum.RoomType != roomType || sum.HasPassword {
+			continue
+		}
+		if (sum.State == room.StateWaiting || sum.State == room.StateActive) && sum.CurrentPlayers < sum.MaxPlayers {
+			if sum.CurrentPlayers > bestCount {
+				best = rm
+				bestCount = sum.CurrentPlayers
+			}
+		}
+	}
+	m.mu.RUnlock()
+
+	if best != nil {
+		return best, nil
+	}
+	return m.CreateRoom(ctx, CreateRoomSpec{
+		PondID:     pondID,
+		RoomType:   roomType,
+		MaxPlayers: 50,
+	})
+}
+
+// JoinTarget resolves QuickPlay, direct room_id, invite_code, or reconnect resume, preventing duplicate occupancy across rooms.
+func (m *Manager) JoinPlayerToRoom(
+	ctx context.Context,
+	mode string,
+	pondID string,
+	roomType room.RoomType,
+	roomID string,
+	inviteCode string,
+	password string,
+	req room.JoinRequest,
+) (*room.Room, *room.JoinResult, error) {
+	var target *room.Room
+	var err error
+
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "code":
+		code := strings.ToUpper(strings.TrimSpace(inviteCode))
+		m.mu.RLock()
+		rid := m.byInviteCode[code]
+		target = m.rooms[rid]
+		m.mu.RUnlock()
+		if target == nil {
+			return nil, nil, ErrInvalidInviteCode
+		}
+	case "direct":
+		m.mu.RLock()
+		target = m.rooms[strings.TrimSpace(roomID)]
+		m.mu.RUnlock()
+		if target == nil {
+			return nil, nil, ErrRoomNotFound
+		}
+	default: // "quickplay" or empty
+		// If player already has a resumable room and provided resume_token, route there first
+		if req.ResumeToken != "" {
+			if prevID := m.ResumableRoomForPlayer(req.PlayerID); prevID != "" {
+				if prevRm, ok := m.GetRoom(prevID); ok {
+					target = prevRm
+				}
+			}
+		}
+		if target == nil {
+			target, err = m.AllocateQuickPlayRoom(ctx, pondID, roomType)
+			if err != nil {
+				return nil, nil, err
+			}
+		}
+	}
+
+	// Validate room password unless resuming an already-authenticated slot with ResumeToken
+	if target.PasswordHash() != "" && req.ResumeToken == "" {
+		provided := hashSecret(strings.TrimSpace(password))
+		if subtle.ConstantTimeCompare([]byte(target.PasswordHash()), []byte(provided)) != 1 {
+			return nil, nil, ErrWrongRoomPassword
+		}
+	}
+
+	// Prevent duplicate occupancy across different rooms: evict previous room slot before entering a new room
+	if prevRoomID := m.ResumableRoomForPlayer(req.PlayerID); prevRoomID != "" && prevRoomID != target.ID() {
+		if prevRoom, ok := m.GetRoom(prevRoomID); ok {
+			_ = prevRoom.Leave(ctx, req.PlayerID, "switched_room")
+		}
+		m.clearPlayerMapping(req.PlayerID, prevRoomID)
+	}
+
+	// Validate tournament ticket fee before admitting non-reconnecting entrant
+	if target.Type() == room.TypeTournament && req.ResumeToken == "" && m.store != nil {
+		tID := target.ID()
+		txRec, _, errFee := m.store.ApplyCurrencyMutation(ctx, database.CurrencyMutation{
+			UserID:         req.PlayerID,
+			IdempotencyKey: "tourney_entry:" + tID + ":" + req.PlayerID,
+			Currency:       database.CurrencyTicket,
+			Delta:          -1,
+			Reason:         "tournament_entry",
+			ReferenceType:  "room",
+			ReferenceID:    tID,
+		})
+		if errFee != nil {
+			return nil, nil, errFee
+		}
+		_ = m.store.RegisterTournamentEntry(ctx, tID, req.PlayerID, 0, txRec.ID)
+	}
+
+	res, err := target.Join(ctx, req)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	m.mu.Lock()
+	m.playerRoom[req.PlayerID] = target.ID()
+	m.mu.Unlock()
+
+	_ = m.coord.SetPlayerPresence(ctx, req.PlayerID, target.ID(), 5*time.Minute)
+	m.syncRoomToRedis(target)
+	return target, res, nil
+}
+
+func (m *Manager) LeaveRoom(ctx context.Context, rm *room.Room, playerID string) error {
+	if rm == nil {
+		return nil
+	}
+	err := rm.Leave(ctx, playerID, "left")
+	m.clearPlayerMapping(playerID, rm.ID())
+	m.syncRoomToRedis(rm)
+	return err
+}
+
+func (m *Manager) NotifyDisconnected(rm *room.Room, playerID string, sub player.PublicSnapshot, sessionID string) {
+	if rm == nil {
+		return
+	}
+	_ = sub
+	rm.NotifyDisconnect(playerID, sessionID)
+	m.syncRoomToRedis(rm)
+}
+
+func (m *Manager) SyncPlayerProfileInRoom(playerID string, prof *database.PlayerProfile) {
+	rid := m.ResumableRoomForPlayer(playerID)
+	if rid == "" {
+		return
+	}
+	if rm, ok := m.GetRoom(rid); ok {
+		rm.RefreshPlayerProfile(playerID, prof)
+	}
+}
+
+func newTournamentUUID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+func (m *Manager) clearPlayerMapping(playerID, expectedRoomID string) {
+	m.mu.Lock()
+	if cur, ok := m.playerRoom[playerID]; ok && (expectedRoomID == "" || cur == expectedRoomID) {
+		delete(m.playerRoom, playerID)
+	}
+	m.mu.Unlock()
+	_ = m.coord.ClearPlayerPresence(context.Background(), playerID, expectedRoomID)
+}
+
+func (m *Manager) handleRoomClosed(roomID, inviteCode string, peak int) {
+	m.mu.Lock()
+	delete(m.rooms, roomID)
+	if inviteCode != "" {
+		delete(m.byInviteCode, inviteCode)
+	}
+	m.mu.Unlock()
+	_ = m.coord.RemoveRoomRegistry(context.Background(), roomID)
+	_ = m.store.RecordRoomEnd(context.Background(), roomID, peak, time.Now().UTC())
+}
+
+func (m *Manager) syncRoomToRedis(rm *room.Room) {
+	if rm == nil || m.coord == nil {
+		return
+	}
+	sum := rm.GetSummary()
+	_ = m.coord.UpsertRoomRegistry(context.Background(), redis.RoomDirectoryEntry{
+		RoomID:         sum.RoomID,
+		PondID:         sum.PondID,
+		RoomType:       string(sum.RoomType),
+		State:          string(sum.State),
+		CurrentPlayers: sum.CurrentPlayers,
+		MaxPlayers:     sum.MaxPlayers,
+		HasPassword:    sum.HasPassword,
+		UpdatedAt:      time.Now().UTC(),
+	}, 2*time.Minute)
+}
+
+func hashSecret(raw string) string {
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:])
+}
+
+func randomAlphaNum(length int) string {
+	const alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
+	buf := make([]byte, length)
+	_, _ = rand.Read(buf)
+	out := make([]byte, length)
+	for i, b := range buf {
+		out[i] = alphabet[int(b)%len(alphabet)]
+	}
+	return string(out)
+}

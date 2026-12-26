@@ -1,0 +1,25 @@
+# Go binaries & test artifacts
+backend/bin/
+*.exe
+*.test
+*.out
+coverage.txt
+
+# Compiled mobile / desktop build artifacts & signing keys
+build/
+*.apk
+*.aab
+*.idsig
+*.keystore
+*.jks
+
+# Godot 4 generated caches & local export credentials
+client/.godot/
+client/android/build/
+client/export_presets.cfg
+.DS_Store
+
+# Environment secrets
+.env
+.env.*
+!.env.example

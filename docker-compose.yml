@@ -1,0 +1,57 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: galatama-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: galatama
+      POSTGRES_PASSWORD: galatama_dev_password
+      POSTGRES_DB: galatama
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./backend/migrations/000001_initial_schema.up.sql:/docker-entrypoint-initdb.d/000001_initial_schema.up.sql:ro
+      - ./backend/migrations/000002_gameplay_seed_and_moderation.up.sql:/docker-entrypoint-initdb.d/000002_gameplay_seed_and_moderation.up.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U galatama -d galatama"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: galatama-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  server:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: galatama-server
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      SERVER_ADDR: ":8080"
+      DATABASE_URL: "postgres://galatama:galatama_dev_password@postgres:5432/galatama?sslmode=disable"
+      REDIS_URL: "redis://redis:6379/0"
+      JWT_SECRET: "${JWT_SECRET:-change-this-256bit-production-secret}"
+      GOOGLE_OAUTH_CLIENT_ID: "${GOOGLE_OAUTH_CLIENT_ID:-}"
+      ADMOB_SSV_SECRET: "${ADMOB_SSV_SECRET:-}"
+    ports:
+      - "8080:8080"
+
+volumes:
+  postgres_data:

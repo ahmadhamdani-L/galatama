@@ -1,0 +1,83 @@
+extends Node
+## Synchronizes active fish fight state snapshots (FIGHT_STATE / FIGHT_EVENT) and transmits throttled REEL_ACTION & DRAG_UPDATE inputs.
+
+signal fight_state_updated(state_payload: Dictionary)
+signal fight_event_triggered(event_name: String, payload: Dictionary)
+
+const REEL_SEND_INTERVAL_SEC: float = 0.10 # 10 Hz controlled fight action send rate
+
+var active_encounter_id: String = ""
+var current_tension: float = 0.0
+var current_stamina_ratio: float = 1.0
+var current_distance_m: float = 15.0
+var current_drag: float = 0.50
+var current_rod_angle: float = 48.0
+var current_reel_rate: float = 0.0
+var can_land: bool = false
+var is_fighting: bool = false
+
+var _send_accum: float = 0.0
+var _last_sent_reel: float = -1.0
+var _last_sent_angle: float = -1.0
+
+
+func _ready() -> void:
+	NetworkManager.message_received.connect(_on_ws_message)
+
+
+func set_local_fight_controls(reel_rate: float, rod_angle_deg: float) -> void:
+	current_reel_rate = clampf(reel_rate, 0.0, 1.0)
+	current_rod_angle = clampf(rod_angle_deg, 12.0, 82.0)
+
+
+func adjust_drag(delta_drag: float) -> void:
+	current_drag = clampf(current_drag + delta_drag, 0.12, 0.95)
+	if is_fighting and RoomManager.current_mode == RoomManager.GameMode.ONLINE_MULTIPLAYER:
+		NetworkManager.send_message("DRAG_UPDATE", {
+			"encounter_id": active_encounter_id,
+			"drag": snappedf(current_drag, 0.01),
+		})
+
+
+func _process(delta: float) -> void:
+	if not is_fighting or RoomManager.current_mode != RoomManager.GameMode.ONLINE_MULTIPLAYER:
+		return
+	_send_accum += delta
+	if _send_accum >= REEL_SEND_INTERVAL_SEC:
+		_send_accum = 0.0
+		if absf(current_reel_rate - _last_sent_reel) > 0.02 or absf(current_rod_angle - _last_sent_angle) > 1.0:
+			NetworkManager.send_message("REEL_ACTION", {
+				"encounter_id": active_encounter_id,
+				"reel_rate": snappedf(current_reel_rate, 0.01),
+				"rod_angle": snappedf(current_rod_angle, 0.5),
+			})
+			_last_sent_reel = current_reel_rate
+			_last_sent_angle = current_rod_angle
+
+
+func _on_ws_message(msg_type: String, payload: Dictionary, _env: Dictionary) -> void:
+	match msg_type:
+		"HOOK_RESULT":
+			if String(payload.get("player_id", "")) == AuthenticationManager.player_id:
+				is_fighting = bool(payload.get("hooked", false))
+				active_encounter_id = String(payload.get("encounter_id", ""))
+				_last_sent_reel = -1.0
+		"FIGHT_STATE":
+			is_fighting = true
+			active_encounter_id = String(payload.get("encounter_id", active_encounter_id))
+			current_tension = float(payload.get("tension", current_tension))
+			current_stamina_ratio = float(payload.get("stamina_ratio", current_stamina_ratio))
+			current_distance_m = float(payload.get("distance_m", current_distance_m))
+			current_drag = float(payload.get("drag", current_drag))
+			can_land = bool(payload.get("can_land", false))
+			fight_state_updated.emit(payload)
+		"FIGHT_EVENT":
+			var ev := String(payload.get("event", ""))
+			if String(payload.get("player_id", "")) == AuthenticationManager.player_id and ev in ["line_snapped", "fish_escaped", "bite_missed", "line_retrieved"]:
+				is_fighting = false
+				can_land = false
+			fight_event_triggered.emit(ev, payload)
+		"LANDING_RESULT":
+			if String(payload.get("player_id", "")) == AuthenticationManager.player_id:
+				is_fighting = false
+				can_land = false

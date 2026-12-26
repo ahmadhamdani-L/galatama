@@ -1,0 +1,469 @@
+extends CharacterBody3D
+## Local predicted angler controller using the rigged Indonesian HumanoidAnglerVisual,
+## 17 blended skeletal animations, 5-bone parabolic rod flex, and 3D ballistic casting trajectory.
+
+const HumanoidVisualScript := preload("res://scripts/player/HumanoidAnglerVisual.gd")
+const AnglerFishingRigScript := preload("res://scripts/fishing/AnglerFishingRig3D.gd")
+
+const WALK_SPEED_MPS: float = 4.2
+const NET_SEND_INTERVAL_SEC: float = 1.0 / 15.0
+const OUTER_HALF_X: float = 36.0
+const OUTER_HALF_Z: float = 20.0
+const WATER_LIMIT_X: float = 28.6
+const WATER_LIMIT_Z: float = 12.6
+
+var display_name: String = "Angler"
+var clan_tag: String = ""
+var vip_tier: int = 0
+var seated_station_id: int = 0
+var rod_equipped: bool = false
+var mobile_input_vector: Vector2 = Vector2.ZERO
+
+var _send_accum: float = 0.0
+var _last_sent_pos: Vector3 = Vector3(9999, 9999, 9999)
+var _last_sent_yaw: float = 9999.0
+var _last_sent_anim: String = ""
+var _predicted_history: Dictionary = {}
+var _emote_timer: float = 0.0
+var _is_charging_cast: bool = false
+
+var _humanoid: Node3D
+var _fishing_rig: Node3D
+var _name_label: Label3D
+var _emote_label: Label3D
+var _camera_pivot: Node3D
+var _camera_3d: Camera3D
+
+
+func _ready() -> void:
+	_build_humanoid_and_camera()
+	_fishing_rig = AnglerFishingRigScript.new()
+	add_child(_fishing_rig)
+
+
+func setup_local(p_name: String, pos: Vector3, yaw_rad: float, snap: Dictionary = {}) -> void:
+	display_name = p_name
+	global_position = pos
+	if _humanoid != null:
+		_humanoid.rotation.y = yaw_rad
+	if not snap.is_empty():
+		apply_cosmetics_and_bobber_from_snapshot(snap)
+	_refresh_nameplate()
+	_last_sent_pos = pos
+	_last_sent_yaw = yaw_rad
+
+
+func apply_cosmetics_and_bobber_from_snapshot(snap: Dictionary) -> void:
+	clan_tag = String(snap.get("clan_tag", clan_tag))
+	vip_tier = int(snap.get("vip_tier", vip_tier))
+	rod_equipped = bool(snap.get("rod_equipped", rod_equipped))
+
+	var app: Dictionary = snap.get("appearance", {})
+	var skin := String(app.get("character_skin", "angler_jacket_blue"))
+	var hat := String(app.get("hat_cosmetic", "cap_galatama"))
+	if _humanoid != null:
+		_humanoid.apply_appearance(skin, hat, false)
+		_humanoid.set_rod_visible(rod_equipped)
+
+	if bool(snap.get("has_bobber", false)) and _fishing_rig != null:
+		rod_equipped = true
+		_humanoid.set_rod_visible(true)
+		_fishing_rig.show_cast(Vector3(float(snap.get("bobber_x", 0.0)), 0.0, float(snap.get("bobber_z", 0.0))))
+	_refresh_nameplate()
+
+
+func set_cast_stance(standing: bool) -> void:
+	if seated_station_id > 0 and not _is_charging_cast:
+		_humanoid.set_stance(standing)
+
+
+func is_standing_cast() -> bool:
+	return _humanoid != null and _humanoid.standing_cast
+
+
+func show_bait_change() -> void:
+	if seated_station_id > 0:
+		_humanoid.set_rod_visible(true)
+		_humanoid.play_one_shot("bait_change", 1.45, "waiting_bite")
+
+
+func begin_cast_windup() -> void:
+	if seated_station_id <= 0 or _humanoid == null:
+		return
+	_is_charging_cast = true
+	rod_equipped = true
+	_humanoid.set_rod_visible(true)
+	_humanoid.set_rod_bend(-0.38)
+	_humanoid.play_blended("casting_prepare", 0.14)
+
+
+func update_cast_aim_preview(predicted_landing: Vector3, zone_name: String) -> void:
+	if _fishing_rig != null and _humanoid != null:
+		_fishing_rig.show_aim_preview(_humanoid.get_rod_tip_world_position(), predicted_landing, zone_name)
+
+
+func cancel_cast_windup() -> void:
+	_is_charging_cast = false
+	if _fishing_rig != null:
+		_fishing_rig.hide_aim_preview()
+	if _humanoid != null:
+		_humanoid.set_rod_bend(0.0)
+
+
+func get_camera_3d() -> Camera3D:
+	return _camera_3d
+
+
+func get_bobber_world_position() -> Vector3:
+	if _fishing_rig != null:
+		return _fishing_rig.current_bobber_world
+	return global_position
+
+
+func on_cast_accepted(bobber_pos: Vector3, flight_ms: int = 650, dist_m: float = 0.0) -> void:
+	_is_charging_cast = false
+	rod_equipped = true
+	if _humanoid != null:
+		_humanoid.set_rod_visible(true)
+		if flight_ms > 0:
+			_humanoid.set_rod_bend(0.28)
+			_humanoid.play_one_shot("casting_release", 0.65, "waiting_bite", 0.10)
+		else:
+			_humanoid.play_blended("waiting_bite")
+	if _fishing_rig != null and _humanoid != null:
+		_fishing_rig.launch_ballistic_cast(_humanoid.get_rod_tip_world_position(), bobber_pos, flight_ms)
+		if dist_m > 0.5:
+			_fishing_rig.set_distance_badge(dist_m, true)
+	get_tree().create_timer(0.45).timeout.connect(func():
+		if _humanoid != null and _fishing_rig.has_bobber and not _fishing_rig.is_fighting:
+			_humanoid.set_rod_bend(0.06)
+	)
+
+
+func on_feeding_cue(cue: String) -> void:
+	if _fishing_rig != null:
+		_fishing_rig.trigger_feeding_nibble(cue)
+	if _humanoid != null and cue in ["line_movement", "subtle_nibble"]:
+		_humanoid.set_rod_bend(0.14)
+		_humanoid.play_blended("bobber_observation", 0.18)
+		get_tree().create_timer(0.55).timeout.connect(func():
+			if _humanoid != null and _fishing_rig != null and _fishing_rig.has_bobber and not _fishing_rig.is_biting and not _fishing_rig.is_fighting:
+				_humanoid.set_rod_bend(0.06)
+				_humanoid.play_blended("waiting_bite", 0.24)
+		)
+
+
+func on_bite_detected() -> void:
+	if _humanoid != null:
+		_humanoid.set_rod_bend(0.22)
+		_humanoid.play_blended("bobber_observation", 0.12)
+	if _fishing_rig != null:
+		_fishing_rig.set_bite_active()
+
+
+func on_hook_attempt() -> void:
+	if _humanoid != null:
+		_humanoid.set_rod_bend(0.65)
+		_humanoid.play_one_shot("hook_setting", 0.50, "fish_fight", 0.08)
+
+
+func on_fight_state(distance_m: float, tension: float, _rod_angle_deg: float, is_reeling: bool = false, can_land: bool = false) -> void:
+	if _humanoid != null:
+		_humanoid.set_rod_visible(true)
+		_humanoid.set_rod_bend(0.22 + tension * 0.88)
+		if can_land and distance_m <= 2.6:
+			_humanoid.set_landing_net_visible(true)
+			_humanoid.play_blended("landing_net_use", 0.18)
+		elif tension > 0.78:
+			_humanoid.set_landing_net_visible(false)
+			_humanoid.play_blended("rod_bending_heavy", 0.16)
+		elif is_reeling:
+			_humanoid.set_landing_net_visible(false)
+			_humanoid.play_blended("reeling", 0.16, 1.35)
+		else:
+			_humanoid.set_landing_net_visible(false)
+			_humanoid.play_blended("fish_fight", 0.20)
+	if _fishing_rig != null:
+		_fishing_rig.update_fight_visual(global_position, distance_m, tension)
+
+
+func on_fish_landed(is_valid_catch: bool = true, species := "lele_master") -> void:
+	on_line_cleared()
+	if _humanoid != null:
+		_humanoid.show_net_catch(species)
+		if is_valid_catch:
+			_humanoid.play_one_shot("fish_landing", 0.85, "waiting_bite" if (seated_station_id > 0 and rod_equipped) else ("sitting_lapak" if seated_station_id > 0 else "idle_standing"), 0.12)
+		else:
+			# Foul-hooked invalid catch: inspect & release calmly without celebration!
+			_humanoid.play_one_shot("looking_pond", 0.90, "sitting_lapak" if seated_station_id > 0 else "idle_standing", 0.16)
+
+
+func on_line_cleared(reason: String = "") -> void:
+	_is_charging_cast = false
+	if _humanoid != null:
+		_humanoid.set_rod_bend(0.0)
+		_humanoid.set_landing_net_visible(false)
+		if seated_station_id > 0:
+			match reason:
+				"line_snapped", "fish_escaped":
+					_humanoid.play_one_shot("lost_fish", 1.18, "waiting_bite", 0.06)
+				"line_retrieved":
+					_humanoid.play_one_shot("retrieve_line", 1.24, "waiting_bite")
+				"bite_missed":
+					_humanoid.play_one_shot("missed_bite", 0.92, "waiting_bite")
+				_:
+					_humanoid.play_blended("waiting_bite" if rod_equipped else "sitting_lapak", 0.20)
+	if _fishing_rig != null:
+		if reason == "line_retrieved":
+			_fishing_rig.retrieve_line()
+		else:
+			_fishing_rig.clear_cast()
+
+
+func apply_station_state(station_id: int, pos: Vector3, yaw_rad: float) -> void:
+	seated_station_id = station_id
+	global_position = pos
+	if station_id == 0:
+		_humanoid.set_stance(false)
+		on_line_cleared()
+		if _humanoid != null:
+			_humanoid.play_blended("rod_holding" if rod_equipped else "idle_standing", 0.20)
+	else:
+		# Automatically ready spinning rod in both hands when sitting at a Galatama lapak
+		if not rod_equipped:
+			rod_equipped = true
+			if RoomManager.current_mode == RoomManager.GameMode.ONLINE_MULTIPLAYER:
+				NetworkManager.send_message("EQUIP_STATE", {
+					"rod_equipped": true,
+					"rod_id": String(InventoryController.equipped_loadout.get("rod_id", "rod_bamboo_starter")),
+				})
+		if _humanoid != null:
+			_humanoid.rotation.y = yaw_rad
+			_humanoid.set_rod_visible(rod_equipped)
+			_humanoid.play_blended("waiting_bite" if rod_equipped else "sitting_lapak", 0.20)
+	_refresh_nameplate()
+
+
+func _refresh_nameplate() -> void:
+	if _name_label == null:
+		return
+	var prefix := ("[%s] " % clan_tag) if not clan_tag.is_empty() else ""
+	var vip_badge := " [VIP]" if vip_tier > 0 else ""
+	if seated_station_id > 0:
+		# Local player identity & lapak are shown in the sleek HUD top-left & bottom-left pills (matching reference image!)
+		_name_label.visible = false
+	else:
+		_name_label.visible = true
+		_name_label.position.y = 1.92
+		_name_label.text = "%s%s%s" % [prefix, display_name, vip_badge]
+
+
+func reconcile_from_server(delta_info: Dictionary) -> void:
+	var ack_seq := int(delta_info.get("ack_seq", 0))
+	var corrected := bool(delta_info.get("corrected", false))
+	var auth_pos := Vector3(
+		float(delta_info.get("x", global_position.x)),
+		0.0,
+		float(delta_info.get("z", global_position.z))
+	)
+	for k in _predicted_history.keys():
+		if int(k) < ack_seq:
+			_predicted_history.erase(k)
+	if seated_station_id > 0:
+		return
+	if corrected:
+		global_position = global_position.lerp(auth_pos, 0.65)
+	elif _predicted_history.has(ack_seq):
+		var predicted_at_seq: Vector3 = _predicted_history[ack_seq]
+		if predicted_at_seq.distance_to(auth_pos) > 0.45:
+			global_position = global_position.lerp(auth_pos, 0.5)
+	_predicted_history.erase(ack_seq)
+
+
+func show_emote_bubble(emote_id: String) -> void:
+	if _emote_label != null:
+		_emote_label.text = "[ %s ]" % emote_id.to_upper()
+		_emote_label.visible = true
+		_emote_timer = 2.5
+	if _humanoid != null and seated_station_id == 0:
+		_humanoid.play_one_shot("catch_celebration", 1.1, "rod_holding" if rod_equipped else "idle_standing", 0.16)
+
+
+func toggle_equip_rod() -> void:
+	rod_equipped = not rod_equipped
+	if _humanoid != null:
+		_humanoid.set_rod_visible(rod_equipped)
+		if seated_station_id == 0:
+			_humanoid.play_blended("rod_holding" if rod_equipped else "idle_standing", 0.20)
+	if RoomManager.current_mode == RoomManager.GameMode.ONLINE_MULTIPLAYER:
+		NetworkManager.send_message("EQUIP_STATE", {
+			"rod_equipped": rod_equipped,
+			"rod_id": String(InventoryController.equipped_loadout.get("rod_id", "rod_bamboo_starter")),
+		})
+
+
+func trigger_emote(emote_id: String) -> void:
+	if RoomManager.current_mode == RoomManager.GameMode.ONLINE_MULTIPLAYER:
+		NetworkManager.send_message("PLAYER_EMOTE", {"emote_id": emote_id})
+	else:
+		show_emote_bubble(emote_id)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if get_viewport().gui_get_focus_owner() is LineEdit:
+		return
+	if event.is_action_pressed("interact_station"):
+		if seated_station_id > 0:
+			RoomManager.request_stand_station()
+		else:
+			var near_id := RoomManager.find_nearest_free_station(global_position)
+			if near_id > 0:
+				RoomManager.request_sit_station(near_id)
+	elif event.is_action_pressed("toggle_rod"):
+		toggle_equip_rod()
+	elif event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_1:
+				trigger_emote("wave")
+			KEY_2:
+				trigger_emote("cheer")
+			KEY_3:
+				trigger_emote("trophy")
+			KEY_4:
+				trigger_emote("laugh")
+
+
+func _process(delta: float) -> void:
+	if _fishing_rig != null and _humanoid != null:
+		_fishing_rig.update_frame(delta, _humanoid.get_rod_tip_world_position())
+
+
+func _physics_process(delta: float) -> void:
+	if _emote_timer > 0.0:
+		_emote_timer -= delta
+		if _emote_timer <= 0.0 and _emote_label != null:
+			_emote_label.visible = false
+
+	if _camera_pivot != null and _camera_3d != null:
+		var target_cam_yaw: float = 0.0
+		var target_cam_pos := Vector3(0.38, 1.02, 2.05)
+		var target_look := Vector3(0.0, -0.70, -5.5)
+		if seated_station_id > 0 and _humanoid != null:
+			target_cam_yaw = _humanoid.rotation.y + PI
+			# Cinematic over-the-right-shoulder framing matching reference image:
+			# Angler in black/red jersey & blue chair with towel on left-third; pond, bobber & stadium banners across center-right!
+			target_cam_pos = Vector3(0.61, 0.28, 1.25)
+			target_look = Vector3(-0.48, -1.52, -9.5)
+			if is_standing_cast():
+				target_cam_pos = Vector3(0.74, 0.76, 1.32)
+				target_look.y = -1.16
+		else:
+			# Angle walking camera gently toward the pond center so venue props & pond stay framed naturally
+			var to_center := Vector3.ZERO - global_position
+			if to_center.length_squared() > 4.0:
+				target_cam_yaw = atan2(to_center.x, to_center.z) + PI
+		_camera_pivot.rotation.y = lerp_angle(_camera_pivot.rotation.y, target_cam_yaw, minf(1.0, delta * 5.5))
+		_camera_3d.position = _camera_3d.position.lerp(target_cam_pos, minf(1.0, delta * 6.5))
+		_camera_3d.look_at(_camera_pivot.to_global(target_look), Vector3.UP)
+
+	if seated_station_id > 0:
+		return
+
+	var input_dir := Vector2.ZERO
+	if not (get_viewport().gui_get_focus_owner() is LineEdit):
+		input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	if mobile_input_vector.length_squared() > 0.01:
+		input_dir = mobile_input_vector
+
+	var net_anim := "idle"
+	if input_dir.length_squared() > 0.001:
+		input_dir = input_dir.normalized()
+		var next_pos := global_position + Vector3(input_dir.x, 0.0, input_dir.y) * WALK_SPEED_MPS * delta
+		global_position = _clamp_to_walkway(next_pos)
+		var target_yaw := atan2(input_dir.x, input_dir.y)
+		if _humanoid != null:
+			var yaw_diff := absf(angle_difference(_humanoid.rotation.y, target_yaw))
+			_humanoid.rotation.y = lerp_angle(_humanoid.rotation.y, target_yaw, minf(1.0, delta * 14.0))
+			_humanoid.play_blended("turning" if yaw_diff > 0.85 else "walking", 0.18, 1.15)
+		net_anim = "walk"
+	else:
+		if _humanoid != null:
+			_humanoid.play_blended("rod_holding" if rod_equipped else "idle_standing", 0.22)
+		net_anim = "equip_rod" if rod_equipped else "idle"
+
+	if RoomManager.current_mode != RoomManager.GameMode.ONLINE_MULTIPLAYER:
+		return
+
+	_send_accum += delta
+	if _send_accum >= NET_SEND_INTERVAL_SEC:
+		var cur_yaw: float = _humanoid.rotation.y if _humanoid != null else 0.0
+		var pos_changed: bool = global_position.distance_to(_last_sent_pos) > 0.02
+		var yaw_changed: bool = absf(angle_difference(cur_yaw, _last_sent_yaw)) > 0.025
+		var anim_changed: bool = net_anim != _last_sent_anim
+
+		if pos_changed or yaw_changed or anim_changed:
+			var seq := NetworkManager.next_sequence()
+			_predicted_history[seq] = global_position
+			NetworkManager.send_message("PLAYER_MOVE", {
+				"x": snappedf(global_position.x, 0.001),
+				"y": 0.0,
+				"z": snappedf(global_position.z, 0.001),
+				"yaw": snappedf(cur_yaw, 0.001),
+				"anim": net_anim,
+				"dt": snappedf(_send_accum, 0.001),
+			}, seq)
+			_last_sent_pos = global_position
+			_last_sent_yaw = cur_yaw
+			_last_sent_anim = net_anim
+		_send_accum = 0.0
+
+
+func _clamp_to_walkway(pos: Vector3) -> Vector3:
+	var out := Vector3(
+		clampf(pos.x, -OUTER_HALF_X, OUTER_HALF_X),
+		0.0,
+		clampf(pos.z, -OUTER_HALF_Z, OUTER_HALF_Z)
+	)
+	if absf(out.x) < WATER_LIMIT_X and absf(out.z) < WATER_LIMIT_Z:
+		var pen_x: float = WATER_LIMIT_X - absf(out.x)
+		var pen_z: float = WATER_LIMIT_Z - absf(out.z)
+		if pen_x < pen_z:
+			out.x = WATER_LIMIT_X if out.x >= 0.0 else -WATER_LIMIT_X
+		else:
+			out.z = WATER_LIMIT_Z if out.z >= 0.0 else -WATER_LIMIT_Z
+	return out
+
+
+func _build_humanoid_and_camera() -> void:
+	_humanoid = HumanoidVisualScript.new()
+	add_child(_humanoid)
+	_humanoid.apply_appearance("angler_jacket_blue", "cap_galatama", false)
+
+	_name_label = Label3D.new()
+	_name_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_name_label.font_size = 21
+	_name_label.outline_size = 7
+	_name_label.modulate = Color(0.45, 1.0, 0.65)
+	_name_label.position = Vector3(0.0, 1.92, 0.0)
+	_name_label.text = display_name
+	add_child(_name_label)
+
+	_emote_label = Label3D.new()
+	_emote_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_emote_label.font_size = 26
+	_emote_label.outline_size = 8
+	_emote_label.modulate = Color(1.0, 0.90, 0.30)
+	_emote_label.position = Vector3(0.0, 2.22, 0.0)
+	_emote_label.visible = false
+	add_child(_emote_label)
+
+	_camera_pivot = Node3D.new()
+	_camera_pivot.position = Vector3(0.0, 1.25, 0.0)
+	add_child(_camera_pivot)
+
+	_camera_3d = Camera3D.new()
+	_camera_3d.fov = 60.0
+	_camera_3d.position = Vector3(0.38, 1.02, 2.05)
+	_camera_3d.look_at_from_position(Vector3(0.38, 1.02, 2.05), Vector3(0.0, -0.70, -5.5), Vector3.UP)
+	_camera_3d.current = true
+	_camera_pivot.add_child(_camera_3d)

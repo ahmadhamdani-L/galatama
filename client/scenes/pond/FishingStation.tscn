@@ -1,0 +1,21 @@
+[gd_scene load_steps=3 format=3]
+
+[sub_resource type="BoxMesh" id="BoxMesh_pad"]
+size = Vector3(1.45, 0.12, 1.15)
+
+[sub_resource type="StandardMaterial3D" id="Mat_pad"]
+albedo_color = Color(0.2, 0.62, 0.36, 1)
+
+[node name="FishingStation" type="Node3D"]
+
+[node name="LapakPad" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.05, 0)
+mesh = SubResource("BoxMesh_pad")
+surface_material_override/0 = SubResource("Mat_pad")
+
+[node name="StationNumber" type="Label3D" parent="."]
+position = Vector3(0, 0.42, 0)
+billboard = 1
+text = "#1"
+font_size = 24
+outline_size = 7

@@ -1,0 +1,1001 @@
+package room
+
+import (
+	"context"
+	"math"
+	"strings"
+	"time"
+
+	"galatama/backend/internal/chat"
+	"galatama/backend/internal/database"
+	"galatama/backend/internal/fishai"
+	"galatama/backend/internal/fishing"
+	"galatama/backend/internal/inventory"
+	"galatama/backend/internal/player"
+	"galatama/backend/internal/rules"
+)
+
+func (r *Room) tournamentID() string {
+	if r.cfg.Tournament != nil && r.cfg.Tournament.TournamentID != "" {
+		return r.cfg.Tournament.TournamentID
+	}
+	return ""
+}
+
+func (r *Room) pondRules() rules.PondRules {
+	return rules.ForPond(r.cfg.PondID)
+}
+
+func (r *Room) stepFishingEncounters(acc *roomStateAccess, dtSec float64) {
+	now := time.Now()
+	for pid, enc := range acc.encounters {
+		slot, ok := acc.members[pid]
+		if !ok {
+			delete(acc.encounters, pid)
+			continue
+		}
+		ev := enc.Step(now, dtSec, acc.rng)
+		switch ev.Type {
+		case "feeding_cue", "fish_rejected_bait":
+			acc.sendDirect(slot.sub, "", "FEEDING_CUE", map[string]any{
+				"player_id":      pid,
+				"encounter_id":   enc.EncounterID,
+				"cue":            ev.Cue,
+				"ai_state":       string(enc.AIState),
+				"bait_condition": math.Round(enc.BaitCondition*100) / 100,
+			})
+
+		case "bait_dissolved":
+			slot.data.HasActiveBobber = false
+			slot.data.HookBaited = false
+			if slot.data.StationID > 0 {
+				slot.data.FishingState = player.FishingSeated
+				slot.data.AnimState = player.AnimSit
+			} else {
+				slot.data.FishingState = player.FishingIdle
+				slot.data.AnimState = player.AnimIdle
+			}
+			delete(acc.encounters, pid)
+			r.persistFailedAttempt(enc)
+			acc.sendDirect(slot.sub, "", "FEEDING_CUE", map[string]any{
+				"player_id":      pid,
+				"encounter_id":   enc.EncounterID,
+				"cue":            ev.Cue,
+				"ai_state":       string(enc.AIState),
+				"bait_condition": 0.0,
+			})
+			acc.broadcast("FIGHT_EVENT", map[string]any{
+				"player_id":    pid,
+				"encounter_id": enc.EncounterID,
+				"event":        ev.PublicEvent,
+				"outcome":      enc.ResultState,
+			}, "")
+
+		case "bite":
+			slot.data.FishingState = player.FishingBiting
+			windowMs := int(enc.BiteExpiresAt.Sub(now).Milliseconds())
+			if windowMs < 500 {
+				windowMs = 500
+			}
+			acc.sendDirect(slot.sub, "", "BITE_EVENT", map[string]any{
+				"player_id":      pid,
+				"encounter_id":   enc.EncounterID,
+				"intensity":      enc.Rolled.Intensity,
+				"window_ms":      windowMs,
+				"bait_condition": math.Round(enc.BaitCondition*100) / 100,
+			})
+			acc.broadcast("FIGHT_EVENT", map[string]any{
+				"player_id": pid,
+				"event":     "bobber_bite",
+				"intensity": enc.Rolled.Intensity,
+			}, pid)
+
+		case "bite_missed", "line_snapped", "escaped":
+			slot.data.HasActiveBobber = false
+			slot.data.HookBaited = false
+			if slot.data.StationID > 0 {
+				slot.data.FishingState = player.FishingSeated
+				slot.data.AnimState = player.AnimSit
+			} else {
+				slot.data.FishingState = player.FishingIdle
+				slot.data.AnimState = player.AnimIdle
+			}
+			delete(acc.encounters, pid)
+			r.persistFailedAttempt(enc)
+			acc.broadcast("FIGHT_EVENT", map[string]any{
+				"player_id":    pid,
+				"encounter_id": enc.EncounterID,
+				"event":        ev.PublicEvent,
+				"outcome":      enc.ResultState,
+			}, "")
+
+		case "phase_changed":
+			acc.sendDirect(slot.sub, "", "FIGHT_STATE", enc.ClientFightSnapshot())
+			acc.broadcast("FIGHT_EVENT", map[string]any{
+				"player_id":    pid,
+				"encounter_id": enc.EncounterID,
+				"event":        ev.PublicEvent,
+			}, "")
+
+		case "fight_tick":
+			acc.sendDirect(slot.sub, "", "FIGHT_STATE", enc.ClientFightSnapshot())
+		}
+	}
+}
+
+// HandleAttachBait validates pond equipment/bait rules and mounts bait onto the angler's active hook.
+func (r *Room) HandleAttachBait(playerID, reqID, baitID, baitSize string) {
+	r.enqueueAsync(func(acc *roomStateAccess) {
+		slot, ok := acc.members[playerID]
+		if !ok || !slot.data.Connected {
+			return
+		}
+		if slot.data.Disqualified {
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_DISQUALIFIED",
+				"message": "Anda telah didiskualifikasi dari sesi turnamen ini akibat pelanggaran aturan.",
+			})
+			return
+		}
+		if _, busy := acc.encounters[playerID]; busy {
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_ALREADY_FISHING",
+				"message": "Gulung senar terlebih dahulu sebelum memasang umpan baru.",
+			})
+			return
+		}
+
+		cleanBait := strings.TrimSpace(baitID)
+		if cleanBait == "" {
+			cleanBait = slot.data.Equipment.BaitID
+		}
+		if cleanBait == "" {
+			cleanBait = "bait_pelet_standar"
+		}
+		cleanSize := strings.TrimSpace(baitSize)
+		if cleanSize != "small" && cleanSize != "large" {
+			cleanSize = "medium"
+		}
+
+		// Verify player holds prepared bait stack if non-starter bait is chosen
+		if r.cfg.Store != nil && cleanBait != "bait_pelet_standar" {
+			ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+			inv, errI := r.cfg.Store.ListPlayerInventory(ctx, playerID)
+			cancel()
+			hasStock := false
+			if errI == nil {
+				for _, st := range inv {
+					if st.ItemType == "prepared_bait" && st.ItemID == cleanBait && st.Quantity > 0 {
+						hasStock = true
+						break
+					}
+				}
+			}
+			if !hasStock {
+				acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+					"code":    "ERR_BAIT_OUT_OF_STOCK",
+					"message": "Stok racikan umpan tersebut habis — racik kembali di meja Racik Umpan.",
+				})
+				return
+			}
+		}
+
+		slot.data.Equipment.BaitID = cleanBait
+		_, _, baitProf, rodIt, lineIt, hookIt := r.resolvePlayerGearAndBaitFull(slot.data, cleanSize)
+
+		// Enforce active pond rules on rod, line, hook, and bait ingredients!
+		pr := r.pondRules()
+		verdict := pr.ValidateEquipmentAndBait(1, rodIt, lineIt, hookIt, baitProf.IngredientIDs, slot.data.RuleStrikes)
+		if verdict.Violated {
+			slot.data.RuleStrikes = verdict.StrikeCount
+			slot.data.Disqualified = verdict.Disqualified
+			if r.auditor != nil {
+				r.auditor.Record(playerID, r.cfg.RoomID, "galatama_rule_violation", "medium", map[string]any{
+					"violation": verdict.Violation,
+					"penalty":   verdict.Penalty,
+				})
+			}
+			acc.sendDirect(slot.sub, reqID, "RULE_VIOLATION", verdict)
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_RULE_VIOLATION",
+				"message": verdict.Message,
+			})
+			return
+		}
+
+		slot.data.HookBaited = true
+		slot.data.BaitedItemID = cleanBait
+		slot.data.BaitedSize = cleanSize
+		slot.data.RodEquipped = true
+
+		acc.broadcast("BAIT_ATTACHED", map[string]any{
+			"player_id":           playerID,
+			"bait_id":             cleanBait,
+			"bait_size":           cleanSize,
+			"texture_class":       baitProf.TextureClass,
+			"texture_label":       baitProf.TextureLabel,
+			"aroma_label":         baitProf.AromaLabel,
+			"quality_tier":        baitProf.QualityTier,
+			"hook_exposure":       baitProf.HookExposure,
+			"water_stability_sec": baitProf.WaterStabilitySec,
+		}, "")
+	})
+}
+
+func (r *Room) HandleCastRequest(playerID, reqID string, power, dirX, dirZ, reqDist, releaseAngleDeg float64, standing bool) {
+	r.enqueueAsync(func(acc *roomStateAccess) {
+		if *acc.state != StateActive {
+			if slot, ok := acc.members[playerID]; ok {
+				acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+					"code":    "ERR_ROOM_NOT_ACTIVE",
+					"message": "fishing session is not active",
+				})
+			}
+			return
+		}
+		slot, ok := acc.members[playerID]
+		if !ok || !slot.data.Connected {
+			return
+		}
+		if slot.data.Disqualified {
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_DISQUALIFIED",
+				"message": "Anda telah didiskualifikasi dari sesi turnamen ini akibat pelanggaran aturan.",
+			})
+			return
+		}
+		if slot.data.StationID < 1 {
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_MUST_SIT_AT_STATION",
+				"message": fishing.ErrMustSitToCast.Error(),
+			})
+			return
+		}
+		if _, busy := acc.encounters[playerID]; busy {
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_ALREADY_FISHING",
+				"message": fishing.ErrAlreadyFishing.Error(),
+			})
+			return
+		}
+		if !slot.data.HookBaited {
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_HOOK_NOT_BAITED",
+				"message": fishing.ErrHookNotBaited.Error(),
+			})
+			return
+		}
+
+		_ = reqDist
+		gear, baitAffinity, baitProf, rodIt, lineIt, hookIt := r.resolvePlayerGearAndBaitFull(slot.data, slot.data.BaitedSize)
+
+		// Re-verify pond rules at cast moment so swapping illegal gear after baiting is blocked
+		pr := r.pondRules()
+		verdict := pr.ValidateEquipmentAndBait(1, rodIt, lineIt, hookIt, baitProf.IngredientIDs, slot.data.RuleStrikes)
+		if verdict.Violated {
+			slot.data.RuleStrikes = verdict.StrikeCount
+			slot.data.Disqualified = verdict.Disqualified
+			slot.data.HookBaited = false
+			acc.sendDirect(slot.sub, reqID, "RULE_VIOLATION", verdict)
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_RULE_VIOLATION",
+				"message": verdict.Message,
+			})
+			return
+		}
+
+		cast, err := fishing.ValidateAndComputeCastWithEnv(fishing.CastInput{
+			StationID:       slot.data.StationID,
+			StationTf:       slot.data.Transform,
+			Power:           power,
+			DirX:            dirX,
+			DirZ:            dirZ,
+			ReleaseAngleDeg: releaseAngleDeg,
+			Gear:            gear,
+			WindDirX:        acc.conditions.WindDirX,
+			WindDirZ:        acc.conditions.WindDirZ,
+			WindSpeedMPS:    acc.conditions.WindSpeedMPS,
+		})
+		if err != nil {
+			if r.auditor != nil {
+				r.auditor.Record(playerID, r.cfg.RoomID, "invalid_cast_input", "low", map[string]any{"err": err.Error()})
+			}
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_INVALID_CAST",
+				"message": err.Error(),
+			})
+			return
+		}
+
+		zoneVerdict := pr.ValidateZoneAndCast(cast.Zone, cast.DistanceM, math.Abs(cast.BobberX-slot.data.Transform.X), slot.data.RuleStrikes)
+		if zoneVerdict.Violated {
+			slot.data.RuleStrikes = zoneVerdict.StrikeCount
+			slot.data.Disqualified = zoneVerdict.Disqualified
+			acc.sendDirect(slot.sub, reqID, "RULE_VIOLATION", zoneVerdict)
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_RULE_VIOLATION",
+				"message": zoneVerdict.Message,
+			})
+			return
+		}
+
+		now := time.Now()
+		rolled := fishai.RollEncounterForZone(acc.rng, fishai.EncounterRollContext{
+			PondID:          r.cfg.PondID,
+			Weather:         acc.conditions.Weather,
+			WindSpeedMPS:    acc.conditions.WindSpeedMPS,
+			Turbidity:       acc.conditions.Turbidity,
+			Zone:            cast.Zone,
+			PlayerLevel:     gear.PlayerLevel,
+			BaitAffinity:    baitAffinity,
+			RejectionChance: baitProf.RejectionChance,
+			DelayScale:      r.cfg.BiteDelayScale,
+		})
+		enc := fishing.NewEncounter(playerID, slot.data.StationID, cast, gear, rolled, now)
+		acc.encounters[playerID] = enc
+
+		// Bait is now deployed in the water; next cast will require fresh bait attachment
+		slot.data.HookBaited = false
+		slot.data.RodEquipped = true
+		slot.data.StandingCast = standing
+		slot.data.HasActiveBobber = true
+		slot.data.BobberX = cast.BobberX
+		slot.data.BobberZ = cast.BobberZ
+		slot.data.FishingState = player.FishingWaiting
+		slot.data.AnimState = player.AnimCast
+
+		acc.broadcast("CAST_ACCEPTED", map[string]any{
+			"player_id":      playerID,
+			"encounter_id":   enc.EncounterID,
+			"station_id":     slot.data.StationID,
+			"bobber_x":       cast.BobberX,
+			"bobber_z":       cast.BobberZ,
+			"distance_m":     cast.DistanceM,
+			"power":          cast.Power,
+			"zone":           cast.Zone,
+			"standing_cast":  standing,
+			"flight_ms":      cast.FlightDurationMs,
+			"bait_id":        gear.BaitID,
+			"bait_condition": 1.0,
+		}, "")
+	})
+}
+
+func (r *Room) HandleCancelCast(playerID, reqID string) {
+	r.enqueueAsync(func(acc *roomStateAccess) {
+		slot, ok := acc.members[playerID]
+		if !ok {
+			return
+		}
+		enc, has := acc.encounters[playerID]
+		if !has {
+			return
+		}
+		delete(acc.encounters, playerID)
+		slot.data.HasActiveBobber = false
+		slot.data.HookBaited = false
+		if slot.data.StationID > 0 {
+			slot.data.FishingState = player.FishingSeated
+			slot.data.AnimState = player.AnimSit
+		} else {
+			slot.data.FishingState = player.FishingIdle
+			slot.data.AnimState = player.AnimIdle
+		}
+		enc.ResultState = "no_bite"
+		r.persistFailedAttempt(enc)
+		acc.broadcast("FIGHT_EVENT", map[string]any{
+			"player_id":    playerID,
+			"encounter_id": enc.EncounterID,
+			"event":        "line_retrieved",
+			"outcome":      "no_bite",
+		}, "")
+	})
+}
+
+func (r *Room) HandleHookRequest(playerID, reqID, encounterID string) {
+	r.enqueueAsync(func(acc *roomStateAccess) {
+		slot, ok := acc.members[playerID]
+		if !ok || !slot.data.Connected {
+			return
+		}
+		enc, has := acc.encounters[playerID]
+		if !has {
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_NO_ENCOUNTER",
+				"message": fishing.ErrNoActiveEncounter.Error(),
+			})
+			return
+		}
+		if encounterID != "" && encounterID != enc.EncounterID {
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_ENCOUNTER_MISMATCH",
+				"message": fishing.ErrEncounterMismatch.Error(),
+			})
+			return
+		}
+
+		hooked, hookLoc, reason := enc.AttemptHookWithRng(time.Now(), acc.rng)
+		slot.data.HookBaited = false
+		if hooked {
+			slot.data.FishingState = player.FishingFighting
+			slot.data.AnimState = player.AnimFight
+			acc.broadcast("HOOK_RESULT", map[string]any{
+				"player_id":     playerID,
+				"encounter_id":  enc.EncounterID,
+				"hooked":        true,
+				"hook_location": string(hookLoc),
+				"foul_hooked":   !hookLoc.IsMouthValid(),
+				"size_tier":     enc.Rolled.SizeTier,
+				"reason":        reason,
+			}, "")
+			acc.sendDirect(slot.sub, reqID, "FIGHT_STATE", enc.ClientFightSnapshot())
+		} else {
+			delete(acc.encounters, playerID)
+			slot.data.HasActiveBobber = false
+			slot.data.FishingState = player.FishingSeated
+			slot.data.AnimState = player.AnimSit
+			r.persistFailedAttempt(enc)
+			acc.broadcast("HOOK_RESULT", map[string]any{
+				"player_id":     playerID,
+				"encounter_id":  enc.EncounterID,
+				"hooked":        false,
+				"hook_location": "",
+				"foul_hooked":   false,
+				"reason":        reason,
+			}, "")
+		}
+	})
+}
+
+func (r *Room) HandleReelAction(playerID, reqID, encounterID string, reelRate, rodAngleDeg float64) {
+	r.enqueueAsync(func(acc *roomStateAccess) {
+		slot, ok := acc.members[playerID]
+		if !ok || !slot.data.Connected {
+			return
+		}
+		enc, has := acc.encounters[playerID]
+		if !has || enc.HookedAt.IsZero() {
+			return
+		}
+		if encounterID != "" && encounterID != enc.EncounterID {
+			return
+		}
+		anomaly, err := enc.ApplyReelInput(reelRate, rodAngleDeg)
+		if anomaly && r.auditor != nil {
+			r.auditor.Record(playerID, r.cfg.RoomID, "fight_reel_input_anomaly", "medium", map[string]any{
+				"reel_rate": reelRate,
+				"rod_angle": rodAngleDeg,
+			})
+		}
+		if err != nil {
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_INVALID_FIGHT_INPUT",
+				"message": err.Error(),
+			})
+		}
+	})
+}
+
+func (r *Room) HandleDragUpdate(playerID, reqID, encounterID string, drag float64) {
+	r.enqueueAsync(func(acc *roomStateAccess) {
+		slot, ok := acc.members[playerID]
+		if !ok || !slot.data.Connected {
+			return
+		}
+		enc, has := acc.encounters[playerID]
+		if !has {
+			return
+		}
+		if encounterID != "" && encounterID != enc.EncounterID {
+			return
+		}
+		anomaly, err := enc.ApplyDragInput(drag)
+		if anomaly && r.auditor != nil {
+			r.auditor.Record(playerID, r.cfg.RoomID, "fight_drag_input_anomaly", "medium", map[string]any{"drag": drag})
+		}
+		if err != nil {
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_INVALID_DRAG",
+				"message": err.Error(),
+			})
+		}
+	})
+}
+
+func (r *Room) HandleLandingRequest(playerID, reqID, encounterID string) {
+	r.enqueueAsync(func(acc *roomStateAccess) {
+		if *acc.state != StateActive {
+			return
+		}
+		slot, ok := acc.members[playerID]
+		if !ok || !slot.data.Connected {
+			return
+		}
+		enc, has := acc.encounters[playerID]
+		if !has {
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_NO_ENCOUNTER",
+				"message": fishing.ErrNoActiveEncounter.Error(),
+			})
+			return
+		}
+		if encounterID != "" && encounterID != enc.EncounterID {
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_ENCOUNTER_MISMATCH",
+				"message": fishing.ErrEncounterMismatch.Error(),
+			})
+			return
+		}
+
+		now := time.Now()
+		pr := r.pondRules()
+		finalized, err := enc.FinalizeLandingWithRules(now, slot.data.VIPActive, pr, slot.data.Disqualified, slot.data.RuleStrikes)
+		if err != nil {
+			if enc.FishDistanceM > 6.0 && r.auditor != nil {
+				r.auditor.Record(playerID, r.cfg.RoomID, "premature_landing_attempt", "high", map[string]any{
+					"distance_m": enc.FishDistanceM,
+				})
+			}
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_LANDING_INVALID",
+				"message": err.Error(),
+			})
+			return
+		}
+
+		delete(acc.encounters, playerID)
+		slot.data.HasActiveBobber = false
+		slot.data.HookBaited = false
+		slot.data.FishingState = player.FishingSeated
+
+		var newGold int64
+		var newLevel int
+		var newXP int64
+
+		// Always read current balance so UI stays synced even when foul-hook awards 0 Gold
+		if r.cfg.Store != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			if prof0, curr0, err0 := r.cfg.Store.GetProfileAndCurrencies(ctx, playerID); err0 == nil {
+				if curr0 != nil {
+					newGold = curr0.GoldBalance
+				}
+				if prof0 != nil {
+					newLevel = prof0.Level
+					newXP = prof0.XP
+				}
+			}
+
+			// Consume 1 charge of custom crafted bait whether catch was valid or foul-hooked
+			if enc.Gear.BaitID != "" && enc.Gear.BaitID != "bait_pelet_standar" {
+				st, errB := r.cfg.Store.AdjustInventoryItem(ctx, playerID, "prepared_bait", enc.Gear.BaitID, -1, nil)
+				if errB != nil || (st != nil && st.Quantity <= 0) {
+					_, _ = r.cfg.Store.EquipBait(ctx, playerID, "bait_pelet_standar")
+					slot.data.Equipment.BaitID = "bait_pelet_standar"
+				}
+			}
+
+			if finalized.IsValidCatch {
+				slot.data.AnimState = player.AnimCelebrate
+				slot.data.LastCatchSpecies = finalized.SpeciesID
+				slot.data.LastCatchWeightKg = finalized.WeightKg
+				slot.data.SessionCatchCount++
+
+				attempt := database.FishingAttempt{
+					EncounterID:     finalized.EncounterID,
+					UserID:          playerID,
+					RoomID:          r.cfg.RoomID,
+					PondID:          r.cfg.PondID,
+					StationNumber:   slot.data.StationID,
+					RodID:           enc.Gear.RodID,
+					BaitItemID:      enc.Gear.BaitID,
+					Outcome:         "landed",
+					HookLocation:    string(finalized.HookLocation),
+					SpeciesID:       finalized.SpeciesID,
+					WeightKg:        finalized.WeightKg,
+					FightDurationMs: finalized.FightDurationMs,
+					CreatedAt:       now.UTC(),
+				}
+				catchRec := database.CatchRecord{
+					EncounterID:  finalized.EncounterID,
+					UserID:       playerID,
+					RoomID:       r.cfg.RoomID,
+					TournamentID: r.tournamentID(),
+					PondID:       r.cfg.PondID,
+					SpeciesID:    finalized.SpeciesID,
+					SpeciesName:  finalized.SpeciesName,
+					Rarity:       finalized.Rarity,
+					WeightKg:     finalized.WeightKg,
+					LengthCm:     finalized.LengthCm,
+					HookLocation: string(finalized.HookLocation),
+					IsValidCatch: true,
+					IsTrophy:     finalized.IsTrophy,
+					GoldAwarded:  finalized.GoldAwarded,
+					XPAwarded:    finalized.XPAwarded,
+					CaughtAt:     now.UTC(),
+				}
+				_, prof, curr, _, errDB := r.cfg.Store.RecordLandedCatch(ctx, attempt, catchRec, "catch_reward:"+finalized.EncounterID)
+				if errDB == nil && prof != nil && curr != nil {
+					newGold = curr.GoldBalance
+					newLevel = prof.Level
+					newXP = prof.XP
+				}
+			} else {
+				// FOUL-HOOKED FISH: Record audit attempt ONLY — ZERO official catch record, ZERO Gold, ZERO XP!
+				slot.data.AnimState = player.AnimSit
+				_ = r.cfg.Store.RecordFishingAttempt(ctx, database.FishingAttempt{
+					EncounterID:     finalized.EncounterID,
+					UserID:          playerID,
+					RoomID:          r.cfg.RoomID,
+					PondID:          r.cfg.PondID,
+					StationNumber:   slot.data.StationID,
+					RodID:           enc.Gear.RodID,
+					BaitItemID:      enc.Gear.BaitID,
+					Outcome:         "foul_hooked",
+					HookLocation:    string(finalized.HookLocation),
+					SpeciesID:       finalized.SpeciesID,
+					WeightKg:        finalized.WeightKg,
+					FightDurationMs: finalized.FightDurationMs,
+					CreatedAt:       now.UTC(),
+				})
+			}
+			cancel()
+		} else if finalized.IsValidCatch {
+			slot.data.AnimState = player.AnimCelebrate
+			slot.data.LastCatchSpecies = finalized.SpeciesID
+			slot.data.LastCatchWeightKg = finalized.WeightKg
+			slot.data.SessionCatchCount++
+		}
+
+		// MANDATORY GALATAMA RULE: ONLY mouth-hooked valid catches enter official leaderboard & trophy announcements!
+		if finalized.IsValidCatch {
+			acc.board.RecordCatch(
+				playerID,
+				slot.data.DisplayName,
+				slot.data.Appearance.AvatarID,
+				finalized.SpeciesID,
+				finalized.WeightKg,
+				now.UTC(),
+			)
+		} else {
+			acc.sendDirect(slot.sub, reqID, "RULE_VIOLATION", rules.ViolationVerdict{
+				Violated:    true,
+				Violation:   rules.ViolationFoulHook,
+				Penalty:     rules.PenaltyInvalidCatch,
+				Message:     finalized.RefereeNotes,
+				StrikeCount: slot.data.RuleStrikes,
+			})
+		}
+
+		acc.broadcast("LANDING_RESULT", map[string]any{
+			"player_id":           playerID,
+			"display_name":        slot.data.DisplayName,
+			"encounter_id":        finalized.EncounterID,
+			"species_id":          finalized.SpeciesID,
+			"species_name":        finalized.SpeciesName,
+			"size_tier":           finalized.SizeTier,
+			"rarity":              finalized.Rarity,
+			"weight_kg":           finalized.WeightKg,
+			"length_cm":           finalized.LengthCm,
+			"hook_location":       string(finalized.HookLocation),
+			"hook_location_label": finalized.HookLocationLabel,
+			"is_valid_catch":      finalized.IsValidCatch,
+			"validation_status":   finalized.ValidationStatus,
+			"referee_notes":       finalized.RefereeNotes,
+			"released_alive":      finalized.ReleasedAlive,
+			"is_babon":            finalized.IsBabon,
+			"is_jackpot":          finalized.IsJackpot,
+			"is_trophy":           finalized.IsTrophy,
+			"gold_awarded":        finalized.GoldAwarded,
+			"xp_awarded":          finalized.XPAwarded,
+			"fight_duration_ms":   finalized.FightDurationMs,
+			"gold_balance":        newGold,
+			"level":               newLevel,
+			"xp":                  newXP,
+		}, "")
+
+		if finalized.IsValidCatch && (finalized.IsTrophy || finalized.WeightKg >= 4.5) {
+			acc.broadcast("CATCH_ANNOUNCEMENT", map[string]any{
+				"player_id":     playerID,
+				"display_name":  slot.data.DisplayName,
+				"clan_tag":      slot.data.ClanTag,
+				"species_id":    finalized.SpeciesID,
+				"species_name":  finalized.SpeciesName,
+				"rarity":        finalized.Rarity,
+				"weight_kg":     finalized.WeightKg,
+				"hook_location": string(finalized.HookLocation),
+				"is_babon":      finalized.IsBabon,
+				"is_jackpot":    finalized.IsJackpot,
+				"is_trophy":     finalized.IsTrophy,
+				"station_id":    slot.data.StationID,
+			}, "")
+		}
+
+		if finalized.IsValidCatch {
+			acc.broadcast("LEADERBOARD_UPDATE", map[string]any{
+				"mode":    acc.rankMode,
+				"entries": acc.board.Snapshot(),
+			}, "")
+		}
+	})
+}
+
+// InspectOrMutateEncounterForTest runs fn safely inside the single-goroutine room actor for deterministic Go acceptance tests.
+// Never exposed over HTTP or WebSocket.
+func (r *Room) InspectOrMutateEncounterForTest(playerID string, fn func(enc *fishing.Encounter)) bool {
+	done := make(chan bool, 1)
+	r.enqueueAsync(func(acc *roomStateAccess) {
+		enc, ok := acc.encounters[playerID]
+		if ok && enc != nil && fn != nil {
+			fn(enc)
+		}
+		done <- ok
+	})
+	return <-done
+}
+
+func (r *Room) HandleRoomChat(playerID, reqID, rawText string) {
+	r.enqueueAsync(func(acc *roomStateAccess) {
+		slot, ok := acc.members[playerID]
+		if !ok || !slot.data.Connected {
+			return
+		}
+		now := time.Now()
+		if now.Sub(slot.data.LastChatAt) < 1100*time.Millisecond {
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_CHAT_RATE_LIMITED",
+				"message": "please wait before sending another chat message",
+			})
+			return
+		}
+		clean, err := chat.ValidateMessage(rawText)
+		if err != nil {
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_INVALID_CHAT",
+				"message": err.Error(),
+			})
+			return
+		}
+		slot.data.LastChatAt = now
+
+		payload := map[string]any{
+			"sender_id":    playerID,
+			"display_name": slot.data.DisplayName,
+			"clan_tag":     slot.data.ClanTag,
+			"channel":      "room",
+			"message":      clean,
+			"ts":           now.UnixMilli(),
+		}
+
+		for targetID, targetSlot := range acc.members {
+			if !targetSlot.data.Connected || targetSlot.sub == nil {
+				continue
+			}
+			if r.cfg.Store != nil && targetID != playerID {
+				blocked, _ := r.cfg.Store.IsBlockedBetween(context.Background(), playerID, targetID)
+				if blocked {
+					continue
+				}
+			}
+			acc.sendDirect(targetSlot.sub, "", "CHAT_RECEIVED", payload)
+		}
+	})
+}
+
+func (r *Room) RefreshPlayerProfile(playerID string, prof *database.PlayerProfile) {
+	if prof == nil {
+		return
+	}
+	r.enqueueAsync(func(acc *roomStateAccess) {
+		slot, ok := acc.members[playerID]
+		if !ok {
+			return
+		}
+		slot.data.DisplayName = prof.DisplayName
+		slot.data.ClanTag = prof.ClanTag
+		slot.data.VIPTier = prof.VIPTier
+		slot.data.VIPActive = prof.VIPTier > 0 && (prof.VIPExpiresAt == nil || prof.VIPExpiresAt.After(time.Now()))
+		slot.data.Appearance = player.Appearance{
+			AvatarID:      prof.AvatarID,
+			CharacterSkin: prof.CharacterSkin,
+			HatCosmetic:   prof.HatCosmetic,
+		}
+		slot.data.Equipment = player.EquipmentConfig{
+			RodID:  prof.EquippedRodID,
+			ReelID: prof.EquippedReelID,
+			LineID: prof.EquippedLineID,
+			HookID: prof.EquippedHookID,
+			BaitID: prof.EquippedBaitID,
+		}
+		acc.broadcast("PLAYER_JOINED", map[string]any{
+			"player":          slot.data.Snapshot(),
+			"profile_updated": true,
+		}, "")
+	})
+}
+
+func (r *Room) resolvePlayerGearAndBaitFull(
+	rp *player.RoomPlayer,
+	baitSize string,
+) (
+	fishing.GearStats,
+	map[string]float64,
+	inventory.BaitPhysicsProfile,
+	database.EquipmentItem,
+	database.EquipmentItem,
+	database.EquipmentItem,
+) {
+	baitProf := inventory.DefaultStarterBaitProfile()
+	if r.cfg.BaitLookup != nil && rp.Equipment.BaitID != "" && rp.Equipment.BaitID != "bait_pelet_standar" {
+		baitProf = r.cfg.BaitLookup(rp.Equipment.BaitID)
+	}
+	if baitSize == "small" {
+		baitProf.HookExposure = math.Min(0.90, baitProf.HookExposure+0.12)
+		baitProf.BaitWeightRatio = 0.96
+	} else if baitSize == "large" {
+		baitProf.HookExposure = math.Max(0.20, baitProf.HookExposure-0.16)
+		baitProf.BaitWeightRatio = 1.12
+	}
+
+	gear := fishing.GearStats{
+		RodID:             rp.Equipment.RodID,
+		ReelID:            rp.Equipment.ReelID,
+		LineID:            rp.Equipment.LineID,
+		HookID:            rp.Equipment.HookID,
+		BaitID:            rp.Equipment.BaitID,
+		MaxTensionKg:      6.2,
+		CastDistanceM:     20.0,
+		DragSmoothness:    0.75,
+		LineAeroFactor:    1.00,
+		BaitWeightRatio:   baitProf.BaitWeightRatio,
+		DurabilityRatio:   1.00,
+		HookExposure:      baitProf.HookExposure,
+		WaterStabilitySec: baitProf.WaterStabilitySec,
+		BaitQualityTier:   baitProf.QualityTier,
+		BaitTextureClass:  baitProf.TextureClass,
+		PlayerLevel:       1,
+	}
+	affinity := baitProf.SpeciesAffinity
+	if len(affinity) == 0 {
+		affinity = map[string]float64{"lele_master": 1.08, "ikan_mas": 1.05}
+	}
+
+	rodIt := database.EquipmentItem{ID: "rod_bamboo_starter", Name: "Joran Standar", MaxTensionKg: 6.5, CastDistanceM: 20.0}
+	lineIt := database.EquipmentItem{ID: "line_mono_6lb", Name: "Senar 6lb", MaxTensionKg: 5.8}
+	hookIt := database.EquipmentItem{
+		ID:           "hook_carbon_s6",
+		Name:         "Kail Tunggal Barbless #6",
+		MaxTensionKg: 7.0,
+		Stats:        map[string]string{"hook_type": "single_barbless", "hook_size": "6", "barbless": "true", "max_hooks": "1"},
+	}
+
+	if r.cfg.Store == nil {
+		return gear, affinity, baitProf, rodIt, lineIt, hookIt
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+
+	if prof, _, errP := r.cfg.Store.GetProfileAndCurrencies(ctx, rp.PlayerID); errP == nil && prof != nil {
+		gear.PlayerLevel = prof.Level
+	}
+
+	catalog, err := r.cfg.Store.ListEquipmentCatalog(ctx)
+	if err == nil {
+		byID := make(map[string]database.EquipmentItem, len(catalog))
+		for _, it := range catalog {
+			byID[it.ID] = it
+		}
+		if v, ok := byID[rp.Equipment.RodID]; ok {
+			rodIt = v
+		}
+		reel := byID[rp.Equipment.ReelID]
+		if v, ok := byID[rp.Equipment.LineID]; ok {
+			lineIt = v
+		}
+		if v, ok := byID[rp.Equipment.HookID]; ok {
+			hookIt = v
+		}
+
+		minLink := 100.0
+		for _, v := range []float64{rodIt.MaxTensionKg, reel.MaxTensionKg, lineIt.MaxTensionKg, hookIt.MaxTensionKg} {
+			if v > 0 && v < minLink {
+				minLink = v
+			}
+		}
+		if minLink < 100.0 {
+			gear.MaxTensionKg = minLink
+		}
+		if rodIt.CastDistanceM > 0 {
+			gear.CastDistanceM = rodIt.CastDistanceM
+		}
+		if reel.DragSmoothness > 0 {
+			gear.DragSmoothness = reel.DragSmoothness
+		}
+		if strings.Contains(lineIt.ID, "pe2_braid") {
+			gear.LineAeroFactor = 1.04
+		} else if strings.Contains(lineIt.ID, "fluorocarbon") {
+			gear.LineAeroFactor = 0.98
+		}
+		if owned, errO := r.cfg.Store.ListOwnedEquipment(ctx, rp.PlayerID); errO == nil {
+			for _, o := range owned {
+				if o.EquipmentID == rodIt.ID && rodIt.DurabilityMax > 0 {
+					gear.DurabilityRatio = float64(o.DurabilityCurrent) / float64(rodIt.DurabilityMax)
+					break
+				}
+			}
+		}
+	}
+
+	if rp.Equipment.BaitID != "" && strings.TrimSpace(rp.Equipment.BaitID) != "bait_pelet_standar" {
+		inv, errI := r.cfg.Store.ListPlayerInventory(ctx, rp.PlayerID)
+		if errI == nil {
+			for _, st := range inv {
+				if st.ItemType == "prepared_bait" && st.ItemID == rp.Equipment.BaitID && st.Quantity > 0 && len(st.Affinity) > 0 {
+					affinity = st.Affinity
+					break
+				}
+			}
+		}
+	}
+	return gear, affinity, baitProf, rodIt, lineIt, hookIt
+}
+
+func (r *Room) persistFailedAttempt(enc *fishing.Encounter) {
+	if r.cfg.Store == nil || enc == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = r.cfg.Store.RecordFishingAttempt(ctx, database.FishingAttempt{
+		EncounterID:     enc.EncounterID,
+		UserID:          enc.PlayerID,
+		RoomID:          r.cfg.RoomID,
+		PondID:          r.cfg.PondID,
+		StationNumber:   enc.StationID,
+		RodID:           enc.Gear.RodID,
+		BaitItemID:      enc.Gear.BaitID,
+		Outcome:         enc.ResultState,
+		HookLocation:    string(enc.HookLocation),
+		SpeciesID:       enc.SpeciesID,
+		WeightKg:        enc.FishWeightKg,
+		FightDurationMs: int(enc.FightDuration.Milliseconds()),
+		CreatedAt:       time.Now().UTC(),
+	})
+}
+
+func (r *Room) distributeTournamentPrizes(ctx context.Context, results []database.TournamentResultRecord) {
+	if r.cfg.Store == nil {
+		return
+	}
+	tID := r.tournamentID()
+	pCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	for _, res := range results {
+		if res.RewardGold > 0 {
+			_, _, _ = r.cfg.Store.ApplyCurrencyMutation(pCtx, database.CurrencyMutation{
+				UserID:         res.UserID,
+				IdempotencyKey: "tourney_prize_gold:" + tID + ":" + res.UserID,
+				Currency:       database.CurrencyGold,
+				Delta:          res.RewardGold,
+				Reason:         "tournament_prize",
+				ReferenceType:  "tournament",
+				ReferenceID:    tID,
+			})
+		}
+		if res.RewardTickets > 0 {
+			_, _, _ = r.cfg.Store.ApplyCurrencyMutation(pCtx, database.CurrencyMutation{
+				UserID:         res.UserID,
+				IdempotencyKey: "tourney_prize_ticket:" + tID + ":" + res.UserID,
+				Currency:       database.CurrencyTicket,
+				Delta:          int64(res.RewardTickets),
+				Reason:         "tournament_prize",
+				ReferenceType:  "tournament",
+				ReferenceID:    tID,
+			})
+		}
+	}
+	if tID != "" {
+		_ = r.cfg.Store.FinalizeTournamentResults(pCtx, tID, results)
+	}
+}
