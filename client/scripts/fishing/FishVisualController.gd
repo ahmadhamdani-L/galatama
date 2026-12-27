@@ -12,6 +12,10 @@ const PatinScene := preload("res://assets/models/patin_jambal.glb")
 const BawalScene := preload("res://assets/models/bawal_merah.glb")
 const HumanoidScene := preload("res://assets/models/angler_humanoid.glb")
 const WetFishShader := preload("res://shaders/fish_wet_skin.gdshader")
+const FishTexLele := preload("res://assets/textures/fish_lele_albedo.png")
+const FishTexCarp := preload("res://assets/textures/fish_carp_albedo.png")
+const FishTexBawal := preload("res://assets/textures/fish_bawal_albedo.png")
+const FishTexPatin := preload("res://assets/textures/fish_patin_albedo.png")
 
 const POOL_SIZE: int = 10
 
@@ -140,46 +144,43 @@ func trigger_water_splash(world_pos: Vector3, intensity: float = 1.0) -> void:
 	(root as CPUParticles3D).emitting = true
 
 
-## Applies non-uniform anatomical proportions for Small, Medium, Large, Babon, and Rare Trophy Galatama Lele!
-static func apply_fish_morphology(fish_instance: Node3D, size_tier: String, weight_kg: float = 4.0) -> void:
+## Applies unmistakable anatomical proportions scaling smoothly from real weight_kg + size_tier
+## (Kecil ~1.5kg -> Sedang ~3.5kg -> Besar ~5.5kg -> Babon ~8kg -> Indukan Raja Trophy >10kg)!
+static func apply_fish_morphology(fish_instance: Node3D, size_tier: String, weight_kg: float = -1.0) -> void:
 	if fish_instance == null:
 		return
-	var len_s: float = 0.72
-	var width_s: float = 0.70
-	var belly_s: float = 0.68
-	var head_broad: float = 1.0
+	var eff_w: float = weight_kg
+	if eff_w <= 0.0:
+		match size_tier:
+			"small":
+				eff_w = 1.6
+			"medium":
+				eff_w = 3.4
+			"large":
+				eff_w = 5.8
+			"babon":
+				eff_w = 8.4
+			"rare_trophy":
+				eff_w = 11.8
+			_:
+				eff_w = 3.6
+	# Continuous weight-driven growth curve: Babon (>7kg) & Trophy (>10kg) look dramatically bigger & thicker than Kecil (<2.4kg)!
+	var w_norm: float = clampf((eff_w - 1.2) / 11.0, 0.0, 1.0)
+	var len_s: float = lerpf(0.48, 1.34, pow(w_norm, 0.82))
+	var width_s: float = lerpf(0.42, 1.52, pow(w_norm, 0.92))
+	var belly_s: float = lerpf(0.42, 1.58, pow(w_norm, 0.95))
+	var head_broad: float = lerpf(0.92, 1.28, w_norm)
 
-	match size_tier:
-		"small":
-			len_s = 0.56
-			width_s = 0.48 # Slender juvenile Lele
-			belly_s = 0.48
-			head_broad = 0.94
-		"medium":
-			len_s = 0.74
-			width_s = 0.72
-			belly_s = 0.70
-			head_broad = 1.00
-		"large":
-			len_s = 0.90
-			width_s = 0.96
-			belly_s = 0.98
-			head_broad = 1.08
-		"babon":
-			len_s = 1.08
-			width_s = 1.22 # Broad heavy head & thick Babon trunk!
-			belly_s = 1.28
-			head_broad = 1.18
-		"rare_trophy":
-			len_s = 1.22
-			width_s = 1.38 # Massive Indukan Raja proportions!
-			belly_s = 1.44
-			head_broad = 1.26
-		_:
-			var w_norm: float = clampf((weight_kg - 1.5) / 9.5, 0.0, 1.0)
-			len_s = lerpf(0.58, 1.18, w_norm)
-			width_s = lerpf(0.50, 1.34, w_norm * w_norm * 0.4 + w_norm * 0.6)
-			belly_s = lerpf(0.50, 1.38, w_norm)
+	if size_tier == "babon":
+		len_s = maxf(len_s, 1.14)
+		width_s = maxf(width_s, 1.32)
+		belly_s = maxf(belly_s, 1.38)
+		head_broad = maxf(head_broad, 1.22)
+	elif size_tier == "rare_trophy":
+		len_s = maxf(len_s, 1.28)
+		width_s = maxf(width_s, 1.48)
+		belly_s = maxf(belly_s, 1.54)
+		head_broad = maxf(head_broad, 1.28)
 
 	fish_instance.scale = Vector3(width_s, belly_s, len_s)
 	var skel := fish_instance.get_node_or_null("LeleRig/Skeleton3D") as Skeleton3D
@@ -214,10 +215,23 @@ static func scene_for_species(species_key: String) -> PackedScene:
 			return LeleScene
 
 
+static func texture_for_species(species_key: String) -> Texture2D:
+	match resolve_species_key(species_key):
+		"carp":
+			return FishTexCarp
+		"patin":
+			return FishTexPatin
+		"bawal":
+			return FishTexBawal
+		_:
+			return FishTexLele
+
+
 static func apply_lifelike_wet_shader(fish_instance: Node3D, species_spec: Variant = "lele") -> void:
 	if fish_instance == null:
 		return
 	var skey: String = "carp" if (typeof(species_spec) == TYPE_BOOL and bool(species_spec)) else ("lele" if typeof(species_spec) == TYPE_BOOL else resolve_species_key(String(species_spec)))
+	var sp_tex: Texture2D = texture_for_species(skey)
 	for c in fish_instance.find_children("*", "MeshInstance3D", true, false):
 		var mi := c as MeshInstance3D
 		if mi == null or mi.mesh == null:
@@ -227,46 +241,24 @@ static func apply_lifelike_wet_shader(fish_instance: Node3D, species_spec: Varia
 			if bmat == null:
 				continue
 			var rname := bmat.resource_name
-			if "Iris" in rname or "Pupil" in rname or "Eye" in rname:
+			if "Iris" in rname or "Pupil" in rname or "Eye" in rname or "Barbel" in rname or "Mouth" in rname:
 				continue
 			var sh := ShaderMaterial.new()
 			sh.shader = WetFishShader
+			sh.set_shader_parameter("use_albedo_tex", sp_tex != null)
+			if sp_tex != null:
+				sh.set_shader_parameter("albedo_tex", sp_tex)
 			if "Fin" in rname:
 				sh.set_shader_parameter("species_kind", 2)
-				match skey:
-					"carp":
-						sh.set_shader_parameter("primary_tint", Color(0.26, 0.16, 0.08))
-						sh.set_shader_parameter("secondary_tint", Color(0.56, 0.32, 0.13))
-					"patin":
-						sh.set_shader_parameter("primary_tint", Color(0.18, 0.22, 0.28))
-						sh.set_shader_parameter("secondary_tint", Color(0.46, 0.52, 0.60))
-					"bawal":
-						sh.set_shader_parameter("primary_tint", Color(0.48, 0.10, 0.08))
-						sh.set_shader_parameter("secondary_tint", Color(0.86, 0.22, 0.12))
-					_:
-						sh.set_shader_parameter("primary_tint", Color(0.14, 0.14, 0.12))
-						sh.set_shader_parameter("secondary_tint", Color(0.28, 0.25, 0.19))
 			elif skey == "carp":
 				sh.set_shader_parameter("species_kind", 1)
-				sh.set_shader_parameter("primary_tint", Color(0.19, 0.22, 0.11))
-				sh.set_shader_parameter("secondary_tint", Color(0.58, 0.38, 0.14))
-				sh.set_shader_parameter("belly_tint", Color(0.76, 0.72, 0.62))
 			elif skey == "patin":
 				sh.set_shader_parameter("species_kind", 3)
-				sh.set_shader_parameter("primary_tint", Color(0.18, 0.24, 0.32))
-				sh.set_shader_parameter("secondary_tint", Color(0.68, 0.74, 0.80))
-				sh.set_shader_parameter("belly_tint", Color(0.90, 0.92, 0.94))
 			elif skey == "bawal":
 				sh.set_shader_parameter("species_kind", 4)
-				sh.set_shader_parameter("primary_tint", Color(0.17, 0.20, 0.24))
-				sh.set_shader_parameter("secondary_tint", Color(0.52, 0.56, 0.62))
-				sh.set_shader_parameter("belly_tint", Color(0.86, 0.22, 0.11))
 			else:
 				sh.set_shader_parameter("species_kind", 0)
-				sh.set_shader_parameter("primary_tint", Color(0.10, 0.11, 0.08))
-				sh.set_shader_parameter("secondary_tint", Color(0.24, 0.22, 0.15))
-				sh.set_shader_parameter("belly_tint", Color(0.68, 0.65, 0.58))
-			sh.set_shader_parameter("wetness", 0.96)
+			sh.set_shader_parameter("wetness", 0.95)
 			mi.set_surface_override_material(s, sh)
 
 

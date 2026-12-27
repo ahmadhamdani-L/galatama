@@ -19,8 +19,8 @@ var (
 )
 
 const (
-	TicketGoldPrice    int64 = 150
-	TicketDiamondPrice int64 = 5
+	TicketGoldPrice    int64 = 1500
+	TicketDiamondPrice int64 = 15
 	VIP7DayDiamonds    int64 = 50
 	VIP30DayDiamonds   int64 = 160
 )

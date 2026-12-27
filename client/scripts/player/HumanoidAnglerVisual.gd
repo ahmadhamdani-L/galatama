@@ -6,6 +6,14 @@ class_name HumanoidAnglerVisual
 const HumanoidScene := preload("res://assets/models/angler_humanoid.glb")
 const SpinningRodScene := preload("res://assets/models/fishing_rod_spinning.glb")
 const HandNetScene := preload("res://assets/models/landing_net_hand.glb")
+const JerseyAtlasTex := preload("res://assets/textures/angler_jersey_atlas.png")
+const FaceAtlasTex := preload("res://assets/textures/angler_face_albedo.png")
+const JerseyFoldsTex := preload("res://assets/jersey_folds.png")
+const AnglerSurfaceShader := preload("res://shaders/angler_surface.gdshader")
+
+static var _rod_mat_cache: Dictionary = {}
+static var _reel_mat_cache: Dictionary = {}
+static var _solid_mat_cache: Dictionary = {}
 
 const LOOPING_ANIMS := {
 	"idle_standing": true,
@@ -61,7 +69,11 @@ func set_stance(standing: bool) -> void:
 	standing_cast = standing
 	_one_shot_timer = 0.0
 	_current_anim = ""
-	play_blended("waiting_bite", 0.42)
+	var trans_clip := "stand_up" if standing else "sit_down"
+	if _anim_player != null and _anim_player.has_animation(trans_clip):
+		play_one_shot(trans_clip, 0.38, "waiting_bite", 0.14)
+	else:
+		play_blended("waiting_bite", 0.42)
 
 
 func _stance_clip(action: String) -> String:
@@ -109,6 +121,8 @@ func _ready() -> void:
 	_bucket_mesh = _humanoid_root.get_node_or_null("AnglerRig/Skeleton3D/HatBucketMesh") as Node3D
 	_glasses_mesh = _humanoid_root.get_node_or_null("AnglerRig/Skeleton3D/AccessoryGlassesMesh") as Node3D
 	_eyelid_mesh = _humanoid_root.get_node_or_null("AnglerRig/Skeleton3D/EyelidBlinkMesh") as Node3D
+	if _caping_mesh != null:
+		_caping_mesh.visible = false
 	if _peci_mesh != null:
 		_peci_mesh.visible = false
 	if _bucket_mesh != null:
@@ -122,12 +136,32 @@ func _ready() -> void:
 		if part is MeshInstance3D and part.mesh != null:
 			for index in part.mesh.get_surface_count():
 				var base = part.mesh.surface_get_material(index)
-				if base is StandardMaterial3D and base.resource_name in ["Mat_Skin","Mat_Hair","Mat_Cap"]:
+				if base is StandardMaterial3D and base.resource_name in ["Mat_Skin", "Mat_Hair", "Mat_Cap"]:
 					var detail := ShaderMaterial.new()
-					detail.shader = preload("res://shaders/angler_surface.gdshader")
-					detail.set_shader_parameter("pigment",base.albedo_color)
-					detail.set_shader_parameter("surface_kind",["Mat_Skin","Mat_Hair","Mat_Cap"].find(base.resource_name))
-					part.set_surface_override_material(index,detail)
+					detail.shader = AnglerSurfaceShader
+					detail.set_shader_parameter("pigment", base.albedo_color)
+					detail.set_shader_parameter("surface_kind", ["Mat_Skin", "Mat_Hair", "Mat_Cap"].find(base.resource_name))
+					part.set_surface_override_material(index, detail)
+				elif base is StandardMaterial3D and base.resource_name == "Mat_Face":
+					var f_def := ShaderMaterial.new()
+					f_def.shader = AnglerSurfaceShader
+					f_def.set_shader_parameter("surface_kind", 0)
+					f_def.set_shader_parameter("use_albedo_tex", true)
+					f_def.set_shader_parameter("albedo_tex", FaceAtlasTex)
+					f_def.set_shader_parameter("pigment", Color(1.0, 1.0, 1.0))
+					f_def.set_shader_parameter("tint_mix", 0.0)
+					part.set_surface_override_material(index, f_def)
+				elif base is StandardMaterial3D and base.resource_name == "Mat_IndonesianJersey":
+					var j_def := ShaderMaterial.new()
+					j_def.shader = AnglerSurfaceShader
+					j_def.set_shader_parameter("surface_kind", 3)
+					j_def.set_shader_parameter("use_albedo_tex", true)
+					j_def.set_shader_parameter("albedo_tex", JerseyAtlasTex)
+					j_def.set_shader_parameter("use_fold_normal", true)
+					j_def.set_shader_parameter("fold_normal", JerseyFoldsTex)
+					j_def.set_shader_parameter("pigment", Color(1.0, 1.0, 1.0))
+					j_def.set_shader_parameter("tint_mix", 0.0)
+					part.set_surface_override_material(index, j_def)
 	_configure_animation_loops()
 	_setup_upper_lower_blend_tree()
 	_attach_equipment_to_hands()
@@ -148,7 +182,7 @@ func _setup_upper_lower_blend_tree() -> void:
 	var blend2 := AnimationNodeBlend2.new()
 	blend2.filter_enabled = true
 	var skel_rel := String(_humanoid_root.get_path_to(_skeleton))
-	for upper_bone in ["Spine", "Chest", "Neck", "Head", "UpperArm.L", "ForeArm.L", "Hand.L", "UpperArm.R", "ForeArm.R", "Hand.R", "RodGrip"]:
+	for upper_bone in ["Spine", "Chest", "Neck", "Head", "Shoulder.L", "UpperArm.L", "ForeArm.L", "Hand.L", "FingerGrip.L", "Thumb.L", "Shoulder.R", "UpperArm.R", "ForeArm.R", "Hand.R", "FingerGrip.R", "Thumb.R", "RodGrip"]:
 		blend2.set_filter_path(NodePath(skel_rel + ":" + upper_bone), true)
 	bt.add_node("BaseAnim", base_node, Vector2(0, 0))
 	bt.add_node("UpperAnim", upper_node, Vector2(0, 160))
@@ -266,7 +300,7 @@ func apply_appearance(skin_id: String, hat_id: String, is_remote: bool = false, 
 	var accent_col := Color(0.84, 0.14, 0.15)
 	var pants_col := Color(0.13, 0.14, 0.17)
 	var cap_col := Color(0.03, 0.04, 0.06)
-	var skin_col := Color(0.52, 0.28, 0.16)
+	var skin_col := Color(0.655, 0.443, 0.302)
 
 	if is_remote:
 		var pal: Array = REMOTE_CLUB_PALETTES[hash_v % REMOTE_CLUB_PALETTES.size()]
@@ -317,39 +351,42 @@ func apply_appearance(skin_id: String, hat_id: String, is_remote: bool = false, 
 				continue
 			if base_mat.resource_name == "Mat_IndonesianJersey" and base_mat is StandardMaterial3D:
 				var j_sh := ShaderMaterial.new()
-				j_sh.shader = preload("res://shaders/angler_surface.gdshader")
+				j_sh.shader = AnglerSurfaceShader
 				j_sh.set_shader_parameter("surface_kind", 3)
 				j_sh.set_shader_parameter("use_albedo_tex", true)
-				j_sh.set_shader_parameter("albedo_tex", (base_mat as StandardMaterial3D).albedo_texture)
+				j_sh.set_shader_parameter("albedo_tex", JerseyAtlasTex)
 				j_sh.set_shader_parameter("use_fold_normal", true)
-				j_sh.set_shader_parameter("fold_normal", preload("res://assets/jersey_folds.png"))
+				j_sh.set_shader_parameter("fold_normal", JerseyFoldsTex)
 				j_sh.set_shader_parameter("pigment", shirt_col.lightened(0.28) if (is_remote or skin_id != "angler_jacket_blue") else Color(1.0, 1.0, 1.0))
 				j_sh.set_shader_parameter("tint_mix", 0.56 if is_remote else (0.48 if skin_id != "angler_jacket_blue" else 0.0))
 				_body_mesh.set_surface_override_material(s, j_sh)
+			elif base_mat.resource_name == "Mat_Face":
+				var face_sh := ShaderMaterial.new()
+				face_sh.shader = AnglerSurfaceShader
+				face_sh.set_shader_parameter("surface_kind", 0)
+				face_sh.set_shader_parameter("use_albedo_tex", true)
+				face_sh.set_shader_parameter("albedo_tex", FaceAtlasTex)
+				face_sh.set_shader_parameter("pigment", skin_col.lightened(0.45) if is_remote else Color(1.0, 1.0, 1.0))
+				face_sh.set_shader_parameter("tint_mix", 0.25 if is_remote else 0.0)
+				_body_mesh.set_surface_override_material(s, face_sh)
 			elif base_mat.resource_name.begins_with("Mat_Skin"):
 				var skin_sh := ShaderMaterial.new()
-				skin_sh.shader = preload("res://shaders/angler_surface.gdshader")
+				skin_sh.shader = AnglerSurfaceShader
 				skin_sh.set_shader_parameter("pigment", skin_col)
 				skin_sh.set_shader_parameter("surface_kind", 0)
 				_body_mesh.set_surface_override_material(s, skin_sh)
 			elif base_mat.resource_name.begins_with("Mat_ShirtPrimary"):
 				var m_sh := ShaderMaterial.new()
-				m_sh.shader = preload("res://shaders/angler_surface.gdshader")
+				m_sh.shader = AnglerSurfaceShader
 				m_sh.set_shader_parameter("surface_kind", 3)
 				m_sh.set_shader_parameter("pigment", shirt_col)
 				m_sh.set_shader_parameter("use_fold_normal", true)
-				m_sh.set_shader_parameter("fold_normal", preload("res://assets/jersey_folds.png"))
+				m_sh.set_shader_parameter("fold_normal", JerseyFoldsTex)
 				_body_mesh.set_surface_override_material(s, m_sh)
 			elif base_mat.resource_name.begins_with("Mat_ShirtAccent"):
-				var ma := StandardMaterial3D.new()
-				ma.albedo_color = accent_col
-				ma.roughness = 0.50
-				_body_mesh.set_surface_override_material(s, ma)
+				_body_mesh.set_surface_override_material(s, _get_cached_solid_mat("acc_" + accent_col.to_html(false), accent_col, 0.50, 0.0))
 			elif base_mat.resource_name.begins_with("Mat_Pants"):
-				var mp := StandardMaterial3D.new()
-				mp.albedo_color = pants_col
-				mp.roughness = 0.78
-				_body_mesh.set_surface_override_material(s, mp)
+				_body_mesh.set_surface_override_material(s, _get_cached_solid_mat("pants_" + pants_col.to_html(false), pants_col, 0.78, 0.0))
 
 	if _cap_mesh is MeshInstance3D:
 		var cmi := _cap_mesh as MeshInstance3D
@@ -391,59 +428,74 @@ func set_rod_visible(vis: bool) -> void:
 		_rod_instance.visible = vis
 
 
+static func _get_cached_solid_mat(key: String, col: Color, rough: float, metal: float) -> StandardMaterial3D:
+	if _solid_mat_cache.has(key):
+		return _solid_mat_cache[key] as StandardMaterial3D
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.roughness = rough
+	m.metallic = metal
+	_solid_mat_cache[key] = m
+	return m
+
+
 func apply_rod_tier_visual(rod_id: String) -> void:
 	if _rod_instance == null:
 		return
-	# Distinct 7-Tier 3D PBR Rod Blank & Reel Accent Palettes so high-tier rods look visibly prestige in-hand!
-	var blank_col := Color(0.24, 0.34, 0.22)
-	var accent_col := Color(0.76, 0.78, 0.80)
-	var metallic := 0.28
-	var rough := 0.44
-	match rod_id:
-		"rod_bamboo_starter":
-			blank_col = Color(0.46, 0.36, 0.20) # Warm natural bamboo
-			accent_col = Color(0.26, 0.34, 0.22)
-			metallic = 0.14
-			rough = 0.54
-		"rod_fiber_harian":
-			blank_col = Color(0.14, 0.36, 0.58) # Blue fiberglass
-			accent_col = Color(0.84, 0.88, 0.92)
-			metallic = 0.32
-			rough = 0.36
-		"rod_carbon_subang":
-			blank_col = Color(0.12, 0.14, 0.18) # Matte carbon weave + orange trim
-			accent_col = Color(0.96, 0.48, 0.14)
-			metallic = 0.48
-			rough = 0.28
-		"rod_graphite_bogor":
-			blank_col = Color(0.20, 0.16, 0.34) # Royal graphite + silver
-			accent_col = Color(0.78, 0.86, 0.96)
-			metallic = 0.56
-			rough = 0.24
-		"rod_titan_babon":
-			blank_col = Color(0.14, 0.15, 0.17) # Gunmetal titanium + gold accents
-			accent_col = Color(0.96, 0.78, 0.22)
-			metallic = 0.72
-			rough = 0.20
-		"rod_toray_monster":
-			blank_col = Color(0.58, 0.08, 0.12) # Crimson carbon monster blank
-			accent_col = Color(0.98, 0.86, 0.32)
-			metallic = 0.74
-			rough = 0.18
-		"rod_raja_galatama":
-			blank_col = Color(0.92, 0.72, 0.18) # Prestige Nusantara Gold Championship Blank!
-			accent_col = Color(0.12, 0.13, 0.16)
-			metallic = 0.86
-			rough = 0.16
-
-	var blank_mat := StandardMaterial3D.new()
-	blank_mat.albedo_color = blank_col
-	blank_mat.metallic = metallic
-	blank_mat.roughness = rough
-	var acc_mat := StandardMaterial3D.new()
-	acc_mat.albedo_color = accent_col
-	acc_mat.metallic = clampf(metallic + 0.15, 0.2, 0.92)
-	acc_mat.roughness = maxf(0.14, rough - 0.08)
+	var mats: Array = _rod_mat_cache.get(rod_id, [])
+	if mats.is_empty():
+		var blank_col := Color(0.24, 0.34, 0.22)
+		var accent_col := Color(0.76, 0.78, 0.80)
+		var metallic := 0.28
+		var rough := 0.44
+		match rod_id:
+			"rod_bamboo_starter":
+				blank_col = Color(0.46, 0.36, 0.20)
+				accent_col = Color(0.26, 0.34, 0.22)
+				metallic = 0.14
+				rough = 0.54
+			"rod_fiber_harian":
+				blank_col = Color(0.14, 0.36, 0.58)
+				accent_col = Color(0.84, 0.88, 0.92)
+				metallic = 0.32
+				rough = 0.36
+			"rod_carbon_subang":
+				blank_col = Color(0.12, 0.14, 0.18)
+				accent_col = Color(0.96, 0.48, 0.14)
+				metallic = 0.48
+				rough = 0.28
+			"rod_graphite_bogor":
+				blank_col = Color(0.20, 0.16, 0.34)
+				accent_col = Color(0.78, 0.86, 0.96)
+				metallic = 0.56
+				rough = 0.24
+			"rod_titan_babon":
+				blank_col = Color(0.14, 0.15, 0.17)
+				accent_col = Color(0.96, 0.78, 0.22)
+				metallic = 0.72
+				rough = 0.20
+			"rod_toray_monster":
+				blank_col = Color(0.58, 0.08, 0.12)
+				accent_col = Color(0.98, 0.86, 0.32)
+				metallic = 0.74
+				rough = 0.18
+			"rod_raja_galatama":
+				blank_col = Color(0.92, 0.72, 0.18)
+				accent_col = Color(0.12, 0.13, 0.16)
+				metallic = 0.86
+				rough = 0.16
+		var blank_mat := StandardMaterial3D.new()
+		blank_mat.albedo_color = blank_col
+		blank_mat.metallic = metallic
+		blank_mat.roughness = rough
+		var acc_mat := StandardMaterial3D.new()
+		acc_mat.albedo_color = accent_col
+		acc_mat.metallic = clampf(metallic + 0.15, 0.2, 0.92)
+		acc_mat.roughness = maxf(0.14, rough - 0.08)
+		mats = [blank_mat, acc_mat]
+		_rod_mat_cache[rod_id] = mats
+	var blank_mat: StandardMaterial3D = mats[0]
+	var acc_mat: StandardMaterial3D = mats[1]
 
 	for child in _rod_instance.find_children("*", "MeshInstance3D", true, false):
 		var mi := child as MeshInstance3D
@@ -455,54 +507,59 @@ func apply_rod_tier_visual(rod_id: String) -> void:
 		for s in range(mi.mesh.get_surface_count()):
 			var bmat := mi.mesh.surface_get_material(s)
 			var rname := bmat.resource_name if bmat != null else ""
-			if "Blank" in rname or "Rod" in rname or "Shaft" in rname or s == 0:
+			if "Blank" in rname or "Rod" in rname or "Shaft" in rname:
 				mi.set_surface_override_material(s, blank_mat)
-			elif "Guide" in rname or "Metal" in rname or "Accent" in rname:
+			elif "Guide" in rname or "Gold" in rname or "Accent" in rname:
 				mi.set_surface_override_material(s, acc_mat)
 
 
 func apply_reel_tier_visual(reel_id: String) -> void:
 	if _rod_instance == null:
 		return
-	var body_col := Color(0.24, 0.27, 0.31)
-	var spool_col := Color(0.76, 0.80, 0.86)
-	var metallic := 0.55
-	var rough := 0.34
-	var low := reel_id.to_lower()
-	if "stella" in low or "raja" in low or "master" in low:
-		body_col = Color(0.11, 0.12, 0.15)
-		spool_col = Color(0.98, 0.80, 0.22) # Obsidian + Championship Gold Spool!
-		metallic = 0.90
-		rough = 0.14
-	elif "shimano" in low or "pro" in low or "titan" in low or "babon" in low:
-		body_col = Color(0.18, 0.22, 0.28)
-		spool_col = Color(0.95, 0.72, 0.20) # Titanium + Anodized Gold Spool
-		metallic = 0.82
-		rough = 0.20
-	elif "daiwa" in low or "monster" in low or "toray" in low:
-		body_col = Color(0.56, 0.10, 0.14)
-		spool_col = Color(0.92, 0.84, 0.42) # Crimson Metal + Gold Spool
-		metallic = 0.80
-		rough = 0.22
-	elif "galatama" in low or "3000" in low or "subang" in low or "bogor" in low:
-		body_col = Color(0.14, 0.42, 0.52)
-		spool_col = Color(0.84, 0.92, 0.96) # Metallic Teal + Machined Silver Spool
-		metallic = 0.74
-		rough = 0.24
-	elif "harian" in low or "2000" in low:
-		body_col = Color(0.22, 0.34, 0.48)
-		spool_col = Color(0.78, 0.84, 0.90) # Steel Blue
-		metallic = 0.62
-		rough = 0.30
-
-	var body_mat := StandardMaterial3D.new()
-	body_mat.albedo_color = body_col
-	body_mat.metallic = metallic
-	body_mat.roughness = rough
-	var spool_mat := StandardMaterial3D.new()
-	spool_mat.albedo_color = spool_col
-	spool_mat.metallic = clampf(metallic + 0.10, 0.4, 0.96)
-	spool_mat.roughness = maxf(0.12, rough - 0.08)
+	var mats: Array = _reel_mat_cache.get(reel_id, [])
+	if mats.is_empty():
+		var body_col := Color(0.24, 0.27, 0.31)
+		var spool_col := Color(0.76, 0.80, 0.86)
+		var metallic := 0.55
+		var rough := 0.34
+		var low := reel_id.to_lower()
+		if "stella" in low or "raja" in low or "master" in low:
+			body_col = Color(0.11, 0.12, 0.15)
+			spool_col = Color(0.98, 0.80, 0.22)
+			metallic = 0.90
+			rough = 0.14
+		elif "shimano" in low or "pro" in low or "titan" in low or "babon" in low:
+			body_col = Color(0.18, 0.22, 0.28)
+			spool_col = Color(0.95, 0.72, 0.20)
+			metallic = 0.82
+			rough = 0.20
+		elif "daiwa" in low or "monster" in low or "toray" in low:
+			body_col = Color(0.56, 0.10, 0.14)
+			spool_col = Color(0.92, 0.84, 0.42)
+			metallic = 0.80
+			rough = 0.22
+		elif "galatama" in low or "3000" in low or "subang" in low or "bogor" in low:
+			body_col = Color(0.14, 0.42, 0.52)
+			spool_col = Color(0.84, 0.92, 0.96)
+			metallic = 0.74
+			rough = 0.24
+		elif "harian" in low or "2000" in low:
+			body_col = Color(0.22, 0.34, 0.48)
+			spool_col = Color(0.78, 0.84, 0.90)
+			metallic = 0.62
+			rough = 0.30
+		var body_mat := StandardMaterial3D.new()
+		body_mat.albedo_color = body_col
+		body_mat.metallic = metallic
+		body_mat.roughness = rough
+		var spool_mat := StandardMaterial3D.new()
+		spool_mat.albedo_color = spool_col
+		spool_mat.metallic = clampf(metallic + 0.10, 0.4, 0.96)
+		spool_mat.roughness = maxf(0.12, rough - 0.08)
+		mats = [body_mat, spool_mat]
+		_reel_mat_cache[reel_id] = mats
+	var body_mat: StandardMaterial3D = mats[0]
+	var spool_mat: StandardMaterial3D = mats[1]
 
 	for child in _rod_instance.find_children("*", "MeshInstance3D", true, false):
 		var mi := child as MeshInstance3D
@@ -514,7 +571,7 @@ func apply_reel_tier_visual(reel_id: String) -> void:
 			var bmat := mi.mesh.surface_get_material(s)
 			var rname := (bmat.resource_name if bmat != null else "").to_lower()
 			if is_reel_node or "reel" in rname or "spool" in rname:
-				var use_spool := ("spool" in m_low or "spool" in rname or "bail" in m_low or "crank" in m_low or s == 1)
+				var use_spool := ("spool" in m_low or "spool" in rname or "bail" in m_low or "crank" in m_low or "gold" in rname)
 				mi.set_surface_override_material(s, spool_mat if use_spool else body_mat)
 
 
@@ -665,10 +722,17 @@ func _process(delta: float) -> void:
 			var osc_offset := sin(crank_phase * 0.65) * 0.0095 if is_reeling_anim else 0.0
 			_rod_skeleton.set_bone_pose_position(spool_bone, spool_rest_pos + Vector3(0.0, 0.0, osc_offset))
 
-		var axle := Vector3(0.022, -0.075, -0.005)
-		var offset := Vector3(0.048, -0.025, -0.010)
 		var gripping_foregrip := _current_anim in ["rod_pump_lift", "rod_bending_heavy", "hook_setting", "casting_prepare", "casting_release"]
-		reel_grip.knob = Vector3(0.0, 0.0, -0.185) if gripping_foregrip else (axle + offset.rotated(Vector3.RIGHT, crank_phase))
+		if gripping_foregrip:
+			reel_grip.knob = Vector3(0.0, 0.0, 0.185)
+			reel_grip.finger_curl_rad = -0.84
+		else:
+			# Read the EXACT live ReelCrank bone pose so the left hand locks directly onto the EVA power knob!
+			var crank_pose := _rod_skeleton.get_bone_global_pose(crank_bone)
+			# EVA power knob sits at +0.051m along crank bone +Y (outward) and -0.025m radial offset from axle
+			var knob_local := crank_pose * Vector3(0.0, 0.051, 0.025)
+			reel_grip.knob = knob_local
+			reel_grip.finger_curl_rad = -0.92 if is_reeling_anim else -0.68
 		var holding := _rod_instance.visible and _current_anim in ["rod_holding", "waiting_bite", "bobber_observation", "casting_prepare", "casting_release", "hook_setting", "fish_fight", "rod_bending_heavy", "rod_pump_lift", "line_pay_out", "reeling", "retrieve_line"]
 		reel_grip.influence = move_toward(reel_grip.influence, float(holding), delta * 7.5)
 		reel_grip.active = reel_grip.influence > 0.0

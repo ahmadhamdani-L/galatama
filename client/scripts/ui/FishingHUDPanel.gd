@@ -23,6 +23,9 @@ var _wait_bottom_pill: PanelContainer
 var _wait_bottom_lbl: Label
 
 var _stance_button: Button
+var _tactics_toggle_btn: Button
+var _tactics_drawer: PanelContainer
+var _tactics_open: bool = false
 var _preset_pills_box: HBoxContainer
 var _rig_stoper_box: HBoxContainer
 var _rig_btn: Button
@@ -185,56 +188,81 @@ func _build_hud_elements() -> void:
 	_arc_gauge.visible = false
 	add_child(_arc_gauge)
 
-	# Quick Short / Medium / Long Tactical Zone Pills (ergonomic phone safe-zone!)
+	# Collapsible Premium "Teknik & Taktik" Drawer (Closed by default for clean screen; tap to toggle Pelampung/Stoper/Bom/Jarak/Berdiri!)
+	_tactics_toggle_btn = Button.new()
+	_tactics_toggle_btn.custom_minimum_size = Vector2(210, 36)
+	_tactics_toggle_btn.add_theme_font_size_override("font_size", 12)
+	_tactics_toggle_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.06, 0.13, 0.19, 0.92), 18, Color(0.98, 0.80, 0.28, 0.68), 1))
+	_tactics_toggle_btn.add_theme_stylebox_override("hover", Widgets.make_glass_pill(Color(0.10, 0.20, 0.28, 0.96), 18, Color(1.0, 0.86, 0.36, 0.92), 1))
+	_tactics_toggle_btn.text = "⚙ Teknik: Pelampung · Tengah ▴"
+	_tactics_toggle_btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_tactics_toggle_btn.offset_left = -282
+	_tactics_toggle_btn.offset_top = -226
+	_tactics_toggle_btn.offset_right = -72
+	_tactics_toggle_btn.offset_bottom = -190
+	_tactics_toggle_btn.pressed.connect(func():
+		AudioManager.play_ui_tap()
+		_tactics_open = not _tactics_open
+		_apply_phase_ui()
+	)
+	add_child(_tactics_toggle_btn)
+
+	_tactics_drawer = PanelContainer.new()
+	var td_sb := Widgets.make_glass_pill(Color(0.05, 0.10, 0.15, 0.94), 16, Color(0.98, 0.80, 0.28, 0.55), 1)
+	td_sb.content_margin_left = 10
+	td_sb.content_margin_right = 10
+	td_sb.content_margin_top = 8
+	td_sb.content_margin_bottom = 8
+	_tactics_drawer.add_theme_stylebox_override("panel", td_sb)
+	_tactics_drawer.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_tactics_drawer.offset_left = -526
+	_tactics_drawer.offset_top = -336
+	_tactics_drawer.offset_right = -72
+	_tactics_drawer.offset_bottom = -232
+	_tactics_drawer.visible = false
+	add_child(_tactics_drawer)
+
+	var td_vbox := VBoxContainer.new()
+	td_vbox.add_theme_constant_override("separation", 6)
+	_tactics_drawer.add_child(td_vbox)
+
+	# Row 1 inside collapsible drawer: Rig (Pelampung vs Glosor), Stoper Depth, Chum/Boman & Rod Durability
+	_rig_stoper_box = HBoxContainer.new()
+	_rig_stoper_box.alignment = BoxContainer.ALIGNMENT_END
+	_rig_stoper_box.add_theme_constant_override("separation", 6)
+	td_vbox.add_child(_rig_stoper_box)
+
+	# Row 2 inside collapsible drawer: Quick Short/Med/Long Cast + Sit/Stand Stance
 	_preset_pills_box = HBoxContainer.new()
-	_preset_pills_box.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_preset_pills_box.offset_left = -478
-	_preset_pills_box.offset_top = -218
-	_preset_pills_box.offset_right = -202
-	_preset_pills_box.offset_bottom = -168
+	_preset_pills_box.alignment = BoxContainer.ALIGNMENT_END
 	_preset_pills_box.add_theme_constant_override("separation", 6)
-	add_child(_preset_pills_box)
+	td_vbox.add_child(_preset_pills_box)
+
+	for pair in [["Pendek", 0.22], ["Sedang", 0.52], ["Jauh", 0.88]]:
+		var pb := Button.new()
+		pb.text = String(pair[0])
+		pb.custom_minimum_size = Vector2(78, 38)
+		pb.add_theme_font_size_override("font_size", 13)
+		pb.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.08, 0.13, 0.18, 0.90), 12, Color(0.45, 0.82, 0.98, 0.35), 1))
+		var pval: float = float(pair[1])
+		pb.pressed.connect(func(): _fire_preset_cast(pval))
+		_preset_pills_box.add_child(pb)
+		_preset_zone_btns.append(pb)
 
 	_stance_button = Button.new()
-	_stance_button.custom_minimum_size = Vector2(148, 46)
-	_stance_button.add_theme_font_size_override("font_size", 13)
-	_stance_button.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color("#0a212aea"), 18, Color("#ffcb55")))
-	add_child(_stance_button)
-	_stance_button.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_stance_button.offset_left = -192
-	_stance_button.offset_right = -44
-	_stance_button.offset_top = -218
-	_stance_button.offset_bottom = -172
+	_stance_button.custom_minimum_size = Vector2(138, 38)
+	_stance_button.add_theme_font_size_override("font_size", 12)
+	_stance_button.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color("#0a212aea"), 14, Color("#ffcb55"), 1))
 	_stance_button.pressed.connect(func():
 		var player = RoomManager._local_player
 		if player != null and not _charging_cast and _phase_mode == "idle":
 			player.set_cast_stance(not player.is_standing_cast())
 			_apply_phase_ui()
 	)
-	for pair in [["Pendek", 0.22], ["Sedang", 0.52], ["Jauh", 0.88]]:
-		var pb := Button.new()
-		pb.text = String(pair[0])
-		pb.custom_minimum_size = Vector2(82, 46)
-		pb.add_theme_font_size_override("font_size", 14)
-		pb.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.08, 0.12, 0.16, 0.86), 12))
-		var pval: float = float(pair[1])
-		pb.pressed.connect(func(): _fire_preset_cast(pval))
-		_preset_pills_box.add_child(pb)
-		_preset_zone_btns.append(pb)
-
-	# Compact Rig (Pelampung vs Glosor), Stoper Depth, Chum/Boman & Rod Durability Bar
-	_rig_stoper_box = HBoxContainer.new()
-	_rig_stoper_box.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_rig_stoper_box.offset_left = -604
-	_rig_stoper_box.offset_top = -260
-	_rig_stoper_box.offset_right = -74
-	_rig_stoper_box.offset_bottom = -224
-	_rig_stoper_box.alignment = BoxContainer.ALIGNMENT_END
-	_rig_stoper_box.add_theme_constant_override("separation", 6)
-	add_child(_rig_stoper_box)
+	_preset_pills_box.add_child(_stance_button)
 
 	_rig_btn = Button.new()
-	_rig_btn.custom_minimum_size = Vector2(126, 34)
+	_rig_btn.custom_minimum_size = Vector2(126, 36)
 	_rig_btn.add_theme_font_size_override("font_size", 11)
 	_rig_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.08, 0.18, 0.22, 0.88), 14, Color(0.42, 0.88, 1.0, 0.55), 1))
 	_rig_btn.text = "Teknik: Pelampung"
@@ -250,7 +278,7 @@ func _build_hud_elements() -> void:
 	_rig_stoper_box.add_child(_rig_btn)
 
 	_depth_btn = Button.new()
-	_depth_btn.custom_minimum_size = Vector2(118, 34)
+	_depth_btn.custom_minimum_size = Vector2(114, 36)
 	_depth_btn.add_theme_font_size_override("font_size", 11)
 	_depth_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.08, 0.14, 0.18, 0.88), 14, Color(0.95, 0.82, 0.34, 0.45), 1))
 	_depth_btn.text = "Stoper: Tengah"
@@ -314,24 +342,31 @@ func _build_hud_elements() -> void:
 	c_close.pressed.connect(func(): set_onboarding_enabled(false))
 	c_row.add_child(c_close)
 
-	# 2. Top-Right Waiting Status Pill ("Menunggu ikan makan...")
+	# 2. Premium Top-Center Live Fish Activity Status Pill (ZERO overlap with Top-Right Ronde 1/1 card!)
 	_wait_top_pill = PanelContainer.new()
-	_wait_top_pill.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.06, 0.09, 0.13, 0.86), 20))
-	_wait_top_pill.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	_wait_top_pill.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_wait_top_pill.offset_left = -356
-	_wait_top_pill.offset_top = 112
-	_wait_top_pill.offset_right = -18
-	_wait_top_pill.offset_bottom = 152
+	var wtp_sb := Widgets.make_glass_pill(Color(0.05, 0.11, 0.16, 0.92), 20, Color(0.36, 0.88, 0.98, 0.58), 1)
+	wtp_sb.content_margin_left = 16
+	wtp_sb.content_margin_right = 16
+	wtp_sb.content_margin_top = 7
+	wtp_sb.content_margin_bottom = 7
+	_wait_top_pill.add_theme_stylebox_override("panel", wtp_sb)
+	_wait_top_pill.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_wait_top_pill.offset_left = -225
+	_wait_top_pill.offset_top = 104
+	_wait_top_pill.offset_right = 225
+	_wait_top_pill.offset_bottom = 140
+	_wait_top_pill.z_index = 40
 	_wait_top_pill.visible = false
 	add_child(_wait_top_pill)
 
 	var wt_row := HBoxContainer.new()
+	wt_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	wt_row.add_theme_constant_override("separation", 10)
 	_wait_top_pill.add_child(wt_row)
-	wt_row.add_child(Widgets.VectorIcon.new("fish_pill", Vector2(22, 20)))
+	wt_row.add_child(Widgets.VectorIcon.new("fish_pill", Vector2(20, 18)))
 	_wait_top_lbl = Label.new()
-	_wait_top_lbl.add_theme_font_size_override("font_size", 14)
+	_wait_top_lbl.add_theme_font_size_override("font_size", 13)
+	_wait_top_lbl.modulate = Color(0.92, 0.98, 1.0)
 	_wait_top_lbl.text = "Menunggu ikan makan..."
 	wt_row.add_child(_wait_top_lbl)
 
@@ -482,13 +517,13 @@ func _build_hud_elements() -> void:
 	)
 	drag_box.add_child(_drag_slider)
 
-	# 5. Ergonomic Mobile Thumb-Zone Action Cluster (shifted comfortably inward from rounded phone corners!)
-	_btn_umpan = Widgets.CircularActionButton.new("umpan", "Umpan", Vector2(74, 74), false)
+	# 5. Ergonomic Mobile Thumb-Zone Action Cluster (shifted comfortably inward & higher from phone bezels!)
+	_btn_umpan = Widgets.CircularActionButton.new("umpan", "Umpan", Vector2(72, 72), false)
 	_btn_umpan.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_btn_umpan.offset_left = -418
-	_btn_umpan.offset_top = -114
-	_btn_umpan.offset_right = -344
-	_btn_umpan.offset_bottom = -40
+	_btn_umpan.offset_left = -444
+	_btn_umpan.offset_top = -132
+	_btn_umpan.offset_right = -372
+	_btn_umpan.offset_bottom = -60
 	_btn_umpan.pressed.connect(func():
 		AudioManager.play_ui_tap()
 		if _phase_mode == "idle":
@@ -496,30 +531,30 @@ func _build_hud_elements() -> void:
 	)
 	add_child(_btn_umpan)
 
-	_btn_serok = Widgets.CircularActionButton.new("serok", "Serok", Vector2(74, 74), false)
+	_btn_serok = Widgets.CircularActionButton.new("serok", "Serok", Vector2(72, 72), false)
 	_btn_serok.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_btn_serok.offset_left = -336
-	_btn_serok.offset_top = -114
-	_btn_serok.offset_right = -262
-	_btn_serok.offset_bottom = -40
+	_btn_serok.offset_left = -362
+	_btn_serok.offset_top = -132
+	_btn_serok.offset_right = -290
+	_btn_serok.offset_bottom = -60
 	_btn_serok.pressed.connect(_on_serok_pressed)
 	add_child(_btn_serok)
 
-	_btn_reel = Widgets.CircularActionButton.new("reel", "Reel", Vector2(74, 74), false)
+	_btn_reel = Widgets.CircularActionButton.new("reel", "Reel", Vector2(72, 72), false)
 	_btn_reel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_btn_reel.offset_left = -254
-	_btn_reel.offset_top = -114
-	_btn_reel.offset_right = -180
-	_btn_reel.offset_bottom = -40
+	_btn_reel.offset_left = -280
+	_btn_reel.offset_top = -132
+	_btn_reel.offset_right = -208
+	_btn_reel.offset_bottom = -60
 	_btn_reel.pressed.connect(_on_reel_secondary_pressed)
 	add_child(_btn_reel)
 
-	_btn_cast = Widgets.CircularActionButton.new("cast", "CAST", Vector2(124, 124), true)
+	_btn_cast = Widgets.CircularActionButton.new("cast", "CAST", Vector2(120, 120), true)
 	_btn_cast.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_btn_cast.offset_left = -168
-	_btn_cast.offset_top = -162
-	_btn_cast.offset_right = -44
-	_btn_cast.offset_bottom = -38
+	_btn_cast.offset_left = -192
+	_btn_cast.offset_top = -176
+	_btn_cast.offset_right = -72
+	_btn_cast.offset_bottom = -56
 	_btn_cast.hold_started.connect(_on_primary_gold_down)
 	_btn_cast.hold_released.connect(_on_primary_gold_up)
 	add_child(_btn_cast)
@@ -1371,6 +1406,13 @@ func _refresh_rig_stoper_buttons() -> void:
 			_depth_btn.disabled = false
 
 
+	if _tactics_toggle_btn != null:
+		var arrow := "▾" if _tactics_open else "▴"
+		var short_rig := "Glosor" if rt == "glosor" else "Pelampung"
+		var short_dep := "Dasar" if (rt == "glosor" or ds == "bottom") else ("Dangkal" if ds == "shallow" else "Tengah")
+		_tactics_toggle_btn.text = "⚙ %s · %s  %s" % [short_rig, short_dep, arrow]
+
+
 func _apply_phase_ui() -> void:
 	var is_idle := (_phase_mode == "idle")
 	var is_wait := (_phase_mode == "waiting")
@@ -1378,6 +1420,10 @@ func _apply_phase_ui() -> void:
 	var is_fight := (_phase_mode == "fighting")
 	var net_ready: bool = is_fight and fight_ctrl != null and fight_ctrl.can_land
 
+	if _tactics_toggle_btn != null:
+		_tactics_toggle_btn.visible = is_idle
+	if _tactics_drawer != null:
+		_tactics_drawer.visible = is_idle and _tactics_open
 	_stance_button.visible = is_idle
 	var standing_now: bool = (RoomManager._local_player != null and RoomManager._local_player.is_standing_cast())
 	_stance_button.text = (LocalizationManager.t("hud_sit_again") if standing_now else LocalizationManager.t("hud_stand_peg")) if LocalizationManager != null else ("Duduk lagi" if standing_now else "Berdiri di lapak")

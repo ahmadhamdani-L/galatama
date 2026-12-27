@@ -1331,22 +1331,37 @@ func _rebuild_shop_tab() -> void:
 		ad_row.add_child(ad_btn)
 
 		var pass_grid := GridContainer.new()
-		pass_grid.columns = 3
+		pass_grid.columns = 2
 		pass_grid.add_theme_constant_override("h_separation", 8)
 		pass_grid.add_theme_constant_override("v_separation", 8)
 		_shop_box.add_child(pass_grid)
+
+		var tix_gold_price: int = int(InventoryController.shop_catalog.get("ticket_gold_price", 1500))
+		var tix_dia_price: int = int(InventoryController.shop_catalog.get("ticket_diamond_price", 15))
 
 		_add_featured_pass_card(
 			pass_grid,
 			"ticket",
 			Color(0.96, 0.36, 0.34),
-			LocalizationManager.t("shop_pass_tix_t") if LocalizationManager != null else "Tiket Turnamen",
-			LocalizationManager.t("shop_pass_tix_s") if LocalizationManager != null else "Akses 1 sesi turnamen resmi",
-			LocalizationManager.t("shop_pass_tix_b") if LocalizationManager != null else "150 Gold",
+			LocalizationManager.t("shop_pass_tix_t") if LocalizationManager != null else "1× Tiket Turnamen (Gold)",
+			LocalizationManager.t("shop_pass_tix_s") if LocalizationManager != null else "Beli satuan · Akses 1 sesi turnamen resmi",
+			LocalizationManager.t("shop_pass_tix_b") if LocalizationManager != null else "1.500 Gold",
 			func():
-				var t_nm := LocalizationManager.t("shop_pass_tix_t") if LocalizationManager != null else "Tiket Turnamen"
-				if _validate_shop_purchase(t_nm, "gold", 150, 1):
+				var t_nm := LocalizationManager.t("shop_pass_tix_t") if LocalizationManager != null else "1× Tiket Turnamen (Gold)"
+				if _validate_shop_purchase(t_nm, "gold", tix_gold_price, 1):
 					InventoryController.buy_tickets(1, "gold")
+		)
+		_add_featured_pass_card(
+			pass_grid,
+			"ticket",
+			Color(0.24, 0.84, 0.98),
+			LocalizationManager.t("shop_pass_tix_dia_t") if LocalizationManager != null else "1× Tiket Turnamen (Berlian)",
+			LocalizationManager.t("shop_pass_tix_dia_s") if LocalizationManager != null else "Beli satuan instan dengan Berlian",
+			LocalizationManager.t("shop_pass_tix_dia_b") if LocalizationManager != null else "15 Berlian",
+			func():
+				var td_nm := LocalizationManager.t("shop_pass_tix_dia_t") if LocalizationManager != null else "1× Tiket Turnamen (Berlian)"
+				if _validate_shop_purchase(td_nm, "diamond", tix_dia_price, 1):
+					InventoryController.buy_tickets(1, "diamond")
 		)
 		_add_featured_pass_card(
 			pass_grid,

@@ -6,6 +6,8 @@ render_mode blend_mix, depth_draw_opaque, cull_disabled, specular_schlick_ggx;
 // Cyprinus carp overlapping metallic scales, fin rays, and wet mucus clearcoat highlights.
 
 uniform int species_kind : hint_range(0, 4) = 0; // 0 = Lele, 1 = Ikan Mas, 2 = Fin Rays, 3 = Patin Jambal, 4 = Bawal Merah
+uniform sampler2D albedo_tex : source_color, filter_linear_mipmap;
+uniform bool use_albedo_tex = false;
 uniform vec3 primary_tint : source_color = vec3(0.24, 0.25, 0.18);
 uniform vec3 secondary_tint : source_color = vec3(0.42, 0.36, 0.24);
 uniform vec3 belly_tint : source_color = vec3(0.85, 0.81, 0.73);
@@ -85,7 +87,51 @@ void fragment() {
 	float metal = 0.04;
 	vec3 n_perturb = vec3(0.0);
 
-	if (species_kind == 0) {
+	if (use_albedo_tex) {
+		// Photorealistic UV-projected species albedo texture blended with biological micro-relief & wet Fresnel!
+		vec3 tex_col = texture(albedo_tex, UV).rgb;
+		col = tex_col;
+		if (species_kind == 2) {
+			// Translucent rayed fin membrane relief
+			float ray_coord = (v_local_pos.z * 210.0) + (v_local_pos.y * 120.0);
+			float rays = 0.5 + 0.5 * sin(ray_coord);
+			col *= (0.86 + 0.22 * rays);
+			n_perturb = vec3(cos(ray_coord) * 0.12, 0.0, 0.0);
+			rough = 0.24;
+			metal = 0.08;
+		} else if (species_kind == 1) {
+			// Golden Carp overlapping metallic scale micro-bump
+			vec2 sc_uv = vec2(body_u * 36.0, (v_local_pos.y + 0.18) * 40.0);
+			sc_uv.x += mod(floor(sc_uv.y), 2.0) * 0.5;
+			vec2 sc_f = fract(sc_uv) - vec2(0.5);
+			float head_smooth = smoothstep(0.18, 0.25, body_u);
+			n_perturb = vec3(sc_f.x, sc_f.y, 0.0) * (0.22 * head_smooth);
+			metal = 0.24 * head_smooth;
+			rough = mix(0.28, 0.14, wetness);
+		} else if (species_kind == 3) {
+			// Iridescent chrome-silver Patin Jambal (scaleless metallic sheen)
+			metal = 0.32 * (1.0 - smoothstep(0.25, 0.72, up_dot) * 0.5);
+			rough = mix(0.22, 0.10, wetness);
+		} else if (species_kind == 4) {
+			// Bawal Merah fine silvery micro-scales + vivid crimson belly
+			vec2 b_uv = vec2(body_u * 46.0, (v_local_pos.y + 0.22) * 50.0);
+			b_uv.x += mod(floor(b_uv.y), 2.0) * 0.5;
+			vec2 b_f = fract(b_uv) - vec2(0.5);
+			float head_smooth = smoothstep(0.17, 0.23, body_u);
+			n_perturb = vec3(b_f.x, b_f.y, 0.0) * (0.16 * head_smooth);
+			metal = 0.22 * smoothstep(-0.08, 0.14, v_local_pos.y);
+			rough = mix(0.26, 0.13, wetness);
+		} else {
+			// Clarias Lele smooth wet marbled mucus skin
+			vec2 skin_uv = vec2(body_u * 10.5, v_local_pos.y * 16.0);
+			float p1 = noise2(skin_uv * 6.5);
+			float p2 = noise2((skin_uv + vec2(0.03, 0.0)) * 6.5);
+			float p3 = noise2((skin_uv + vec2(0.0, 0.03)) * 6.5);
+			n_perturb = vec3(p1 - p2, p1 - p3, 0.0) * 0.26;
+			metal = 0.08;
+			rough = mix(0.24, 0.10, wetness);
+		}
+	} else if (species_kind == 0) {
 		// === CLARIAS GARIEPINUS (LELE SANGKURIANG / BABON GALATAMA) ===
 		vec2 skin_uv = vec2(body_u * 10.5, v_local_pos.y * 16.0 + abs(v_local_pos.x) * 7.0);
 		float mottle_a = fbm(skin_uv);

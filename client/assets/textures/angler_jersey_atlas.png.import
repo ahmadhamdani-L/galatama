@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cg5rofieivfhi"
-path="res://.godot/imported/angler_portrait.png-d3dcd2071255c206ff966e9d52500ed8.ctex"
+uid="uid://buwcoejs75ji8"
+path="res://.godot/imported/angler_jersey_atlas.png-69c7841879ccab737ce68fb0a205ca22.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/angler_portrait.png"
-dest_files=["res://.godot/imported/angler_portrait.png-d3dcd2071255c206ff966e9d52500ed8.ctex"]
+source_file="res://assets/textures/angler_jersey_atlas.png"
+dest_files=["res://.godot/imported/angler_jersey_atlas.png-69c7841879ccab737ce68fb0a205ca22.ctex"]
 
 [params]
 

@@ -37,11 +37,11 @@ void fragment() {
 	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
 
 	if (surface_kind == 0) {
-		// Realistic skin micro-pore grain + warm subsurface rim warmth + subtle tropical sheen
+		// Natural warm matte human skin with subtle micro-pores & soft subsurface rim (zero plastic vinyl shine!)
 		float pore = (fract(sin(dot(floor(p * 620.0), vec3(41.1, 19.7, 73.3))) * 2917.0) - 0.5) * fade;
-		base_col = base_col * (1.0 + 0.09 * relief + 0.05 * pore) + vec3(0.075, 0.028, 0.014) * fresnel;
-		rough = 0.52 + 0.07 * relief - 0.08 * fresnel;
-		spec = 0.52;
+		base_col = base_col * (1.0 + 0.055 * relief + 0.035 * pore) + vec3(0.045, 0.018, 0.009) * fresnel;
+		rough = 0.72 + 0.06 * relief - 0.04 * fresnel;
+		spec = 0.22;
 	} else if (surface_kind == 1) {
 		// Hair directional strand luster
 		float strand = sin(880.0 * p.x + 7.5 * sin(p.y * 18.0)) * fade;

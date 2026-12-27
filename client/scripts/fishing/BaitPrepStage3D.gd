@@ -386,13 +386,18 @@ func _process(delta: float) -> void:
 
 
 func _apply_articulated_finger_curl(curl_amount: float) -> void:
-	for pair in [[_hand_skel_left, -1.0], [_hand_skel_right, 1.0]]:
+	for pair in [[_hand_skel_left, -1.0, ".L"], [_hand_skel_right, 1.0, ".R"]]:
 		var sk: Skeleton3D = pair[0]
 		var sgn: float = float(pair[1])
+		var sfx: String = String(pair[2])
 		if sk == null:
 			continue
-		var th_idx := sk.find_bone("HandThumb")
-		var ix_idx := sk.find_bone("HandIndex")
+		var th_idx := sk.find_bone("HandThumb" + sfx)
+		if th_idx < 0:
+			th_idx = sk.find_bone("HandThumb")
+		var ix_idx := sk.find_bone("HandIndex" + sfx)
+		if ix_idx < 0:
+			ix_idx = sk.find_bone("HandIndex")
 		if th_idx >= 0:
 			var rest_q := sk.get_bone_rest(th_idx).basis.get_rotation_quaternion()
 			sk.set_bone_pose_rotation(th_idx, rest_q * Quaternion.from_euler(Vector3(0.18 * curl_amount, 0.0, -sgn * 0.26 * curl_amount)))

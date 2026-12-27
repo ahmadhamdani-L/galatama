@@ -1009,13 +1009,13 @@ func _populate_live_lb_rows(entries: Array) -> void:
 
 
 func _build_bottom_left_joystick_and_location() -> void:
-	# Ergonomic Mobile Left-Thumb Safe-Zone (inward & clear of bottom rounded bezel!)
+	# Ergonomic Mobile Left-Thumb Safe-Zone (shifted comfortably inward & higher away from phone bezels!)
 	_joystick = Widgets.GalatamaJoystick.new()
 	_joystick.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	_joystick.offset_left = 54
-	_joystick.offset_top = -222
-	_joystick.offset_right = 186
-	_joystick.offset_bottom = -90
+	_joystick.offset_left = 76
+	_joystick.offset_top = -236
+	_joystick.offset_right = 204
+	_joystick.offset_bottom = -108
 	_joystick.vector_changed.connect(_on_virtual_joystick_changed)
 	_ingame_hud_root.add_child(_joystick)
 
@@ -1026,10 +1026,10 @@ func _build_bottom_left_joystick_and_location() -> void:
 	sb.content_margin_bottom = 5
 	loc_pill.add_theme_stylebox_override("panel", sb)
 	loc_pill.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	loc_pill.offset_left = 28
-	loc_pill.offset_top = -72
-	loc_pill.offset_right = 440
-	loc_pill.offset_bottom = -22
+	loc_pill.offset_left = 42
+	loc_pill.offset_top = -84
+	loc_pill.offset_right = 454
+	loc_pill.offset_bottom = -34
 	_ingame_hud_root.add_child(loc_pill)
 
 	var l_row := HBoxContainer.new()

@@ -2,19 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://b4f8kxbkrh8m5"
-path="res://.godot/imported/angler_humanoid_jersey.png-c44ff22c9cebf4b25d310cd9f003ac8c.ctex"
+uid="uid://4hsorb1ual1c"
+path="res://.godot/imported/fish_carp_albedo.png-d1549ccdffc306e8baa478f18f2f6589.ctex"
 metadata={
 "vram_texture": false
-}
-generator_parameters={
-"md5": "3821070e3d9d6f4896bcc56e1c5c52f1"
 }
 
 [deps]
 
-source_file="res://assets/models/angler_humanoid_jersey.png"
-dest_files=["res://.godot/imported/angler_humanoid_jersey.png-c44ff22c9cebf4b25d310cd9f003ac8c.ctex"]
+source_file="res://assets/textures/fish_carp_albedo.png"
+dest_files=["res://.godot/imported/fish_carp_albedo.png-d1549ccdffc306e8baa478f18f2f6589.ctex"]
 
 [params]
 
@@ -26,7 +23,7 @@ compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
 compress/normal_map=0
 compress/channel_pack=0
-mipmaps/generate=true
+mipmaps/generate=false
 mipmaps/limit=-1
 roughness/mode=0
 roughness/src_normal=""

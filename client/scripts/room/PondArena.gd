@@ -56,6 +56,7 @@ var _active_weather: String = "clear"
 var _active_time_of_day: String = "day"
 var _sky_material: ShaderMaterial
 var _night_floodlights: Array[OmniLight3D] = []
+var _local_lapak_lamp: OmniLight3D
 var _night_lamp_bulbs: Array[MeshInstance3D] = []
 var _lamp_bulb_mat: StandardMaterial3D
 var _sway_foliage: Array[Node3D] = []
@@ -189,24 +190,48 @@ func _apply_blended_atmosphere_lighting() -> void:
 		_sky_material.set_shader_parameter("dusk_factor", d_f)
 
 	var fl_level := clampf(n_f + d_f * 0.55, 0.0, 1.0)
-	for fl in _night_floodlights:
-		fl.visible = fl_level > 0.04
-		fl.light_energy = lerpf(0.0, 1.65, fl_level)
+	var max_lights := 4
+	if GraphicsSettingsManager != null:
+		match GraphicsSettingsManager.current_preset:
+			GraphicsSettingsManager.Preset.LOW:
+				max_lights = 2
+			GraphicsSettingsManager.Preset.HIGH:
+				max_lights = 6
+			_:
+				max_lights = 4
+	var active_fl := 0
+	var stride := maxi(1, int(ceil(float(_night_floodlights.size()) / float(maxi(1, max_lights)))))
+	for i in range(_night_floodlights.size()):
+		var fl := _night_floodlights[i]
+		var allow := fl_level > 0.04 and (i % stride == 0) and active_fl < max_lights
+		fl.visible = allow
+		if allow:
+			active_fl += 1
+			fl.omni_range = 20.0 if max_lights <= 4 else 17.5
+			fl.light_energy = lerpf(0.0, 2.35 if max_lights <= 4 else 2.10, fl_level)
 	if _lamp_bulb_mat != null:
-		_lamp_bulb_mat.emission_energy_multiplier = lerpf(0.15, 3.2, fl_level)
+		_lamp_bulb_mat.emission_energy_multiplier = lerpf(0.15, 3.6, fl_level)
+	if _local_lapak_lamp != null:
+		_local_lapak_lamp.visible = fl_level > 0.04
+		_local_lapak_lamp.light_energy = lerpf(0.0, 2.85, fl_level)
+		var st_id := maxi(1, RoomManager.local_station_id) if RoomManager != null else 13
+		var st_pos := RoomManager.get_station_world_position(st_id) if RoomManager != null else Vector3(0.0, 0.0, -12.6)
+		var st_yaw := RoomManager.get_station_yaw(st_id) if RoomManager != null else 0.0
+		_local_lapak_lamp.global_position = st_pos + Vector3(0.0, 2.85, -0.35).rotated(Vector3.UP, st_yaw)
 
 	if sun_light != null and world_environment != null and world_environment.environment != null:
 		var day_energy := 0.62 if _active_weather == "light_rain" else (0.78 if _active_weather == "overcast" else 1.05)
 		var day_amb_e := 0.96 if _active_weather == "light_rain" else (1.06 if _active_weather == "overcast" else 1.18)
 		var day_fog_d := 0.0038 if _active_weather == "light_rain" else (0.0024 if _active_weather == "overcast" else 0.0014)
 
-		var sc := Color(1.0, 0.96, 0.88).lerp(Color(1.0, 0.64, 0.36), d_f).lerp(Color(0.54, 0.68, 0.96), n_f)
-		var se := lerpf(lerpf(day_energy, 0.72, d_f), 0.22, n_f)
-		var ac := Color("#fce4c7").lerp(Color(0.96, 0.72, 0.54), d_f).lerp(Color(0.16, 0.22, 0.34), n_f)
-		var ae := lerpf(lerpf(day_amb_e, 0.92, d_f), 0.52, n_f)
-		var fc := Color(0.76, 0.83, 0.82).lerp(Color(0.72, 0.54, 0.44), d_f).lerp(Color(0.06, 0.09, 0.15), n_f)
-		var fd := lerpf(lerpf(day_fog_d, 0.0020, d_f), 0.0022, n_f)
-		sun_light.rotation_degrees.x = lerpf(lerpf(-46.0, -18.0, d_f), -52.0, n_f)
+		# Clear, atmospheric illuminated Night Galatama lighting so characters & gear stay 100% readable!
+		var sc := Color(1.0, 0.96, 0.88).lerp(Color(1.0, 0.64, 0.36), d_f).lerp(Color(0.68, 0.78, 0.98), n_f)
+		var se := lerpf(lerpf(day_energy, 0.74, d_f), 0.48, n_f)
+		var ac := Color("#fce4c7").lerp(Color(0.96, 0.72, 0.54), d_f).lerp(Color(0.36, 0.45, 0.62), n_f)
+		var ae := lerpf(lerpf(day_amb_e, 0.94, d_f), 0.92, n_f)
+		var fc := Color(0.76, 0.83, 0.82).lerp(Color(0.72, 0.54, 0.44), d_f).lerp(Color(0.10, 0.14, 0.22), n_f)
+		var fd := lerpf(lerpf(day_fog_d, 0.0020, d_f), 0.0018, n_f)
+		sun_light.rotation_degrees.x = lerpf(lerpf(-46.0, -18.0, d_f), -44.0, n_f)
 		sun_light.light_color = sc
 		sun_light.light_energy = se
 		world_environment.environment.ambient_light_color = ac
@@ -621,6 +646,15 @@ func _build_bank_shelter_roof(parent: Node3D, z_center: float, tilt_rad: float) 
 			fl.visible = false
 			parent.add_child(fl)
 			_night_floodlights.append(fl)
+	if _local_lapak_lamp == null:
+		_local_lapak_lamp = OmniLight3D.new()
+		_local_lapak_lamp.light_color = Color(1.0, 0.93, 0.78)
+		_local_lapak_lamp.light_energy = 0.0
+		_local_lapak_lamp.omni_range = 10.5
+		_local_lapak_lamp.omni_attenuation = 1.10
+		_local_lapak_lamp.shadow_enabled = false
+		_local_lapak_lamp.visible = false
+		add_child(_local_lapak_lamp)
 
 
 func _populate_indonesian_venue_details() -> void:
@@ -672,15 +706,15 @@ func _populate_indonesian_venue_details() -> void:
 	detail_props_root.add_child(toren)
 
 	# 5. Stadium-Scale Galatama Tournament Banners ("GALATAMA LELE — PIALA KOTA JAKARTA" & "Mancing Sportif, Raih Prestasi!")
-	# Placed right above the opposite bank shelter skyline + Bendera Merah Putih Indonesian flags matching reference image!
-	_build_stadium_banner(Vector3(2.0, 4.05, 12.95), PI, Vector2(9.6, 2.35), Color(0.11, 0.22, 0.48), Color(0.98, 0.82, 0.24),
-		"GALATAMA LELE\nPIALA KOTA JAKARTA", 96)
-	_build_stadium_banner(Vector3(-9.0, 3.85, 12.95), PI, Vector2(8.6, 2.05), Color(0.10, 0.11, 0.13), Color(0.98, 0.78, 0.18),
-		"Mancing Sportif\nRaih Prestasi!", 86)
-	_build_stadium_banner(Vector3(-2.0, 4.05, -12.95), 0.0, Vector2(9.6, 2.35), Color(0.11, 0.22, 0.48), Color(0.98, 0.82, 0.24),
-		"GALATAMA LELE\nPIALA KOTA JAKARTA", 96)
-	_build_stadium_banner(Vector3(9.0, 3.85, -12.95), 0.0, Vector2(8.6, 2.05), Color(0.10, 0.11, 0.13), Color(0.98, 0.78, 0.18),
-		"Mancing Sportif\nRaih Prestasi!", 86)
+	# Wide crisp proportions so typography has generous margin inside the double gold border & flanking medallions!
+	_build_stadium_banner(Vector3(2.2, 4.10, 12.95), PI, Vector2(10.6, 2.45), Color(0.09, 0.19, 0.42), Color(1.0, 0.90, 0.36),
+		"GALATAMA LELE\nPIALA KOTA JAKARTA", 78)
+	_build_stadium_banner(Vector3(-9.4, 3.92, 12.95), PI, Vector2(8.8, 2.15), Color(0.09, 0.11, 0.14), Color(1.0, 0.84, 0.26),
+		"Mancing Sportif\nRaih Prestasi!", 72)
+	_build_stadium_banner(Vector3(-2.2, 4.10, -12.95), 0.0, Vector2(10.6, 2.45), Color(0.09, 0.19, 0.42), Color(1.0, 0.90, 0.36),
+		"GALATAMA LELE\nPIALA KOTA JAKARTA", 78)
+	_build_stadium_banner(Vector3(9.4, 3.92, -12.95), 0.0, Vector2(8.8, 2.15), Color(0.09, 0.11, 0.14), Color(1.0, 0.84, 0.26),
+		"Mancing Sportif\nRaih Prestasi!", 72)
 
 	for flag_pos in [Vector3(6.2, 0.0, 15.4), Vector3(16.5, 0.0, 15.4), Vector3(-6.2, 0.0, -15.4), Vector3(-16.5, 0.0, -15.4)]:
 		var flg := FlagScene.instantiate() as Node3D
@@ -916,23 +950,21 @@ func _create_banner_graphic_texture(base_col: Color, accent_col: Color, is_prima
 				c = accent_col.darkened(0.18)
 			elif (bx >= 9 and bx <= 11 and by >= 9) or (by >= 9 and by <= 11 and bx >= 9):
 				c = accent_col.lerp(c, 0.25)
-			# Stylized Golden Catfish / Trophy Medallion crests flanking the text on left (cx=58) and right (cx=454)
-			for cx_med in [58.0, float(w - 58)]:
+			# Stylized Golden Catfish / Trophy Medallion crests neatly tucked on outer wings (cx=40 & w-40, zero text overlap!)
+			for cx_med in [40.0, float(w - 40)]:
 				var md := Vector2(float(x) - cx_med, (float(y) - 64.0) * 1.05).length()
-				if md < 33.0 and md > 28.5:
+				if md < 25.0 and md > 21.5:
 					c = accent_col
-				elif md <= 28.5:
+				elif md <= 21.5:
 					c = c.darkened(0.28)
-					# Lele broad head + curved body silhouette inside medallion!
 					var sgn_x: float = 1.0 if cx_med < 256.0 else -1.0
 					var lx: float = (float(x) - cx_med) * sgn_x
 					var ly: float = float(y) - 64.0
-					var fish_curve: float = sin((lx + 18.0) * 0.12) * 5.0
-					var body_half: float = clampf(9.5 - absf(lx - 2.0) * 0.36, 1.8, 9.5)
-					if lx > -20.0 and lx < 19.0 and absf(ly - fish_curve) < body_half:
+					var fish_curve: float = sin((lx + 14.0) * 0.15) * 3.8
+					var body_half: float = clampf(7.2 - absf(lx - 1.5) * 0.36, 1.4, 7.2)
+					if lx > -15.0 and lx < 14.0 and absf(ly - fish_curve) < body_half:
 						c = accent_col.lightened(0.10)
-					# Whisker barbels extending from mouth
-					if lx >= 15.0 and lx <= 24.0 and (absf(ly - (fish_curve - 5.0 - (lx - 15.0) * 0.5)) < 1.3 or absf(ly - (fish_curve + 5.0 + (lx - 15.0) * 0.5)) < 1.3):
+					if lx >= 11.0 and lx <= 18.0 and (absf(ly - (fish_curve - 3.8 - (lx - 11.0) * 0.45)) < 1.1 or absf(ly - (fish_curve + 3.8 + (lx - 11.0) * 0.45)) < 1.1):
 						c = accent_col
 			img.set_pixel(x, y, c)
 	return ImageTexture.create_from_image(img)
@@ -993,11 +1025,15 @@ func _build_stadium_banner(pos: Vector3, yaw: float, sz: Vector2, bg_col: Color,
 	if title_text.begins_with("GALATAMA LELE"):
 		_main_banner_lbls.append(lbl)
 		_main_banner_default = title_text
-	lbl.pixel_size = 0.0083
+	lbl.pixel_size = 0.0064
 	lbl.font_size = fsize
-	lbl.outline_size = 16
+	lbl.line_spacing = 8.0
+	lbl.outline_size = 12
+	lbl.outline_modulate = Color(0.03, 0.06, 0.12)
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	lbl.modulate = text_col
-	lbl.position = Vector3(0.0, 0.0, 0.07)
+	lbl.position = Vector3(0.0, 0.02, 0.08)
 	holder.add_child(lbl)
 
 

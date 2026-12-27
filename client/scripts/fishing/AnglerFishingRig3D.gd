@@ -268,6 +268,8 @@ func set_starlight_active(enabled: bool) -> void:
 	_refresh_rig_accessories()
 
 
+static var _bobber_hull_cache: Dictionary = {}
+
 func set_starlight_style(style_id: String) -> void:
 	_starlight_style = style_id if not style_id.is_empty() else "starlight_green"
 	var col := Color(0.28, 1.0, 0.36)
@@ -287,22 +289,27 @@ func set_starlight_style(style_id: String) -> void:
 		_bobber_starlight_mat.emission = col
 	if _bobber_starlight_omni != null:
 		_bobber_starlight_omni.light_color = col
-	# Also visibly update daytime 3D bobber hull colors so changing Pelampung is immediately noticeable day & night!
 	if _bobber_glb != null:
-		var top_m := StandardMaterial3D.new()
-		top_m.albedo_color = body_top
-		top_m.roughness = 0.24
-		top_m.metallic = 0.22
-		var bot_m := StandardMaterial3D.new()
-		bot_m.albedo_color = body_bot
-		bot_m.roughness = 0.28
-		bot_m.metallic = 0.18
+		var cached: Array = _bobber_hull_cache.get(_starlight_style, [])
+		if cached.is_empty():
+			var top_m := StandardMaterial3D.new()
+			top_m.albedo_color = body_top
+			top_m.roughness = 0.24
+			top_m.metallic = 0.22
+			var bot_m := StandardMaterial3D.new()
+			bot_m.albedo_color = body_bot
+			bot_m.roughness = 0.28
+			bot_m.metallic = 0.18
+			cached = [top_m, bot_m]
+			_bobber_hull_cache[_starlight_style] = cached
+		var top_mat: StandardMaterial3D = cached[0]
+		var bot_mat: StandardMaterial3D = cached[1]
 		for child in _bobber_glb.find_children("*", "MeshInstance3D", true, false):
 			var mi := child as MeshInstance3D
 			if mi == null or mi.mesh == null:
 				continue
 			for s in range(mi.mesh.get_surface_count()):
-				mi.set_surface_override_material(s, top_m if (s % 2 == 0) else bot_m)
+				mi.set_surface_override_material(s, top_mat if (s % 2 == 0) else bot_mat)
 
 
 func set_line_style(line_id: String) -> void:
