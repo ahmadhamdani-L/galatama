@@ -10,8 +10,13 @@ const SFX_POOL_SIZE: int = 8
 
 var master_muted: bool = false
 var master_volume: float = 0.88
+var music_volume: float = 0.80
+var sfx_volume: float = 0.92
+var ambience_volume: float = 0.82
 
 var _streams: Dictionary = {}
+var _bgm_player: AudioStreamPlayer
+var _fight_bgm_player: AudioStreamPlayer
 var _ambience_player: AudioStreamPlayer
 var _rain_ambience_player: AudioStreamPlayer
 var _drag_clicker_player: AudioStreamPlayer
@@ -20,6 +25,11 @@ var _tension_whine_player: AudioStreamPlayer
 var _sfx_pool: Array[AudioStreamPlayer] = []
 var _sfx_cursor: int = 0
 
+var _target_bgm_db: float = -45.0
+var _bgm_active: bool = false
+var _target_fight_bgm_db: float = -45.0
+var _target_fight_bgm_pitch: float = 1.0
+var _fight_bgm_active: bool = false
 var _target_drag_db: float = -60.0
 var _target_drag_pitch: float = 1.0
 var _target_whine_db: float = -60.0
@@ -40,7 +50,7 @@ func _ready() -> void:
 
 
 func _setup_audio_buses() -> void:
-	for b_name in ["Ambience", "SFX", "UI"]:
+	for b_name in ["Music", "Ambience", "SFX", "UI"]:
 		if AudioServer.get_bus_index(b_name) < 0:
 			var idx := AudioServer.bus_count
 			AudioServer.add_bus(idx)
@@ -53,13 +63,17 @@ func _load_streams() -> void:
 		"ambience": ["res://assets/audio/ambience_empang_loop.wav", true],
 		"ambience_night": ["res://assets/audio/ambience_night_empang_loop.wav", true],
 		"ambience_rain": ["res://assets/audio/ambience_rain_empang_loop.wav", true],
+		"lobby_bgm": ["res://assets/audio/lobby_bgm_nusantara.wav", true],
+		"fight_bgm": ["res://assets/audio/fight_bgm_babon.wav", true],
 		"cast": ["res://assets/audio/cast_whoosh.wav", false],
 		"splash": ["res://assets/audio/bobber_splash.wav", false],
+		"chum_splash": ["res://assets/audio/chum_splash.wav", false],
 		"nibble": ["res://assets/audio/bobber_nibble.wav", false],
 		"bite": ["res://assets/audio/bite_alarm_strike.wav", false],
 		"glosor_bell": ["res://assets/audio/glosor_bell.wav", false],
 		"hook_set": ["res://assets/audio/hook_set_whip.wav", false],
 		"rod_pump": ["res://assets/audio/rod_pump_flex.wav", false],
+		"rod_snap": ["res://assets/audio/rod_snap_crack.wav", false],
 		"drag_loop": ["res://assets/audio/reel_drag_clicker_loop.wav", true],
 		"crank_loop": ["res://assets/audio/reel_crank_loop.wav", true],
 		"tension_whine": ["res://assets/audio/line_tension_whine_loop.wav", true],
@@ -70,6 +84,7 @@ func _load_streams() -> void:
 		"toa_chime": ["res://assets/audio/toa_panitia_chime.wav", false],
 		"lapak_draw": ["res://assets/audio/lapak_draw_drum.wav", false],
 		"bait_mix": ["res://assets/audio/bait_knead_mix.wav", false],
+		"camera_shutter": ["res://assets/audio/camera_shutter.wav", false],
 		"ui_tap": ["res://assets/audio/ui_tap.wav", false],
 	}
 	for key in files.keys():
@@ -78,17 +93,33 @@ func _load_streams() -> void:
 		if ResourceLoader.exists(path):
 			var st := load(path)
 			if st is AudioStreamWAV:
-				var wav := (st as AudioStreamWAV).duplicate() as AudioStreamWAV
 				if should_loop:
+					var wav := (st as AudioStreamWAV).duplicate() as AudioStreamWAV
 					wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
 					wav.loop_begin = 0
 					wav.loop_end = int(wav.data.size() / 2)
-				_streams[key] = wav
+					_streams[key] = wav
+				else:
+					_streams[key] = st
 			elif st is AudioStream:
 				_streams[key] = st
 
 
 func _build_players() -> void:
+	_bgm_player = AudioStreamPlayer.new()
+	_bgm_player.bus = "Music"
+	_bgm_player.volume_db = -36.0
+	if _streams.has("lobby_bgm"):
+		_bgm_player.stream = _streams["lobby_bgm"]
+	add_child(_bgm_player)
+
+	_fight_bgm_player = AudioStreamPlayer.new()
+	_fight_bgm_player.bus = "Music"
+	_fight_bgm_player.volume_db = -42.0
+	if _streams.has("fight_bgm"):
+		_fight_bgm_player.stream = _streams["fight_bgm"]
+	add_child(_fight_bgm_player)
+
 	_ambience_player = AudioStreamPlayer.new()
 	_ambience_player.bus = "Ambience"
 	_ambience_player.volume_db = -9.5
@@ -136,6 +167,9 @@ func _load_saved_settings() -> void:
 	if cfg.load(SAVE_PATH) == OK:
 		master_muted = bool(cfg.get_value("audio", "muted", false))
 		master_volume = clampf(float(cfg.get_value("audio", "volume", 0.88)), 0.0, 1.0)
+		music_volume = clampf(float(cfg.get_value("audio", "music_volume", 0.80)), 0.0, 1.0)
+		sfx_volume = clampf(float(cfg.get_value("audio", "sfx_volume", 0.92)), 0.0, 1.0)
+		ambience_volume = clampf(float(cfg.get_value("audio", "ambience_volume", 0.82)), 0.0, 1.0)
 	_apply_bus_settings()
 
 
@@ -143,6 +177,9 @@ func _save_settings() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("audio", "muted", master_muted)
 	cfg.set_value("audio", "volume", master_volume)
+	cfg.set_value("audio", "music_volume", music_volume)
+	cfg.set_value("audio", "sfx_volume", sfx_volume)
+	cfg.set_value("audio", "ambience_volume", ambience_volume)
 	cfg.save(SAVE_PATH)
 
 
@@ -151,7 +188,31 @@ func _apply_bus_settings() -> void:
 	if master_idx >= 0:
 		AudioServer.set_bus_mute(master_idx, master_muted or master_volume <= 0.01)
 		AudioServer.set_bus_volume_db(master_idx, linear_to_db(maxf(0.001, master_volume)))
+	for pair in [["Music", music_volume], ["SFX", sfx_volume], ["UI", sfx_volume], ["Ambience", ambience_volume]]:
+		var bidx := AudioServer.get_bus_index(String(pair[0]))
+		var vol_r: float = float(pair[1])
+		if bidx >= 0:
+			AudioServer.set_bus_mute(bidx, vol_r <= 0.01)
+			AudioServer.set_bus_volume_db(bidx, linear_to_db(maxf(0.001, vol_r)))
 	audio_settings_changed.emit(master_muted, master_volume)
+
+
+func set_music_volume(ratio: float) -> void:
+	music_volume = clampf(ratio, 0.0, 1.0)
+	_apply_bus_settings()
+	_save_settings()
+
+
+func set_sfx_volume(ratio: float) -> void:
+	sfx_volume = clampf(ratio, 0.0, 1.0)
+	_apply_bus_settings()
+	_save_settings()
+
+
+func set_ambience_volume(ratio: float) -> void:
+	ambience_volume = clampf(ratio, 0.0, 1.0)
+	_apply_bus_settings()
+	_save_settings()
 
 
 func toggle_mute() -> bool:
@@ -169,7 +230,17 @@ func set_master_volume(ratio: float) -> void:
 	_save_settings()
 
 
+func set_lobby_bgm_active(active: bool) -> void:
+	_bgm_active = active
+	_target_bgm_db = -12.5 if active else -45.0
+	if active and _bgm_player != null and _bgm_player.stream != null and not _bgm_player.playing:
+		_bgm_player.volume_db = -36.0
+		_bgm_player.play()
+
+
 func set_pond_ambience_active(active: bool) -> void:
+	if active:
+		set_lobby_bgm_active(false)
 	if _ambience_player == null or _ambience_player.stream == null:
 		return
 	if active and not _ambience_player.playing:
@@ -285,10 +356,34 @@ func play_rule_violation() -> void:
 	play_sfx("weigh_foul", -2.0, 0.94)
 
 
+func play_rod_snap() -> void:
+	stop_fight_loops()
+	play_sfx("rod_snap", 1.5, randf_range(0.96, 1.05))
+
+
+func play_chum_splash(is_remote: bool = false) -> void:
+	play_sfx("chum_splash", -11.0 if is_remote else -1.5, randf_range(0.92, 1.06))
+
+
+func play_camera_shutter() -> void:
+	play_sfx("camera_shutter", -1.0, randf_range(0.98, 1.03), "UI")
+
+
 func update_fight_audio(is_fighting: bool, tension: float, is_reeling: bool) -> void:
 	if not is_fighting:
 		stop_fight_loops()
 		return
+
+	# Dynamic tension-reactive Babon fight BGM on the Music bus!
+	if _fight_bgm_player != null and _fight_bgm_player.stream != null:
+		_fight_bgm_active = true
+		var intensity := clampf(tension, 0.0, 1.0)
+		_target_fight_bgm_db = lerpf(-15.0, -7.0, intensity)
+		_target_fight_bgm_pitch = lerpf(0.97, 1.10, intensity)
+		if not _fight_bgm_player.playing:
+			_fight_bgm_player.volume_db = -30.0
+			_fight_bgm_player.pitch_scale = _target_fight_bgm_pitch
+			_fight_bgm_player.play()
 
 	# Iconic spinning-reel drag clicker screams when line tension > 0.42 or fish pulls against drag!
 	var drag_scream := tension > 0.44 or (tension > 0.30 and not is_reeling)
@@ -332,6 +427,8 @@ func stop_fight_loops() -> void:
 	_drag_active = false
 	_crank_active = false
 	_whine_active = false
+	_fight_bgm_active = false
+	_target_fight_bgm_db = -45.0
 	if _drag_clicker_player != null and _drag_clicker_player.playing:
 		_drag_clicker_player.stop()
 	if _reel_crank_player != null and _reel_crank_player.playing:
@@ -346,6 +443,12 @@ func get_loaded_sound_count() -> int:
 
 func _exit_tree() -> void:
 	stop_fight_loops()
+	if _bgm_player != null:
+		_bgm_player.stop()
+		_bgm_player.stream = null
+	if _fight_bgm_player != null:
+		_fight_bgm_player.stop()
+		_fight_bgm_player.stream = null
 	if _ambience_player != null:
 		_ambience_player.stop()
 		_ambience_player.stream = null
@@ -353,10 +456,13 @@ func _exit_tree() -> void:
 		_rain_ambience_player.stop()
 		_rain_ambience_player.stream = null
 	if _drag_clicker_player != null:
+		_drag_clicker_player.stop()
 		_drag_clicker_player.stream = null
 	if _reel_crank_player != null:
+		_reel_crank_player.stop()
 		_reel_crank_player.stream = null
 	if _tension_whine_player != null:
+		_tension_whine_player.stop()
 		_tension_whine_player.stream = null
 	for p in _sfx_pool:
 		if p != null:
@@ -368,6 +474,17 @@ func _exit_tree() -> void:
 func _process(delta: float) -> void:
 	# Subtle natural pitch/volume breathing on ambient empang bed so loops never sound mechanical
 	_ambience_drift_t += delta
+	if _bgm_player != null and _bgm_player.playing:
+		_bgm_player.volume_db = lerpf(_bgm_player.volume_db, _target_bgm_db, minf(1.0, delta * 3.0))
+		if not _bgm_active and _bgm_player.volume_db <= -42.0:
+			_bgm_player.stop()
+
+	if _fight_bgm_player != null and _fight_bgm_player.playing:
+		_fight_bgm_player.volume_db = lerpf(_fight_bgm_player.volume_db, _target_fight_bgm_db, minf(1.0, delta * 4.0))
+		_fight_bgm_player.pitch_scale = lerpf(_fight_bgm_player.pitch_scale, _target_fight_bgm_pitch, minf(1.0, delta * 4.0))
+		if not _fight_bgm_active and _fight_bgm_player.volume_db <= -42.0:
+			_fight_bgm_player.stop()
+
 	if _ambience_player != null and _ambience_player.playing:
 		_ambience_player.pitch_scale = 1.0 + sin(_ambience_drift_t * 0.23) * 0.018
 		_ambience_player.volume_db = -9.5 + cos(_ambience_drift_t * 0.17) * 1.1

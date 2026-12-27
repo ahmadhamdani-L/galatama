@@ -27,13 +27,19 @@ var _gold_chip_lbl: Label
 var _dia_chip_lbl: Label
 var _tix_chip_lbl: Label
 var _feedback_lbl: Label
+var _brand_lbl: Label
+var _close_btn: Button
 
 var _lb_box: VBoxContainer
 var _tourney_lbl: Label
 var _chat_log: VBoxContainer
 var _chat_input: LineEdit
+var _chat_send_btn: Button
+var _qc_buttons: Dictionary = {}
 var _shop_box: VBoxContainer
 var _social_box: VBoxContainer
+var _quests_box: VBoxContainer
+var _guide_box: VBoxContainer
 
 
 func setup(p_chat: Node, p_lb: Node, p_tourney: Node, _card_style: StyleBoxFlat, p_fishing: Node = null) -> void:
@@ -59,6 +65,16 @@ func setup(p_chat: Node, p_lb: Node, p_tourney: Node, _card_style: StyleBoxFlat,
 	RoomManager.pond_records_updated.connect(func(_r): if _active_tab == 0 and _lb_submode == "hall_of_fame": _refresh_page0())
 	if tourney_ctrl != null:
 		tourney_ctrl.tournament_state_changed.connect(_on_tourney_state)
+	if lb_ctrl != null and lb_ctrl.has_signal("global_leaderboard_updated"):
+		lb_ctrl.global_leaderboard_updated.connect(func(_s, _e):
+			if _lb_submode == "global_rank":
+				_refresh_page0()
+		)
+	if lb_ctrl != null and lb_ctrl.has_signal("my_catches_updated"):
+		lb_ctrl.my_catches_updated.connect(func(_c):
+			if _lb_submode == "my_catches":
+				_refresh_page0()
+		)
 	if chat_ctrl != null:
 		chat_ctrl.chat_message_received.connect(_on_chat_received)
 		chat_ctrl.friends_updated.connect(func(_f): _rebuild_social_tab())
@@ -74,6 +90,32 @@ func setup(p_chat: Node, p_lb: Node, p_tourney: Node, _card_style: StyleBoxFlat,
 		_rebuild_social_tab()
 	)
 	_refresh_wallet_chips()
+	InventoryController.retention_updated.connect(func(_r, _a):
+		if visible and _active_tab == 2:
+			_rebuild_shop_tab()
+		elif visible and _active_tab == 4:
+			_rebuild_quests_tab()
+	)
+	InventoryController.season_pass_updated.connect(func(_sp: Dictionary):
+		if visible and _active_tab == 4:
+			_rebuild_quests_tab()
+	)
+	InventoryController.clan_war_updated.connect(func(_entries: Array):
+		if visible and _active_tab == 3:
+			_rebuild_social_tab()
+	)
+	if LocalizationManager != null:
+		LocalizationManager.language_changed.connect(func(_l):
+			_refresh_nav_tab_labels()
+			if visible and _active_tab == 2:
+				_rebuild_shop_tab()
+			elif visible and _active_tab == 3:
+				_rebuild_social_tab()
+			elif visible and _active_tab == 4:
+				_rebuild_quests_tab()
+			elif visible and _active_tab == 5:
+				_rebuild_guide_tab()
+		)
 
 
 func open_tab(tab_idx: int) -> void:
@@ -86,7 +128,7 @@ func open_tab(tab_idx: int) -> void:
 	_drawer_tween.tween_property(self, "modulate:a", 1.0, 0.16)
 	_drawer_tween.tween_property(self, "scale", Vector2.ONE, 0.18).from(Vector2(0.96, 0.96))
 	_refresh_wallet_chips()
-	_select_tab(clampi(tab_idx, 0, 3))
+	_select_tab(clampi(tab_idx, 0, maxi(0, _pages.size() - 1)))
 
 
 func _select_tab(idx: int) -> void:
@@ -108,11 +150,49 @@ func _select_tab(idx: int) -> void:
 		_rebuild_shop_tab()
 		InventoryController.fetch_shop_catalog()
 		InventoryController.fetch_inventory()
+		InventoryController.fetch_retention_status()
 	elif idx == 3:
 		_rebuild_social_tab()
+		InventoryController.fetch_clan_war()
 		if chat_ctrl != null:
 			chat_ctrl.fetch_friends()
 			chat_ctrl.fetch_clans()
+	elif idx == 4:
+		_rebuild_quests_tab()
+		InventoryController.fetch_retention_status()
+		InventoryController.fetch_season_pass()
+	elif idx == 5:
+		_rebuild_guide_tab()
+
+
+func _refresh_nav_tab_labels() -> void:
+	if _nav_buttons.size() < 6 or LocalizationManager == null:
+		return
+	var keys := ["tab_leaderboard", "tab_chat", "tab_shop", "tab_social", "tab_quests", "tab_guide"]
+	for i in range(6):
+		_nav_buttons[i].text = LocalizationManager.t(keys[i])
+	if _brand_lbl != null:
+		_brand_lbl.text = LocalizationManager.t("modal_brand")
+	if _close_btn != null:
+		_close_btn.text = LocalizationManager.t("modal_close")
+	if _feedback_lbl != null:
+		_feedback_lbl.text = LocalizationManager.t("server_synced_ok")
+	var sub_lkeys := {"standings": "lb_sub_standings", "global_rank": "lb_sub_global", "hall_of_fame": "lb_sub_records", "fishdex": "lb_sub_fishdex", "my_catches": "lb_sub_history"}
+	for sk in sub_lkeys.keys():
+		if _lb_sub_buttons.has(sk):
+			(_lb_sub_buttons[sk] as Button).text = LocalizationManager.t(String(sub_lkeys[sk]))
+	var flt_lkeys := {"all": "shop_filter_all", "rod_reel": "shop_filter_rod_reel", "line_cosmetic": "shop_filter_line_cos", "ingredients": "shop_filter_ing"}
+	for fk in flt_lkeys.keys():
+		if _filter_buttons.has(fk):
+			(_filter_buttons[fk] as Button).text = LocalizationManager.t(String(flt_lkeys[fk]))
+	if _chat_input != null:
+		_chat_input.placeholder_text = LocalizationManager.t("chat_placeholder")
+	if _chat_send_btn != null:
+		_chat_send_btn.text = LocalizationManager.t("chat_send_btn")
+	for qk in _qc_buttons.keys():
+		var qb: Button = _qc_buttons[qk]
+		if is_instance_valid(qb):
+			qb.text = LocalizationManager.t(String(qk))
 
 
 func _set_feedback(msg: String) -> void:
@@ -147,8 +227,9 @@ func _build_drawer_layout() -> void:
 	var brand_lbl := Label.new()
 	brand_lbl.add_theme_font_size_override("font_size", 17)
 	brand_lbl.modulate = Color(1.0, 0.90, 0.55)
-	brand_lbl.text = "PUSAT KOMPETISI & TOKO GALATAMA"
+	brand_lbl.text = LocalizationManager.t("modal_brand") if LocalizationManager != null else "PUSAT KOMPETISI & TOKO GALATAMA"
 	title_v.add_child(brand_lbl)
+	_brand_lbl = brand_lbl
 
 	_feedback_lbl = Label.new()
 	_feedback_lbl.add_theme_font_size_override("font_size", 11)
@@ -161,7 +242,7 @@ func _build_drawer_layout() -> void:
 	_tix_chip_lbl = _add_mini_wallet_chip(top_bar, "ticket", "3")
 
 	var close_btn := Button.new()
-	close_btn.text = "✕ Tutup"
+	close_btn.text = LocalizationManager.t("modal_close") if LocalizationManager != null else "✕ Tutup"
 	close_btn.custom_minimum_size = Vector2(86, 36)
 	close_btn.add_theme_font_size_override("font_size", 13)
 	close_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.22, 0.10, 0.12, 0.90), 14, Color(1.0, 0.45, 0.45, 0.45), 1))
@@ -170,6 +251,7 @@ func _build_drawer_layout() -> void:
 		visible = false
 	)
 	top_bar.add_child(close_btn)
+	_close_btn = close_btn
 
 	# 2. Custom Segmented Pill Navigation Bar
 	var nav_row := HBoxContainer.new()
@@ -177,10 +259,12 @@ func _build_drawer_layout() -> void:
 	root_v.add_child(nav_row)
 
 	var tab_defs := [
-		"Klasemen Kolam",
-		"Chat Pemancing",
-		"Toko & Alat Pancing",
-		"Teman & Klan",
+		LocalizationManager.t("tab_leaderboard") if LocalizationManager != null else "Klasemen",
+		LocalizationManager.t("tab_chat") if LocalizationManager != null else "Obrolan",
+		LocalizationManager.t("tab_shop") if LocalizationManager != null else "Toko & Peralatan",
+		LocalizationManager.t("tab_social") if LocalizationManager != null else "Komunitas",
+		LocalizationManager.t("tab_quests") if LocalizationManager != null else "Misi & Absen",
+		LocalizationManager.t("tab_guide") if LocalizationManager != null else "Panduan Ikan",
 	]
 	for ti in range(tab_defs.size()):
 		var nb := Button.new()
@@ -213,21 +297,27 @@ func _build_drawer_layout() -> void:
 	lb_sub_row.add_theme_constant_override("separation", 6)
 	lb_page.add_child(lb_sub_row)
 	for spair in [
-		["standings", "🏆 Juara & Kategori C1–C3 / Wilayah"],
-		["hall_of_fame", "🏛 Rekor Indukan Kolam"],
-		["fishdex", "📖 Buku Koleksi Ikan (Fishdex)"],
+		["standings", "lb_sub_standings"],
+		["global_rank", "lb_sub_global"],
+		["hall_of_fame", "lb_sub_records"],
+		["fishdex", "lb_sub_fishdex"],
+		["my_catches", "lb_sub_history"],
 	]:
 		var sid: String = String(spair[0])
 		var sb_btn := Button.new()
-		sb_btn.text = String(spair[1])
+		sb_btn.text = LocalizationManager.t(String(spair[1])) if LocalizationManager != null else sid
 		sb_btn.custom_minimum_size = Vector2(0, 32)
 		sb_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		sb_btn.add_theme_font_size_override("font_size", 12)
+		sb_btn.add_theme_font_size_override("font_size", 11)
 		sb_btn.pressed.connect(func():
 			AudioManager.play_ui_tap()
 			_lb_submode = sid
 			if sid == "hall_of_fame":
 				RoomManager.fetch_pond_records()
+			elif sid == "global_rank" and lb_ctrl != null and lb_ctrl.has_method("fetch_global_leaderboard"):
+				lb_ctrl.fetch_global_leaderboard()
+			elif sid == "my_catches" and lb_ctrl != null and lb_ctrl.has_method("fetch_my_catches"):
+				lb_ctrl.fetch_my_catches()
 			_refresh_page0()
 		)
 		lb_sub_row.add_child(sb_btn)
@@ -265,6 +355,25 @@ func _build_drawer_layout() -> void:
 	_chat_log.add_theme_constant_override("separation", 6)
 	chat_scroll.add_child(_chat_log)
 
+	# 1-Tap Multilingual Quick-Chat Bar (auto-translates to each recipient's language!)
+	var qc_row := HFlowContainer.new()
+	qc_row.add_theme_constant_override("h_separation", 6)
+	qc_row.add_theme_constant_override("v_separation", 4)
+	chat_page.add_child(qc_row)
+	for qk in ["qc_babon", "qc_tangle", "qc_amis", "qc_glosor", "qc_gg", "qc_gl"]:
+		var qb := Button.new()
+		qb.text = LocalizationManager.t(qk) if LocalizationManager != null else qk
+		qb.add_theme_font_size_override("font_size", 11)
+		qb.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.10, 0.22, 0.28, 0.90), 12, Color(0.42, 0.88, 0.98, 0.45), 1))
+		var key_cap: String = qk
+		qb.pressed.connect(func():
+			AudioManager.play_ui_tap()
+			if chat_ctrl != null:
+				chat_ctrl.send_room_chat("QC:" + key_cap)
+		)
+		qc_row.add_child(qb)
+		_qc_buttons[key_cap] = qb
+
 	var chat_row := HBoxContainer.new()
 	chat_row.add_theme_constant_override("separation", 8)
 	chat_page.add_child(chat_row)
@@ -272,15 +381,16 @@ func _build_drawer_layout() -> void:
 	_chat_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_chat_input.custom_minimum_size = Vector2(0, 38)
 	_chat_input.max_length = 160
-	_chat_input.placeholder_text = "Tulis pesan sportif ke pemancing sekamar..."
+	_chat_input.placeholder_text = LocalizationManager.t("chat_placeholder") if LocalizationManager != null else "Tulis pesan..."
 	_chat_input.text_submitted.connect(func(_t): _send_chat())
 	chat_row.add_child(_chat_input)
 	var send_btn := Button.new()
-	send_btn.text = "Kirim Pesan"
+	send_btn.text = LocalizationManager.t("chat_send_btn") if LocalizationManager != null else "Kirim"
 	send_btn.custom_minimum_size = Vector2(112, 38)
 	Style.primary(send_btn)
 	send_btn.pressed.connect(_send_chat)
 	chat_row.add_child(send_btn)
+	_chat_send_btn = send_btn
 
 	# PAGE 2: Visual Card Shop & Tackle Armory
 	var shop_page := VBoxContainer.new()
@@ -329,6 +439,26 @@ func _build_drawer_layout() -> void:
 	_social_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_social_box.add_theme_constant_override("separation", 10)
 	soc_page.add_child(_social_box)
+
+	# PAGE 4: 7-Day Daily Check-In & Daily Quests ("Misi & Absen")
+	var q_page := ScrollContainer.new()
+	q_page.set_anchors_preset(Control.PRESET_FULL_RECT)
+	content_holder.add_child(q_page)
+	_pages.append(q_page)
+	_quests_box = VBoxContainer.new()
+	_quests_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_quests_box.add_theme_constant_override("separation", 10)
+	q_page.add_child(_quests_box)
+
+	# PAGE 5: Authentic Galatama Bait, Species & Tackle Guide ("Panduan Ikan")
+	var g_page := ScrollContainer.new()
+	g_page.set_anchors_preset(Control.PRESET_FULL_RECT)
+	content_holder.add_child(g_page)
+	_pages.append(g_page)
+	_guide_box = VBoxContainer.new()
+	_guide_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_guide_box.add_theme_constant_override("separation", 10)
+	g_page.add_child(_guide_box)
 
 	_select_tab(0)
 
@@ -382,7 +512,11 @@ func _refresh_page0() -> void:
 			Color(0.98, 0.82, 0.28, 0.80) if act_s else Color(0.60, 0.75, 0.88, 0.18),
 			1
 		))
-	if _lb_submode == "hall_of_fame":
+	if _lb_submode == "global_rank":
+		_build_global_rank_view()
+	elif _lb_submode == "my_catches":
+		_build_catch_history_view()
+	elif _lb_submode == "hall_of_fame":
 		_build_hall_of_fame_view()
 	elif _lb_submode == "fishdex":
 		_build_fishdex_view()
@@ -390,6 +524,99 @@ func _refresh_page0() -> void:
 		_render_standings_and_categories(String(lb_ctrl.ranking_mode), lb_ctrl.entries, lb_ctrl.categories)
 	else:
 		_render_standings_and_categories("heaviest_single", [], {})
+
+
+func _build_catch_history_view() -> void:
+	if _lb_box == null:
+		return
+	for c in _lb_box.get_children():
+		c.queue_free()
+	_tourney_lbl.text = "📜 " + (LocalizationManager.t("lb_history_hdr") if LocalizationManager != null else "RIWAYAT TANGKAPAN PRIBADI ANDA")
+	var list: Array = lb_ctrl.my_catches if lb_ctrl != null else []
+	if list.is_empty():
+		var el := Label.new()
+		el.modulate = Color(0.76, 0.85, 0.92)
+		el.text = LocalizationManager.t("lb_history_empty") if LocalizationManager != null else "Belum ada riwayat tangkapan tercatat."
+		_lb_box.add_child(el)
+		return
+	for raw in list:
+		if typeof(raw) != TYPE_DICTIONARY:
+			continue
+		var rec: Dictionary = raw
+		var is_val := bool(rec.get("is_valid_catch", true))
+		var sp_nm := String(rec.get("species_name", "Lele"))
+		var wt := float(rec.get("weight_kg", 0.0))
+		var hl := String(rec.get("hook_location", "mouth"))
+		var hl_tr := LocalizationManager.translate_hook_location(hl, hl) if LocalizationManager != null else hl
+		var g_aw := int(rec.get("gold_awarded", 0))
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.08, 0.14, 0.19, 0.92), 12, Color(0.32, 0.92, 0.62, 0.50) if is_val else Color(0.95, 0.35, 0.32, 0.50), 1))
+		_lb_box.add_child(card)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		card.add_child(row)
+		var tl := Label.new()
+		tl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tl.add_theme_font_size_override("font_size", 12)
+		var wt_str := LocalizationManager.format_weight_kg(wt, false) if LocalizationManager != null else ("%.2f kg" % wt).replace(".", ",")
+		tl.text = "%s  •  %s  •  %s" % [sp_nm, wt_str, hl_tr]
+		row.add_child(tl)
+		var gl := Label.new()
+		gl.add_theme_font_size_override("font_size", 12)
+		gl.modulate = Color(1.0, 0.88, 0.36) if is_val else Color(1.0, 0.48, 0.44)
+		gl.text = ("+%dG" % g_aw) if is_val else "0G"
+		row.add_child(gl)
+
+
+func _build_global_rank_view() -> void:
+	if _lb_box == null:
+		return
+	for c in _lb_box.get_children():
+		c.queue_free()
+	var season_lbl := String(lb_ctrl.global_season) if (lb_ctrl != null and not String(lb_ctrl.global_season).is_empty()) else "Musim Nusantara 1"
+	var hdr_t := LocalizationManager.t("global_rank_hdr") if LocalizationManager != null else "PAPAN PERINGKAT GLOBAL & PANGKAT MUSIM"
+	_tourney_lbl.text = "🌐 %s  •  %s" % [hdr_t, season_lbl]
+	var g_list: Array = lb_ctrl.global_entries if lb_ctrl != null else []
+	if g_list.is_empty():
+		var empty_l := Label.new()
+		empty_l.modulate = Color(0.75, 0.85, 0.92)
+		empty_l.text = "Memuat papan peringkat global..."
+		_lb_box.add_child(empty_l)
+		return
+	for item in g_list:
+		if typeof(item) != TYPE_DICTIONARY:
+			continue
+		var e: Dictionary = item
+		var rk: int = int(e.get("rank", 1))
+		var dname: String = String(e.get("display_name", "Angler"))
+		var ctag: String = String(e.get("clan_tag", ""))
+		var tier: String = String(e.get("rank_tier", "Pemula"))
+		var best_kg: float = float(e.get("heaviest_catch_kg", 0.0))
+		var catches: int = int(e.get("total_catches", 0))
+		var card := PanelContainer.new()
+		var brd_c := Color(0.98, 0.80, 0.22, 0.85) if rk == 1 else (Color(0.45, 0.90, 1.0, 0.50) if rk <= 3 else Color(0.55, 0.72, 0.86, 0.22))
+		card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.08, 0.14, 0.20, 0.92), 13, brd_c, 2 if rk <= 3 else 1))
+		_lb_box.add_child(card)
+		var rrow := HBoxContainer.new()
+		rrow.add_theme_constant_override("separation", 10)
+		card.add_child(rrow)
+		var rl := Label.new()
+		rl.custom_minimum_size = Vector2(36, 0)
+		rl.add_theme_font_size_override("font_size", 15)
+		rl.modulate = Color(1.0, 0.88, 0.36) if rk <= 3 else Color(0.80, 0.88, 0.94)
+		rl.text = "#%d" % rk
+		rrow.add_child(rl)
+		var nl := Label.new()
+		nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		nl.add_theme_font_size_override("font_size", 13)
+		nl.text = ("%s%s  •  [%s]" % ["[" + ctag + "] " if not ctag.is_empty() else "", dname, tier])
+		rrow.add_child(nl)
+		var sl := Label.new()
+		sl.add_theme_font_size_override("font_size", 12)
+		sl.modulate = Color(0.48, 0.98, 0.72)
+		var bk_str := LocalizationManager.format_weight_kg(best_kg, false) if LocalizationManager != null else ("%.2f kg" % best_kg).replace(".", ",")
+		sl.text = LocalizationManager.t("lb_fish_count_fmt", [bk_str, catches]) if LocalizationManager != null else ("%s  (%d ekor)" % [bk_str, catches])
+		rrow.add_child(sl)
 
 
 func _on_leaderboard_updated(_mode: String, _entries: Array) -> void:
@@ -402,8 +629,8 @@ func _render_standings_and_categories(mode: String, entries: Array, cats: Dictio
 		return
 	for c in _lb_box.get_children():
 		c.queue_free()
-	var mode_id := "INDUK TERBERAT (C1/C2/C3) + TOTAL WILAYAH A & B" if mode == "heaviest_single" else ("TOTAL BERAT TANGKAPAN" if mode == "total_weight" else mode.to_upper())
-	_tourney_lbl.text = "Sistem Penilaian: %s  •  Peserta Masuk Klasemen: %d" % [mode_id, entries.size()]
+	var mode_id := (LocalizationManager.t("lb_mode_induk") if mode == "heaviest_single" else (LocalizationManager.t("lb_mode_total") if mode == "total_weight" else mode.to_upper())) if LocalizationManager != null else ("INDUK TERBERAT (C1/C2/C3) + TOTAL WILAYAH A & B" if mode == "heaviest_single" else ("TOTAL BERAT TANGKAPAN" if mode == "total_weight" else mode.to_upper()))
+	_tourney_lbl.text = LocalizationManager.t("lb_scoring_fmt", [mode_id, entries.size()]) if LocalizationManager != null else ("Sistem Penilaian: %s  •  Peserta Masuk Klasemen: %d" % [mode_id, entries.size()])
 
 	# Authentic Galatama Championship Category Summary Grid (Induk C1/C2/C3 & Wilayah A/B)
 	var cat_grid := GridContainer.new()
@@ -427,11 +654,11 @@ func _render_standings_and_categories(mode: String, entries: Array, cats: Dictio
 	if c3.is_empty() and entries.size() >= 3 and typeof(entries[2]) == TYPE_DICTIONARY:
 		c3 = {"display_name": entries[2].get("display_name", "—"), "weight_kg": entries[2].get("best_fish_kg", 0.0), "station_id": entries[2].get("station_id", 0)}
 
-	_add_category_podium_card(cat_grid, "🥇 INDUK C1 (TERBERAT I)", c1, false, Color(0.98, 0.80, 0.20))
-	_add_category_podium_card(cat_grid, "🥈 INDUK C2 (TERBERAT II)", c2, false, Color(0.80, 0.88, 0.96))
-	_add_category_podium_card(cat_grid, "🥉 INDUK C3 (TERBERAT III)", c3, false, Color(0.88, 0.58, 0.30))
-	_add_category_podium_card(cat_grid, "🚩 TOTAL WILAYAH A (Lapak 1–25)", wa, true, Color(0.36, 0.92, 0.68))
-	_add_category_podium_card(cat_grid, "🚩 TOTAL WILAYAH B (Lapak 26–50)", wb, true, Color(0.38, 0.82, 1.0))
+	_add_category_podium_card(cat_grid, LocalizationManager.t("lb_c1") if LocalizationManager != null else "🥇 INDUK C1 (TERBERAT I)", c1, false, Color(0.98, 0.80, 0.20))
+	_add_category_podium_card(cat_grid, LocalizationManager.t("lb_c2") if LocalizationManager != null else "🥈 INDUK C2 (TERBERAT II)", c2, false, Color(0.80, 0.88, 0.96))
+	_add_category_podium_card(cat_grid, LocalizationManager.t("lb_c3") if LocalizationManager != null else "🥉 INDUK C3 (TERBERAT III)", c3, false, Color(0.88, 0.58, 0.30))
+	_add_category_podium_card(cat_grid, LocalizationManager.t("lb_wa") if LocalizationManager != null else "🚩 TOTAL WILAYAH A (Lapak 1–25)", wa, true, Color(0.36, 0.92, 0.68))
+	_add_category_podium_card(cat_grid, LocalizationManager.t("lb_wb") if LocalizationManager != null else "🚩 TOTAL WILAYAH B (Lapak 26–50)", wb, true, Color(0.38, 0.82, 1.0))
 
 	var rib_card := PanelContainer.new()
 	rib_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -443,18 +670,18 @@ func _render_standings_and_categories(mode: String, entries: Array, cats: Dictio
 	var r_hdr := Label.new()
 	r_hdr.add_theme_font_size_override("font_size", 11)
 	r_hdr.modulate = Color(1.0, 0.78, 0.48)
-	r_hdr.text = "🎀 JACKPOT IKAN BERPITA"
+	r_hdr.text = LocalizationManager.t("lb_ribbon_hdr") if LocalizationManager != null else "🎀 JACKPOT IKAN BERPITA"
 	rv.add_child(r_hdr)
 	var r_val := Label.new()
 	r_val.add_theme_font_size_override("font_size", 12)
 	r_val.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if ribbons.is_empty():
 		r_val.modulate = Color(0.75, 0.82, 0.88)
-		r_val.text = "Belum terangkat (+250G)"
+		r_val.text = LocalizationManager.t("lb_ribbon_empty") if LocalizationManager != null else "Belum terangkat (+250G)"
 	else:
 		var last_r: Dictionary = ribbons[ribbons.size() - 1] if typeof(ribbons[ribbons.size() - 1]) == TYPE_DICTIONARY else {}
 		r_val.modulate = Color(1.0, 0.92, 0.62)
-		r_val.text = "%s (%d ekor berpita)" % [String(last_r.get("display_name", "Pemancing")), ribbons.size()]
+		r_val.text = LocalizationManager.t("lb_ribbon_fmt", [String(last_r.get("display_name", "Angler")), ribbons.size()]) if LocalizationManager != null else ("%s (%d ekor berpita)" % [String(last_r.get("display_name", "Pemancing")), ribbons.size()])
 	rv.add_child(r_val)
 
 	if entries.is_empty():
@@ -464,7 +691,7 @@ func _render_standings_and_categories(mode: String, entries: Array, cats: Dictio
 		var el := Label.new()
 		el.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		el.modulate = Color(0.75, 0.84, 0.90)
-		el.text = "Belum ada tangkapan sah (kail di mulut) pada sesi ini."
+		el.text = LocalizationManager.t("lb_empty_valid") if LocalizationManager != null else "Belum ada tangkapan sah (kail di mulut) pada sesi ini."
 		empty_card.add_child(el)
 		return
 
@@ -503,12 +730,13 @@ func _render_standings_and_categories(mode: String, entries: Array, cats: Dictio
 		row.add_child(name_v)
 		var nlbl := Label.new()
 		nlbl.add_theme_font_size_override("font_size", 14)
-		nlbl.text = String(e.get("display_name", "Pemancing")) + ("  (Anda)" if is_me else "")
+		nlbl.text = String(e.get("display_name", "Angler")) + ((LocalizationManager.t("lb_you_tag") if LocalizationManager != null else "  (Anda)") if is_me else "")
 		name_v.add_child(nlbl)
 		var sub := Label.new()
 		sub.add_theme_font_size_override("font_size", 11)
 		sub.modulate = Color(0.74, 0.85, 0.92)
-		sub.text = "Total Tangkapan Sah: %d ekor (%.2f kg)" % [int(e.get("total_catch_count", 0)), float(e.get("total_weight_kg", 0.0))]
+		var tot_w_s := LocalizationManager.format_weight_kg(float(e.get("total_weight_kg", 0.0)), false) if LocalizationManager != null else ("%.2f kg" % float(e.get("total_weight_kg", 0.0))).replace(".", ",")
+		sub.text = LocalizationManager.t("lb_valid_sub_fmt", [int(e.get("total_catch_count", 0)), tot_w_s]) if LocalizationManager != null else ("Total Tangkapan Sah: %d ekor (%s)" % [int(e.get("total_catch_count", 0)), tot_w_s])
 		name_v.add_child(sub)
 
 		var score_v := VBoxContainer.new()
@@ -518,13 +746,14 @@ func _render_standings_and_categories(mode: String, entries: Array, cats: Dictio
 		best_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		best_l.add_theme_font_size_override("font_size", 16)
 		best_l.modulate = Color(1.0, 0.90, 0.46)
-		best_l.text = "%.3f KG" % float(e.get("best_fish_kg", 0.0))
+		var bf_kg := float(e.get("best_fish_kg", 0.0))
+		best_l.text = LocalizationManager.format_weight_kg(bf_kg, true) if LocalizationManager != null else ("%.2f KG" % bf_kg).replace(".", ",")
 		score_v.add_child(best_l)
 		var pts_l := Label.new()
 		pts_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		pts_l.add_theme_font_size_override("font_size", 11)
 		pts_l.modulate = Color(0.55, 0.94, 0.72)
-		pts_l.text = "%d Poin" % int(e.get("tournament_points", 0))
+		pts_l.text = LocalizationManager.t("lb_pts_fmt", [int(e.get("tournament_points", 0))]) if LocalizationManager != null else ("%d Poin" % int(e.get("tournament_points", 0)))
 		score_v.add_child(pts_l)
 
 
@@ -546,13 +775,14 @@ func _add_category_podium_card(parent: GridContainer, title_str: String, winner:
 	nl.clip_text = true
 	if winner.is_empty() or String(winner.get("display_name", "")).is_empty():
 		nl.modulate = Color(0.70, 0.78, 0.86)
-		nl.text = "Belum terisi"
+		nl.text = LocalizationManager.t("lb_unfilled") if LocalizationManager != null else "Belum terisi"
 	else:
 		var w_kg: float = float(winner.get("total_weight_kg" if is_total else "weight_kg", winner.get("best_fish_kg", 0.0)))
 		var st_id: int = int(winner.get("station_id", 0))
-		var st_str: String = (" (Lapak #%d)" % st_id) if st_id > 0 else ""
+		var st_str: String = (LocalizationManager.t("lb_peg_tag_fmt", [st_id]) if LocalizationManager != null else (" (Lapak #%d)" % st_id)) if st_id > 0 else ""
 		nl.modulate = Color(0.98, 0.97, 0.90)
-		nl.text = "%s%s — %.3f kg" % [String(winner.get("display_name", "")), st_str, w_kg]
+		var w_s := LocalizationManager.format_weight_kg(w_kg, false) if LocalizationManager != null else ("%.2f kg" % w_kg).replace(".", ",")
+		nl.text = "%s%s — %s" % [String(winner.get("display_name", "")), st_str, w_s]
 	v.add_child(nl)
 
 
@@ -561,7 +791,7 @@ func _build_hall_of_fame_view() -> void:
 		return
 	for c in _lb_box.get_children():
 		c.queue_free()
-	_tourney_lbl.text = "PAPAN REKOR INDUKAN SEPANJANG MASA — 5 KOLAM GALATAMA INDONESIA"
+	_tourney_lbl.text = LocalizationManager.t("rec_hof_hdr") if LocalizationManager != null else "PAPAN REKOR INDUKAN SEPANJANG MASA — 5 KOLAM GALATAMA INDONESIA"
 
 	var recs: Array = RoomManager.pond_records
 	if recs.is_empty():
@@ -602,18 +832,19 @@ func _build_hall_of_fame_view() -> void:
 		var v_lbl := Label.new()
 		v_lbl.add_theme_font_size_override("font_size", 14)
 		v_lbl.modulate = Color(1.0, 0.92, 0.56) if is_cur_pond else Color(0.96, 0.98, 1.0)
-		v_lbl.text = String(rec.get("venue_name", rec.get("pond_id", "Kolam Galatama"))) + ("  •  KOLAM AKTIF" if is_cur_pond else "")
+		v_lbl.text = String(rec.get("venue_name", rec.get("pond_id", "Kolam Galatama"))) + ((LocalizationManager.t("rec_active_pond") if LocalizationManager != null else "  •  KOLAM AKTIF") if is_cur_pond else "")
 		info_v.add_child(v_lbl)
 		var h_lbl := Label.new()
 		h_lbl.add_theme_font_size_override("font_size", 12)
 		h_lbl.modulate = Color(0.76, 0.88, 0.95)
-		h_lbl.text = "Pemegang Rekor: %s  •  Spesies: %s" % [String(rec.get("holder_name", "—")), sp_nm]
+		h_lbl.text = LocalizationManager.t("rec_holder_fmt", [String(rec.get("holder_name", "—")), sp_nm]) if LocalizationManager != null else ("Pemegang Rekor: %s  •  Spesies: %s" % [String(rec.get("holder_name", "—")), sp_nm])
 		info_v.add_child(h_lbl)
 
 		var wt_l := Label.new()
 		wt_l.add_theme_font_size_override("font_size", 18)
 		wt_l.modulate = Color(1.0, 0.88, 0.36)
-		wt_l.text = "%.3f KG" % float(rec.get("weight_kg", 0.0))
+		var r_w := float(rec.get("weight_kg", 0.0))
+		wt_l.text = LocalizationManager.format_weight_kg(r_w, true) if LocalizationManager != null else ("%.2f KG" % r_w).replace(".", ",")
 		row.add_child(wt_l)
 
 
@@ -633,7 +864,7 @@ func _build_fishdex_view() -> void:
 		var sid_chk: String = String(sp_item["id"])
 		if dex_data.has(sid_chk) and int(dex_data[sid_chk].get("caught_count", 0)) > 0:
 			unlocked_cnt += 1
-	_tourney_lbl.text = "BUKU KOLEKSI & REKOR PRIBADI PEMANCING  •  Spesies Terkumpul: %d / %d" % [unlocked_cnt, maxi(5, catalog.size())]
+	_tourney_lbl.text = LocalizationManager.t("dex_hdr_fmt", [unlocked_cnt, maxi(5, catalog.size())]) if LocalizationManager != null else ("BUKU KOLEKSI & REKOR PRIBADI PEMANCING  •  Spesies Terkumpul: %d / %d" % [unlocked_cnt, maxi(5, catalog.size())])
 
 	var grid := GridContainer.new()
 	grid.columns = 2
@@ -684,20 +915,34 @@ func _build_fishdex_view() -> void:
 		var st_lbl := Label.new()
 		st_lbl.add_theme_font_size_override("font_size", 11)
 		st_lbl.modulate = Color(0.48, 0.98, 0.72) if is_un else Color(0.68, 0.76, 0.84)
-		st_lbl.text = ("Rekor Pribadi: %.3f KG  •  %d ekor sah" % [best_w, cnt]) if is_un else "Belum pernah dinaikkan (Sah di Mulut)"
+		var bw_str := LocalizationManager.format_weight_kg(best_w, true) if LocalizationManager != null else ("%.2f KG" % best_w).replace(".", ",")
+		st_lbl.text = (LocalizationManager.t("dex_best_fmt", [bw_str, cnt]) if LocalizationManager != null else ("Rekor Pribadi: %s  •  %d ekor sah" % [bw_str, cnt])) if is_un else (LocalizationManager.t("dex_locked") if LocalizationManager != null else "Belum pernah dinaikkan (Sah di Mulut)")
 		tv.add_child(st_lbl)
 
 		var tip_l := Label.new()
 		tip_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		tip_l.add_theme_font_size_override("font_size", 10)
 		tip_l.modulate = Color(0.78, 0.88, 0.94)
-		tip_l.text = "%s\n💡 %s" % [String(sp["habitat"]), String(sp["tip"])]
+		var dex_key_map := {
+			"lele_master": ["dex_lele_h", "dex_lele_t"],
+			"ikan_mas": ["dex_mas_h", "dex_mas_t"],
+			"ikan_mas_babon": ["dex_babon_h", "dex_babon_t"],
+			"patin_galatama": ["dex_patin_h", "dex_patin_t"],
+			"bawal_monster": ["dex_bawal_h", "dex_bawal_t"],
+		}
+		var hab_txt := String(sp["habitat"])
+		var tip_txt := String(sp["tip"])
+		if LocalizationManager != null and dex_key_map.has(sid):
+			var dpair: Array = dex_key_map[sid]
+			hab_txt = LocalizationManager.t(String(dpair[0]))
+			tip_txt = LocalizationManager.t(String(dpair[1]))
+		tip_l.text = "%s\n💡 %s" % [hab_txt, tip_txt]
 		cv.add_child(tip_l)
 
 
 func _on_tourney_state(st: String, rem_sec: int) -> void:
 	if _tourney_lbl != null:
-		_tourney_lbl.text = "TURNAMEN [%s]  •  Sisa Waktu Ronde: %02d:%02d" % [st.to_upper(), rem_sec / 60, rem_sec % 60]
+		_tourney_lbl.text = LocalizationManager.t("tourney_hdr_fmt", [st.to_upper(), rem_sec / 60, rem_sec % 60]) if LocalizationManager != null else ("TURNAMEN [%s]  •  Sisa Waktu Ronde: %02d:%02d" % [st.to_upper(), rem_sec / 60, rem_sec % 60])
 
 
 func _on_chat_received(sender_id: String, disp_name: String, clan_tag: String, channel: String, text: String) -> void:
@@ -725,14 +970,14 @@ func _on_chat_received(sender_id: String, disp_name: String, clan_tag: String, c
 	author.add_theme_font_size_override("font_size", 11)
 	author.modulate = Color(0.58, 0.96, 0.76) if is_me else (Color(0.92, 0.72, 1.0) if is_whisper else Color(0.98, 0.84, 0.38))
 	var prefix: String = ("[%s] " % clan_tag) if not clan_tag.is_empty() else ""
-	var ch_tag: String = "BISIKAN • " if is_whisper else ""
+	var ch_tag: String = (LocalizationManager.t("chat_whisper_tag") if LocalizationManager != null else "BISIKAN • ") if is_whisper else ""
 	author.text = "%s%s%s" % [ch_tag, prefix, disp_name]
 	msg_v.add_child(author)
 
 	var body := Label.new()
 	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	body.add_theme_font_size_override("font_size", 13)
-	body.text = text
+	body.text = LocalizationManager.resolve_quick_chat(text) if (LocalizationManager != null and LocalizationManager.has_method("resolve_quick_chat")) else text
 	msg_v.add_child(body)
 
 	if not is_me and chat_ctrl != null:
@@ -740,13 +985,13 @@ func _on_chat_received(sender_id: String, disp_name: String, clan_tag: String, c
 		act_box.add_theme_constant_override("separation", 4)
 		row.add_child(act_box)
 		var rep_btn := Button.new()
-		rep_btn.text = "Lapor"
+		rep_btn.text = LocalizationManager.t("chat_report_btn") if LocalizationManager != null else "Lapor"
 		rep_btn.add_theme_font_size_override("font_size", 11)
 		rep_btn.pressed.connect(func(): chat_ctrl.report_chat_message(sender_id, text, "chat_abuse"))
 		act_box.add_child(rep_btn)
 
 		var blk_btn := Button.new()
-		blk_btn.text = "Blokir"
+		blk_btn.text = LocalizationManager.t("chat_block_btn") if LocalizationManager != null else "Blokir"
 		blk_btn.add_theme_font_size_override("font_size", 11)
 		blk_btn.pressed.connect(func(): chat_ctrl.block_player(sender_id))
 		act_box.add_child(blk_btn)
@@ -773,8 +1018,45 @@ func _rebuild_shop_tab() -> void:
 			1
 		))
 
-	# 1. Top Featured Tournament Passes & Fast Craft Banner Cards
+	# 1. Top Featured Tournament Passes, 2x Ad Free Ticket & Fast Craft Banner Cards
 	if _shop_filter == "all":
+		var ad_st: Dictionary = InventoryController.ad_ticket_status
+		var watched: int = int(ad_st.get("ads_watched_toward_next", 0))
+		var req_ads: int = maxi(1, int(ad_st.get("ads_required_per_ticket", 2)))
+		var rem_tix: int = int(ad_st.get("remaining_tickets_today", 6))
+		var cap_tix: int = int(ad_st.get("daily_ticket_cap", 6))
+
+		var ad_card := PanelContainer.new()
+		ad_card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.11, 0.24, 0.20, 0.96), 14, Color(0.36, 0.94, 0.64, 0.78), 2))
+		_shop_box.add_child(ad_card)
+		var ad_row := HBoxContainer.new()
+		ad_row.add_theme_constant_override("separation", 10)
+		ad_card.add_child(ad_row)
+		var ad_v := VBoxContainer.new()
+		ad_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ad_v.add_theme_constant_override("separation", 2)
+		ad_row.add_child(ad_v)
+		var ad_t := Label.new()
+		ad_t.add_theme_font_size_override("font_size", 13)
+		ad_t.modulate = Color(1.0, 0.90, 0.42)
+		ad_t.text = LocalizationManager.t("ad_ticket_title") if LocalizationManager != null else "🎬 Tiket Gratis dari Iklan (2x Iklan = 1 Tiket)"
+		ad_v.add_child(ad_t)
+		var ad_s := Label.new()
+		ad_s.add_theme_font_size_override("font_size", 11)
+		ad_s.modulate = Color(0.84, 0.95, 0.90)
+		ad_s.text = LocalizationManager.t("ad_ticket_sub_fmt", [watched, req_ads, rem_tix, cap_tix]) if LocalizationManager != null else ("Progres: %d/%d iklan · Sisa jatah hari ini: %d/%d tiket gratis (Server Verified AdMob SSV)" % [watched, req_ads, rem_tix, cap_tix])
+		ad_v.add_child(ad_s)
+		var ad_btn := Button.new()
+		ad_btn.custom_minimum_size = Vector2(205, 36)
+		ad_btn.disabled = (rem_tix <= 0)
+		ad_btn.text = (LocalizationManager.t("ad_ticket_cap") if rem_tix <= 0 else LocalizationManager.t("ad_ticket_btn_fmt", [watched, req_ads])) if LocalizationManager != null else ("Tonton Iklan (%d/%d → +1 Tiket)" % [watched, req_ads])
+		Style.primary(ad_btn)
+		ad_btn.pressed.connect(func():
+			AudioManager.play_ui_tap()
+			InventoryController.watch_rewarded_ad_for_ticket()
+		)
+		ad_row.add_child(ad_btn)
+
 		var pass_grid := GridContainer.new()
 		pass_grid.columns = 3
 		pass_grid.add_theme_constant_override("h_separation", 8)
@@ -785,34 +1067,37 @@ func _rebuild_shop_tab() -> void:
 			pass_grid,
 			"ticket",
 			Color(0.96, 0.36, 0.34),
-			"Tiket Turnamen",
-			"Akses 1 sesi turnamen resmi",
-			"150 Gold",
+			LocalizationManager.t("shop_pass_tix_t") if LocalizationManager != null else "Tiket Turnamen",
+			LocalizationManager.t("shop_pass_tix_s") if LocalizationManager != null else "Akses 1 sesi turnamen resmi",
+			LocalizationManager.t("shop_pass_tix_b") if LocalizationManager != null else "150 Gold",
 			func(): InventoryController.buy_tickets(1, "gold")
 		)
 		_add_featured_pass_card(
 			pass_grid,
 			"vip",
 			Color(0.98, 0.80, 0.22),
-			"VIP Galatama 7 Hari",
-			"Lencana VIP & kolam Bogor VIP",
-			"50 Berlian",
+			LocalizationManager.t("shop_pass_vip_t") if LocalizationManager != null else "VIP Galatama 7 Hari",
+			LocalizationManager.t("shop_pass_vip_s") if LocalizationManager != null else "Lencana VIP & kolam Bogor VIP",
+			LocalizationManager.t("shop_pass_vip_b") if LocalizationManager != null else "50 Berlian",
 			func(): InventoryController.buy_vip(7)
 		)
 		_add_featured_pass_card(
 			pass_grid,
 			"bait",
 			Color(0.32, 0.90, 0.62),
-			"Paket Oplosan Babon",
-			"Racik 2 Pelet + 1 Essen Pandan",
-			"Racik Cepat",
+			LocalizationManager.t("shop_pass_bait_t") if LocalizationManager != null else "Paket Oplosan Babon",
+			LocalizationManager.t("shop_pass_bait_s") if LocalizationManager != null else "Racik 2 Pelet + 1 Essen Pandan",
+			LocalizationManager.t("shop_pass_bait_b") if LocalizationManager != null else "Racik Cepat",
 			func(): InventoryController.craft_oplosan("Oplosan Pandan Subang", {"ing_pelet_halus": 2, "ing_essen_pandan": 1}, "ikan_mas_babon")
 		)
 
 	var owned_set: Dictionary = {}
+	var owned_dur: Dictionary = {}
 	for o in InventoryController.owned_equipment:
 		if typeof(o) == TYPE_DICTIONARY:
-			owned_set[String(o.get("equipment_id", ""))] = true
+			var oid: String = String(o.get("equipment_id", ""))
+			owned_set[oid] = true
+			owned_dur[oid] = int(o.get("durability_current", 100))
 
 	var equipped_ids: Dictionary = {}
 	for lk in InventoryController.equipped_loadout.keys():
@@ -845,7 +1130,7 @@ func _rebuild_shop_tab() -> void:
 			var sec_lbl := Label.new()
 			sec_lbl.add_theme_font_size_override("font_size", 13)
 			sec_lbl.modulate = Color(0.96, 0.86, 0.54)
-			sec_lbl.text = "PERLENGKAPAN JORAN, REEL, SENAR & JERSEY KLUB"
+			sec_lbl.text = LocalizationManager.t("shop_sec_gear") if LocalizationManager != null else "PERLENGKAPAN JORAN, REEL, SENAR & KOSMETIK"
 			_shop_box.add_child(sec_lbl)
 
 			var eq_grid := GridContainer.new()
@@ -856,7 +1141,7 @@ func _rebuild_shop_tab() -> void:
 
 			for eq_item in filtered_eq:
 				var eq: Dictionary = eq_item
-				_add_equipment_visual_card(eq_grid, eq, owned_set, equipped_ids)
+				_add_equipment_visual_card(eq_grid, eq, owned_set, equipped_ids, owned_dur)
 
 	# 3. 2-Column Visual Bait Ingredients & Prepared Oplosan Stock Cards
 	if _shop_filter in ["all", "ingredients"]:
@@ -877,7 +1162,7 @@ func _rebuild_shop_tab() -> void:
 			var ing_hdr := Label.new()
 			ing_hdr.add_theme_font_size_override("font_size", 13)
 			ing_hdr.modulate = Color(0.96, 0.86, 0.54)
-			ing_hdr.text = "BAHAN BAKU RACIKAN UMPAN & ESSEN GALATAMA"
+			ing_hdr.text = LocalizationManager.t("shop_sec_ing") if LocalizationManager != null else "BAHAN BAKU RACIKAN UMPAN & ESSEN GALATAMA"
 			_shop_box.add_child(ing_hdr)
 
 			var ing_grid := GridContainer.new()
@@ -914,13 +1199,14 @@ func _rebuild_shop_tab() -> void:
 
 				var iname := Label.new()
 				iname.add_theme_font_size_override("font_size", 13)
-				iname.text = String(ing.get("name", ing_id))
+				var raw_ing_n := String(ing.get("name", ing_id))
+				iname.text = LocalizationManager.translate_ingredient_name(ing_id, raw_ing_n) if LocalizationManager != null else raw_ing_n
 				iv.add_child(iname)
 
 				var isub := Label.new()
 				isub.add_theme_font_size_override("font_size", 11)
 				isub.modulate = Color(0.62, 0.92, 0.74) if owned_qty > 0 else Color(0.76, 0.82, 0.88)
-				isub.text = "Stok Tas: %d pcs  •  %d Gold/pcs" % [owned_qty, price_g]
+				isub.text = LocalizationManager.t("shop_ing_stock_fmt", [owned_qty, price_g]) if LocalizationManager != null else ("Stok Tas: %d pcs  •  %d Gold/pcs" % [owned_qty, price_g])
 				iv.add_child(isub)
 
 				var bbtn := Button.new()
@@ -938,7 +1224,7 @@ func _rebuild_shop_tab() -> void:
 			var pb_hdr := Label.new()
 			pb_hdr.add_theme_font_size_override("font_size", 13)
 			pb_hdr.modulate = Color(0.56, 0.96, 0.76)
-			pb_hdr.text = "STOK UMPAN OPLOSAN SIAP PAKAI DI TAS ANDA"
+			pb_hdr.text = LocalizationManager.t("shop_sec_prepared") if LocalizationManager != null else "STOK UMPAN OPLOSAN SIAP PAKAI DI TAS ANDA"
 			_shop_box.add_child(pb_hdr)
 
 			var pb_grid := GridContainer.new()
@@ -978,11 +1264,11 @@ func _rebuild_shop_tab() -> void:
 				var bq := Label.new()
 				bq.add_theme_font_size_override("font_size", 11)
 				bq.modulate = Color(0.76, 0.90, 0.86)
-				bq.text = "Sisa Stok: %d porsi" % bqty
+				bq.text = LocalizationManager.t("shop_bait_left_fmt", [bqty]) if LocalizationManager != null else ("Sisa Stok: %d porsi" % bqty)
 				bv.add_child(bq)
 
 				var ebtn := Button.new()
-				ebtn.text = "Aktif ✓" if is_eq_b else "Pakai"
+				ebtn.text = (LocalizationManager.t("shop_active_btn") if is_eq_b else LocalizationManager.t("shop_use_btn")) if LocalizationManager != null else ("Aktif ✓" if is_eq_b else "Pakai")
 				ebtn.disabled = is_eq_b
 				ebtn.custom_minimum_size = Vector2(74, 32)
 				ebtn.pressed.connect(func():
@@ -1037,11 +1323,14 @@ func _add_featured_pass_card(parent: GridContainer, icon_kind: String, accent: C
 	v.add_child(btn)
 
 
-func _add_equipment_visual_card(parent: GridContainer, eq: Dictionary, owned_set: Dictionary, equipped_ids: Dictionary) -> void:
+func _add_equipment_visual_card(parent: GridContainer, eq: Dictionary, owned_set: Dictionary, equipped_ids: Dictionary, owned_dur: Dictionary = {}) -> void:
 	var eq_id: String = String(eq.get("id", ""))
 	var cat: String = String(eq.get("category", "rod")).to_lower()
 	var is_owned: bool = owned_set.has(eq_id)
 	var is_equipped: bool = equipped_ids.has(eq_id)
+	var dur_max: int = maxi(1, int(eq.get("durability_max", 100)))
+	var dur_cur: int = int(owned_dur.get(eq_id, dur_max))
+	var missing_dur: int = maxi(0, dur_max - dur_cur)
 	var min_lv: int = int(eq.get("min_level", 1))
 	var strength_kg: float = float(eq.get("max_tension_kg", 0.0))
 	var cast_bonus_m: float = float(eq.get("cast_distance_m", 0.0))
@@ -1082,53 +1371,78 @@ func _add_equipment_visual_card(parent: GridContainer, eq: Dictionary, owned_set
 	var nm := Label.new()
 	nm.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	nm.add_theme_font_size_override("font_size", 13)
-	nm.text = String(eq.get("name", eq_id))
+	var raw_eq_name := String(eq.get("name", eq_id))
+	nm.text = LocalizationManager.translate_equipment_name(eq_id, raw_eq_name) if (LocalizationManager != null and LocalizationManager.has_method("translate_equipment_name")) else raw_eq_name
 	title_col.add_child(nm)
 
 	var meta := Label.new()
 	meta.add_theme_font_size_override("font_size", 11)
 	meta.modulate = Color(0.45, 0.98, 0.68) if is_equipped else Color(0.74, 0.84, 0.92)
-	var cat_map := {"rod": "Joran", "reel": "Spinning Reel", "line": "Senar Utama", "hook": "Mata Kail", "hat": "Topi", "skin": "Jersey Klub", "cosmetic": "Atribut Pemancing"}
-	var cat_label: String = String(cat_map.get(cat, cat.capitalize()))
-	meta.text = "%s  •  Min. Lv.%d%s" % [cat_label, min_lv, "  •  TERPASANG" if is_equipped else ("  •  DIMILIKI" if is_owned else "")]
+	var cat_label: String = LocalizationManager.t("cat_" + cat) if LocalizationManager != null else cat.capitalize()
+	var tag_eq := LocalizationManager.t("shop_equipped_tag") if LocalizationManager != null else "TERPASANG"
+	var tag_ow := LocalizationManager.t("shop_owned_tag") if LocalizationManager != null else "DIMILIKI"
+	meta.text = "%s  •  Min. Lv.%d%s" % [cat_label, min_lv, ("  •  " + tag_eq) if is_equipped else (("  •  " + tag_ow) if is_owned else "")]
 	title_col.add_child(meta)
 
 	# Visual Comparative Stat Bars
+	var lbl_load := LocalizationManager.t("stat_max_load") if LocalizationManager != null else "Beban Maks"
+	var lbl_rng := LocalizationManager.t("stat_range") if LocalizationManager != null else "Jangkauan"
+	var lbl_drg := LocalizationManager.t("stat_drag") if LocalizationManager != null else "Halus Drag"
+	var lbl_cnd := LocalizationManager.t("stat_cond") if LocalizationManager != null else "Kondisi"
 	if strength_kg > 0.0:
-		_add_stat_bar(v, "Beban Maks", "%.1f kg" % strength_kg, clampf(strength_kg / 24.0, 0.1, 1.0), accent)
+		_add_stat_bar(v, lbl_load, "%.1f kg" % strength_kg, clampf(strength_kg / 24.0, 0.1, 1.0), accent)
 	if cast_bonus_m > 0.0:
-		_add_stat_bar(v, "Jangkauan", "%.0f m" % cast_bonus_m, clampf(cast_bonus_m / 26.0, 0.1, 1.0), Color(0.36, 0.86, 1.0))
+		_add_stat_bar(v, lbl_rng, "%.0f m" % cast_bonus_m, clampf(cast_bonus_m / 26.0, 0.1, 1.0), Color(0.36, 0.86, 1.0))
 	elif drag_smooth > 0.0:
-		_add_stat_bar(v, "Halus Drag", "%d%%" % int(round(drag_smooth * 100.0)), clampf(drag_smooth, 0.1, 1.0), Color(0.38, 0.94, 0.68))
+		_add_stat_bar(v, lbl_drg, "%d%%" % int(round(drag_smooth * 100.0)), clampf(drag_smooth, 0.1, 1.0), Color(0.38, 0.94, 0.68))
+	if is_owned and cat in ["rod", "reel", "line", "hook"]:
+		var dur_ratio: float = clampf(float(dur_cur) / float(dur_max), 0.0, 1.0)
+		var dur_col: Color = Color(0.96, 0.34, 0.28) if dur_ratio < 0.35 else (Color(0.98, 0.80, 0.26) if dur_ratio < 0.70 else Color(0.34, 0.94, 0.66))
+		_add_stat_bar(v, lbl_cnd, "%d/%d" % [dur_cur, dur_max], dur_ratio, dur_col)
 
+	var cta_row := HBoxContainer.new()
+	cta_row.add_theme_constant_override("separation", 6)
+	v.add_child(cta_row)
 	var cta := Button.new()
+	cta.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cta.custom_minimum_size = Vector2(0, 32)
 	cta.add_theme_font_size_override("font_size", 12)
 	if is_equipped:
-		cta.text = "Sedang Dipakai ✓"
+		cta.text = LocalizationManager.t("shop_using_btn") if LocalizationManager != null else "Sedang Dipakai ✓"
 		cta.disabled = true
 	elif is_owned:
-		cta.text = "Pasang Perlengkapan"
+		cta.text = LocalizationManager.t("shop_equip_btn") if LocalizationManager != null else "Pasang Perlengkapan"
 		Style.primary(cta)
 		cta.pressed.connect(func():
 			AudioManager.play_ui_tap()
 			InventoryController.equip_gear(eq_id)
 		)
 	elif dia_p > 0 and gold_p <= 0:
-		cta.text = "Beli (%d Berlian)" % dia_p
+		cta.text = LocalizationManager.t("shop_buy_dia_fmt", [dia_p]) if LocalizationManager != null else ("Beli (%d Berlian)" % dia_p)
 		Style.primary(cta)
 		cta.pressed.connect(func():
 			AudioManager.play_ui_tap()
 			InventoryController.buy_equipment(eq_id, "diamond")
 		)
 	else:
-		cta.text = "Beli (%s Gold)" % Widgets.format_idr_number(gold_p)
+		cta.text = LocalizationManager.t("shop_buy_gold_fmt", [Widgets.format_idr_number(gold_p)]) if LocalizationManager != null else ("Beli (%s Gold)" % Widgets.format_idr_number(gold_p))
 		Style.primary(cta)
 		cta.pressed.connect(func():
 			AudioManager.play_ui_tap()
 			InventoryController.buy_equipment(eq_id, "gold")
 		)
-	v.add_child(cta)
+	cta_row.add_child(cta)
+	if is_owned and missing_dur > 0 and cat in ["rod", "reel", "line", "hook"]:
+		var rep_cost: int = maxi(15, missing_dur * 2)
+		var rep_btn := Button.new()
+		rep_btn.text = LocalizationManager.t("shop_repair_fmt", [rep_cost]) if LocalizationManager != null else ("🔧 Servis (%dG)" % rep_cost)
+		rep_btn.custom_minimum_size = Vector2(106, 32)
+		rep_btn.add_theme_font_size_override("font_size", 11)
+		rep_btn.pressed.connect(func():
+			AudioManager.play_ui_tap()
+			InventoryController.repair_equipment(eq_id)
+		)
+		cta_row.add_child(rep_btn)
 
 
 func _add_stat_bar(parent: VBoxContainer, stat_name: String, val_text: String, ratio: float, fill_col: Color) -> void:
@@ -1195,15 +1509,15 @@ func _rebuild_social_tab() -> void:
 	var id_lbl := Label.new()
 	id_lbl.add_theme_font_size_override("font_size", 11)
 	id_lbl.modulate = Color(0.74, 0.86, 0.94)
-	id_lbl.text = "ID Pemancing: %s" % AuthenticationManager.player_id
+	id_lbl.text = LocalizationManager.t("soc_player_id_fmt", [AuthenticationManager.player_id]) if LocalizationManager != null else ("ID Pemancing: %s" % AuthenticationManager.player_id)
 	id_v.add_child(id_lbl)
 
 	var copy_btn := Button.new()
-	copy_btn.text = "Salin ID"
+	copy_btn.text = LocalizationManager.t("soc_copy_id") if LocalizationManager != null else "Salin ID"
 	copy_btn.custom_minimum_size = Vector2(88, 34)
 	copy_btn.pressed.connect(func():
 		DisplayServer.clipboard_set(AuthenticationManager.player_id)
-		_set_feedback("Player ID disalin ke clipboard!")
+		_set_feedback(LocalizationManager.t("soc_copied_id") if LocalizationManager != null else "Player ID disalin ke clipboard!")
 	)
 	my_id_row.add_child(copy_btn)
 
@@ -1217,60 +1531,93 @@ func _rebuild_social_tab() -> void:
 	var cust_hdr := Label.new()
 	cust_hdr.add_theme_font_size_override("font_size", 13)
 	cust_hdr.modulate = Color(0.96, 0.88, 0.56)
-	cust_hdr.text = "KUSTOMISASI PEMANCING (JERSEY & TOPI)"
+	cust_hdr.text = LocalizationManager.t("social_custom_hdr") if LocalizationManager != null else "KUSTOMISASI PEMANCING (KOLEKSI MILIK ANDA)"
 	cust_v.add_child(cust_hdr)
 
-	var cust_row := HBoxContainer.new()
-	cust_row.add_theme_constant_override("separation", 6)
-	cust_v.add_child(cust_row)
-	var cur_app: Dictionary = AuthenticationManager.profile_data.get("appearance", {})
-	var active_skin: String = String(cur_app.get("character_skin", "angler_jacket_blue"))
-	var active_hat: String = String(cur_app.get("hat_cosmetic", "cap_galatama"))
-	for spair in [
-		["angler_jacket_blue", "Jersey Galatama"],
-		["angler_batik_gold", "Batik Emas"],
-		["angler_emerald_subang", "Subang Hijau"],
-		["angler_navy_pro", "Navy Pro"],
-	]:
-		var sid: String = String(spair[0])
-		var sb := Button.new()
-		sb.text = String(spair[1])
-		sb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		sb.add_theme_font_size_override("font_size", 11)
-		sb.disabled = (sid == active_skin)
-		sb.pressed.connect(func():
-			AudioManager.play_ui_tap()
-			if typeof(AuthenticationManager.profile_data.get("appearance")) != TYPE_DICTIONARY:
-				AuthenticationManager.profile_data["appearance"] = {}
-			AuthenticationManager.profile_data["appearance"]["character_skin"] = sid
-			if RoomManager._local_player != null and RoomManager._local_player.get("_humanoid") != null:
-				RoomManager._local_player._humanoid.apply_appearance(sid, active_hat, false)
-			_set_feedback("Gaya jersey diubah ke %s!" % String(spair[1]))
-			_rebuild_social_tab()
-		)
-		cust_row.add_child(sb)
+	var owned_cos := {}
+	for oe in InventoryController.owned_equipment:
+		if typeof(oe) == TYPE_DICTIONARY:
+			owned_cos[String(oe.get("equipment_id", ""))] = true
+	owned_cos["skin_angler_jacket_blue"] = true
+	owned_cos["hat_cap_galatama"] = true
 
-	var hat_row := HBoxContainer.new()
-	hat_row.add_theme_constant_override("separation", 6)
-	cust_v.add_child(hat_row)
-	for hpair in [["cap_galatama", "Topi Galatama"], ["caping_sunda", "Caping Bambu Sunda"]]:
-		var hid: String = String(hpair[0])
-		var hb := Button.new()
-		hb.text = String(hpair[1])
-		hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		hb.add_theme_font_size_override("font_size", 11)
-		hb.disabled = (hid == active_hat)
-		hb.pressed.connect(func():
+	var active_skin: String = String(AuthenticationManager.profile_data.get("character_skin", "angler_jacket_blue"))
+	var active_hat: String = String(AuthenticationManager.profile_data.get("hat_cosmetic", "cap_galatama"))
+	var active_sl: String = String(AuthenticationManager.profile_data.get("starlight_cosmetic", "starlight_green"))
+
+	var cos_flow := HFlowContainer.new()
+	cos_flow.add_theme_constant_override("h_separation", 6)
+	cos_flow.add_theme_constant_override("v_separation", 6)
+	cust_v.add_child(cos_flow)
+
+	for citem in [
+		["skin_angler_jacket_blue", "angler_jacket_blue", "skin"],
+		["skin_angler_batik_gold", "angler_batik_gold", "skin"],
+		["skin_jersey_merah_putih", "jersey_merah_putih", "skin"],
+		["skin_hoodie_malam_neon", "hoodie_malam_neon", "skin"],
+		["skin_kemeja_jawara_sunda", "kemeja_jawara_sunda", "skin"],
+		["hat_cap_galatama", "cap_galatama", "hat"],
+		["hat_caping_sunda", "caping_sunda", "hat"],
+		["hat_bucket_empang", "bucket_empang", "hat"],
+		["hat_kacamata_pro", "kacamata_pro", "hat"],
+		["hat_peci_jawara", "peci_jawara", "hat"],
+		["cosmetic_starlight_cyan", "starlight_cyan", "starlight"],
+		["cosmetic_starlight_gold", "starlight_gold", "starlight"],
+	]:
+		var eq_id: String = String(citem[0])
+		var val_id: String = String(citem[1])
+		var cslot: String = String(citem[2])
+		var is_ow: bool = owned_cos.has(eq_id)
+		var is_act: bool = (cslot == "skin" and active_skin == val_id) or (cslot == "hat" and active_hat == val_id) or (cslot == "starlight" and active_sl == val_id)
+		var cname: String = LocalizationManager.translate_equipment_name(eq_id, val_id.replace("_", " ").capitalize()) if LocalizationManager != null else val_id
+		var cb := Button.new()
+		cb.add_theme_font_size_override("font_size", 11)
+		cb.text = ("✓ " + cname) if is_act else (cname if is_ow else ("🔒 " + cname))
+		cb.disabled = is_act
+		cb.pressed.connect(func():
 			AudioManager.play_ui_tap()
-			if typeof(AuthenticationManager.profile_data.get("appearance")) != TYPE_DICTIONARY:
-				AuthenticationManager.profile_data["appearance"] = {}
-			AuthenticationManager.profile_data["appearance"]["hat_cosmetic"] = hid
-			if RoomManager._local_player != null and RoomManager._local_player.get("_humanoid") != null:
-				RoomManager._local_player._humanoid.apply_appearance(active_skin, hid, false)
-			_set_feedback("Penutup kepala diubah ke %s!" % String(hpair[1]))
+			if not is_ow:
+				_set_feedback(LocalizationManager.t("social_locked_shop") if LocalizationManager != null else "Beli kosmetik ini dulu di Toko!")
+				_shop_filter = "line_cosmetic"
+				open_tab(2)
+				return
+			InventoryController.equip_gear(eq_id)
 			_rebuild_social_tab()
 		)
-		hat_row.add_child(hb)
+		cos_flow.add_child(cb)
+
+	# 0. Edit Angler Display Name Profile Card
+	var edit_prof_card := PanelContainer.new()
+	edit_prof_card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.08, 0.14, 0.21, 0.92), 15, Color(0.42, 0.88, 1.0, 0.40), 1))
+	_social_box.add_child(edit_prof_card)
+	var edit_pv := VBoxContainer.new()
+	edit_pv.add_theme_constant_override("separation", 6)
+	edit_prof_card.add_child(edit_pv)
+	var edit_phdr := Label.new()
+	edit_phdr.add_theme_font_size_override("font_size", 13)
+	edit_phdr.modulate = Color(0.55, 0.94, 1.0)
+	edit_phdr.text = LocalizationManager.t("profile_edit_hdr") if LocalizationManager != null else "EDIT PROFIL PEMANCING"
+	edit_pv.add_child(edit_phdr)
+	var edit_prow := HBoxContainer.new()
+	edit_prow.add_theme_constant_override("separation", 8)
+	edit_pv.add_child(edit_prow)
+	var name_ed := LineEdit.new()
+	name_ed.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_ed.max_length = 24
+	name_ed.text = AuthenticationManager.display_name
+	edit_prow.add_child(name_ed)
+	var save_p_btn := Button.new()
+	save_p_btn.custom_minimum_size = Vector2(116, 34)
+	save_p_btn.text = LocalizationManager.t("profile_save_btn") if LocalizationManager != null else "Simpan Nama"
+	Style.primary(save_p_btn)
+	save_p_btn.pressed.connect(func():
+		AudioManager.play_ui_tap()
+		var nn := name_ed.text.strip_edges()
+		if nn.length() >= 3:
+			AuthenticationManager.update_profile_display(nn)
+			_set_feedback(LocalizationManager.t("profile_saved_ok") if LocalizationManager != null else "✓ Profil diperbarui!")
+	)
+	edit_prow.add_child(save_p_btn)
 
 	# 2. Friends & Room Invitation Section
 	var f_card := PanelContainer.new()
@@ -1283,7 +1630,7 @@ func _rebuild_social_tab() -> void:
 	var f_hdr := Label.new()
 	f_hdr.add_theme_font_size_override("font_size", 14)
 	f_hdr.modulate = Color(0.96, 0.86, 0.54)
-	f_hdr.text = "TEMAN MANCING & UNDANGAN LAPAK"
+	f_hdr.text = LocalizationManager.t("soc_friends_hdr") if LocalizationManager != null else "TEMAN MANCING & UNDANGAN LAPAK"
 	fv.add_child(f_hdr)
 
 	var add_f_row := HBoxContainer.new()
@@ -1291,10 +1638,10 @@ func _rebuild_social_tab() -> void:
 	fv.add_child(add_f_row)
 	var f_in := LineEdit.new()
 	f_in.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	f_in.placeholder_text = "Tempel Player ID teman untuk mengundang..."
+	f_in.placeholder_text = LocalizationManager.t("soc_friend_ph") if LocalizationManager != null else "Tempel Player ID teman untuk mengundang..."
 	add_f_row.add_child(f_in)
 	var f_btn := Button.new()
-	f_btn.text = "Tambah Teman"
+	f_btn.text = LocalizationManager.t("soc_add_friend") if LocalizationManager != null else "Tambah Teman"
 	Style.primary(f_btn)
 	f_btn.pressed.connect(func(): if chat_ctrl != null: chat_ctrl.send_friend_request(f_in.text))
 	add_f_row.add_child(f_btn)
@@ -1317,14 +1664,61 @@ func _rebuild_social_tab() -> void:
 			row.add_child(lbl)
 			if st == "pending" and String(f.get("initiated_by", "")) != AuthenticationManager.player_id:
 				var acc_b := Button.new()
-				acc_b.text = "Terima"
+				acc_b.text = LocalizationManager.t("soc_accept") if LocalizationManager != null else "Terima"
 				acc_b.pressed.connect(func(): chat_ctrl.accept_friend_request(fid))
 				row.add_child(acc_b)
 			elif st == "accepted" and not RoomManager.current_room_id.is_empty():
 				var inv_b := Button.new()
-				inv_b.text = "Undang ke Kolam"
+				inv_b.text = LocalizationManager.t("soc_invite_pond") if LocalizationManager != null else "Undang ke Kolam"
 				inv_b.pressed.connect(func(): chat_ctrl.invite_friend_to_current_room(fid))
 				row.add_child(inv_b)
+
+	# 2B. Live Clan War Leaderboard Card (Aggregated from PostgreSQL 16)
+	var cw_card := PanelContainer.new()
+	cw_card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.08, 0.14, 0.20, 0.93), 15, Color(0.98, 0.74, 0.24, 0.55), 2))
+	_social_box.add_child(cw_card)
+	var cwv := VBoxContainer.new()
+	cwv.add_theme_constant_override("separation", 6)
+	cw_card.add_child(cwv)
+	var cw_hdr := Label.new()
+	cw_hdr.add_theme_font_size_override("font_size", 14)
+	cw_hdr.modulate = Color(1.0, 0.88, 0.40)
+	cw_hdr.text = LocalizationManager.t("cw_title") if LocalizationManager != null else "⚔ PERANG KLAN GALATAMA (LIVE RANKING)"
+	cwv.add_child(cw_hdr)
+	var cw_list: Array = InventoryController.clan_war_entries
+	if cw_list.is_empty():
+		var cwe := Label.new()
+		cwe.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		cwe.add_theme_font_size_override("font_size", 12)
+		cwe.modulate = Color(0.75, 0.85, 0.92)
+		cwe.text = LocalizationManager.t("cw_empty") if LocalizationManager != null else "Belum ada klub terdaftar di Perang Klan — bentuk klub pertama di bawah!"
+		cwv.add_child(cwe)
+	else:
+		for i in range(mini(5, cw_list.size())):
+			var raw_cw: Variant = cw_list[i]
+			if typeof(raw_cw) != TYPE_DICTIONARY:
+				continue
+			var cw: Dictionary = raw_cw
+			var cw_row := HBoxContainer.new()
+			cw_row.add_theme_constant_override("separation", 8)
+			cwv.add_child(cw_row)
+			var rk_l := Label.new()
+			rk_l.custom_minimum_size = Vector2(30, 0)
+			rk_l.add_theme_font_size_override("font_size", 13)
+			rk_l.modulate = Color(1.0, 0.86, 0.34) if i < 3 else Color(0.78, 0.86, 0.92)
+			rk_l.text = "#%d" % int(cw.get("rank", i + 1))
+			cw_row.add_child(rk_l)
+			var nm_cw := Label.new()
+			nm_cw.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			nm_cw.add_theme_font_size_override("font_size", 12)
+			nm_cw.text = "[%s] %s" % [String(cw.get("tag", "")), String(cw.get("name", ""))]
+			cw_row.add_child(nm_cw)
+			var st_cw := Label.new()
+			st_cw.add_theme_font_size_override("font_size", 11)
+			st_cw.modulate = Color(0.54, 0.96, 0.74)
+			var cw_w := LocalizationManager.format_weight_kg(float(cw.get("heaviest_catch_kg", 0.0)), false) if LocalizationManager != null else ("%.2f kg" % float(cw.get("heaviest_catch_kg", 0.0))).replace(".", ",")
+			st_cw.text = LocalizationManager.t("cw_stats_fmt", [int(cw.get("war_points", 0)), int(cw.get("member_count", 1)), cw_w]) if LocalizationManager != null else ("%d Poin • %d Anggota • %s" % [int(cw.get("war_points", 0)), int(cw.get("member_count", 1)), cw_w])
+			cw_row.add_child(st_cw)
 
 	# 3. Galatama Clans Directory
 	var cl_card := PanelContainer.new()
@@ -1337,7 +1731,7 @@ func _rebuild_social_tab() -> void:
 	var clan_hdr := Label.new()
 	clan_hdr.add_theme_font_size_override("font_size", 14)
 	clan_hdr.modulate = Color(0.96, 0.86, 0.54)
-	clan_hdr.text = "KLUB & KLAN GALATAMA INDONESIA"
+	clan_hdr.text = LocalizationManager.t("soc_clans_hdr") if LocalizationManager != null else "KLUB & KLAN GALATAMA INDONESIA"
 	cv.add_child(clan_hdr)
 
 	var c_row := HBoxContainer.new()
@@ -1345,15 +1739,15 @@ func _rebuild_social_tab() -> void:
 	cv.add_child(c_row)
 	var tag_in := LineEdit.new()
 	tag_in.custom_minimum_size = Vector2(96, 0)
-	tag_in.placeholder_text = "TAG (JKT)"
+	tag_in.placeholder_text = LocalizationManager.t("soc_clan_tag_ph") if LocalizationManager != null else "TAG (JKT)"
 	tag_in.max_length = 6
 	c_row.add_child(tag_in)
 	var cname_in := LineEdit.new()
 	cname_in.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	cname_in.placeholder_text = "Nama Klub Galatama Baru"
+	cname_in.placeholder_text = LocalizationManager.t("soc_clan_name_ph") if LocalizationManager != null else "Nama Klub Galatama Baru"
 	c_row.add_child(cname_in)
 	var c_create := Button.new()
-	c_create.text = "Bentuk Klub"
+	c_create.text = LocalizationManager.t("soc_create_clan") if LocalizationManager != null else "Bentuk Klub"
 	Style.primary(c_create)
 	c_create.pressed.connect(func(): if chat_ctrl != null: chat_ctrl.create_clan(tag_in.text, cname_in.text))
 	c_row.add_child(c_create)
@@ -1369,10 +1763,11 @@ func _rebuild_social_tab() -> void:
 			cv.add_child(crow)
 			var clbl := Label.new()
 			clbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			clbl.text = "[%s] %s  •  %d Anggota" % [String(cl.get("tag", "")), String(cl.get("name", "")), int(cl.get("member_count", 1))]
+			var mem_txt := LocalizationManager.t("soc_members_fmt", [int(cl.get("member_count", 1))]) if LocalizationManager != null else ("%d Anggota" % int(cl.get("member_count", 1)))
+			clbl.text = "[%s] %s  •  %s" % [String(cl.get("tag", "")), String(cl.get("name", "")), mem_txt]
 			crow.add_child(clbl)
 			var jbtn := Button.new()
-			jbtn.text = "Gabung"
+			jbtn.text = LocalizationManager.t("soc_join_clan") if LocalizationManager != null else "Gabung"
 			jbtn.pressed.connect(func(): chat_ctrl.join_clan(cid))
 			crow.add_child(jbtn)
 
@@ -1385,12 +1780,315 @@ func _rebuild_social_tab() -> void:
 	link_card.add_child(lv)
 	var g_in := LineEdit.new()
 	g_in.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	g_in.placeholder_text = "Token Google Sign-In untuk cadangkan progres akun Guest..."
+	g_in.placeholder_text = LocalizationManager.t("soc_google_ph") if LocalizationManager != null else "Token Google Sign-In untuk cadangkan progres akun Guest..."
 	lv.add_child(g_in)
 	var g_btn := Button.new()
-	g_btn.text = "Tautkan Google"
+	g_btn.text = LocalizationManager.t("soc_link_google") if LocalizationManager != null else "Tautkan Google"
 	g_btn.pressed.connect(func():
 		if not g_in.text.strip_edges().is_empty():
 			AuthenticationManager.link_guest_to_google(g_in.text.strip_edges())
 	)
 	lv.add_child(g_btn)
+
+
+func _rebuild_quests_tab() -> void:
+	if _quests_box == null:
+		return
+	for ch in _quests_box.get_children():
+		ch.queue_free()
+
+	var ret: Dictionary = InventoryController.retention_status
+	var streak_day: int = int(ret.get("login_streak_day", 1))
+	var checked_in: bool = bool(ret.get("checked_in_today", false))
+	var sched: Array = ret.get("seven_day_schedule", [
+		{"day": 1, "label": "+150 Gold"},
+		{"day": 2, "label": "+250 Gold"},
+		{"day": 3, "label": "+1 Tiket"},
+		{"day": 4, "label": "+400 Gold"},
+		{"day": 5, "label": "+15 Berlian"},
+		{"day": 6, "label": "+600 Gold"},
+		{"day": 7, "label": "+2 Tiket & 500G"},
+	])
+
+	# 1. 7-Day Daily Check-In Streak Card
+	var login_card := PanelContainer.new()
+	login_card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.08, 0.14, 0.20, 0.94), 16, Color(0.98, 0.80, 0.26, 0.55), 2))
+	_quests_box.add_child(login_card)
+	var lv := VBoxContainer.new()
+	lv.add_theme_constant_override("separation", 8)
+	login_card.add_child(lv)
+
+	var lhdr := HBoxContainer.new()
+	lv.add_child(lhdr)
+	var lt := Label.new()
+	lt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lt.add_theme_font_size_override("font_size", 15)
+	lt.modulate = Color(1.0, 0.90, 0.45)
+	lt.text = LocalizationManager.t("daily_checkin_title") if LocalizationManager != null else "📅 Absen Harian 7 Hari"
+	lhdr.add_child(lt)
+
+	var claim_login_btn := Button.new()
+	claim_login_btn.custom_minimum_size = Vector2(180, 34)
+	claim_login_btn.disabled = checked_in
+	claim_login_btn.text = (LocalizationManager.t("daily_checkin_done") if checked_in else LocalizationManager.t("daily_checkin_btn")) if LocalizationManager != null else ("✓ Sudah Absen" if checked_in else "Klaim Hadiah Hari Ini")
+	Style.primary(claim_login_btn)
+	claim_login_btn.pressed.connect(func():
+		AudioManager.play_ui_tap()
+		InventoryController.claim_daily_checkin()
+	)
+	lhdr.add_child(claim_login_btn)
+
+	var day_row := HBoxContainer.new()
+	day_row.add_theme_constant_override("separation", 6)
+	lv.add_child(day_row)
+	for item in sched:
+		if typeof(item) != TYPE_DICTIONARY:
+			continue
+		var d: Dictionary = item
+		var day_n: int = int(d.get("day", 1))
+		var is_cur: bool = (day_n == streak_day)
+		var is_past: bool = (day_n < streak_day) or (day_n == streak_day and checked_in)
+		var dc := PanelContainer.new()
+		dc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		dc.add_theme_stylebox_override("panel", Widgets.make_glass_pill(
+			Color(0.16, 0.34, 0.24, 0.94) if is_past else (Color(0.18, 0.28, 0.36, 0.95) if is_cur else Color(0.06, 0.10, 0.14, 0.85)),
+			10,
+			Color(0.98, 0.82, 0.28, 0.90) if is_cur else Color(0.55, 0.72, 0.84, 0.22),
+			2 if is_cur else 1
+		))
+		day_row.add_child(dc)
+		var dv := VBoxContainer.new()
+		dv.alignment = BoxContainer.ALIGNMENT_CENTER
+		dc.add_child(dv)
+		var dl := Label.new()
+		dl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		dl.add_theme_font_size_override("font_size", 11)
+		dl.text = LocalizationManager.t("quest_day_fmt", [day_n, " ✓" if is_past else ""]) if LocalizationManager != null else ("H%d%s" % [day_n, " ✓" if is_past else ""])
+		dv.add_child(dl)
+		var rl := Label.new()
+		rl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		rl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		rl.add_theme_font_size_override("font_size", 10)
+		rl.modulate = Color(1.0, 0.88, 0.45)
+		var raw_rl := String(d.get("label", ""))
+		rl.text = LocalizationManager.translate_checkin_label(raw_rl) if (LocalizationManager != null and LocalizationManager.has_method("translate_checkin_label")) else raw_rl
+		dv.add_child(rl)
+
+	# 2. Daily Fishing Quests
+	var qh := Label.new()
+	qh.add_theme_font_size_override("font_size", 15)
+	qh.modulate = Color(0.42, 0.95, 0.78)
+	qh.text = LocalizationManager.t("quests_title") if LocalizationManager != null else "🎯 Misi Harian Galatama"
+	_quests_box.add_child(qh)
+
+	var quests: Array = ret.get("daily_quests", [
+		{"id": "q_catch_3", "title_id": "Tangkap 3 Ikan Sah (Kail di Mulut)", "title_en": "Land 3 Valid Mouth-Hooked Fish", "progress": 0, "target": 3, "reward_gold": 300, "claimed": false},
+		{"id": "q_craft_1", "title_id": "Racik 1 Umpan Oplosan Sendiri", "title_en": "Mix 1 Custom Oplosan Bait Recipe", "progress": 0, "target": 1, "reward_gold": 150, "claimed": false},
+		{"id": "q_heavy_4kg", "title_id": "Tangkap 1 Ikan Besar (>= 4.0 kg)", "title_en": "Land 1 Big Fish (>= 4.0 kg)", "progress": 0, "target": 1, "reward_tickets": 1, "claimed": false},
+	])
+	var use_en: bool = (LocalizationManager != null and LocalizationManager.current_lang != "id")
+	for q_item in quests:
+		if typeof(q_item) != TYPE_DICTIONARY:
+			continue
+		var q: Dictionary = q_item
+		var qid: String = String(q.get("id", ""))
+		var prog: int = int(q.get("progress", 0))
+		var targ: int = maxi(1, int(q.get("target", 1)))
+		var claimed: bool = bool(q.get("claimed", false))
+		var rew_g: int = int(q.get("reward_gold", 0))
+		var rew_t: int = int(q.get("reward_tickets", 0))
+		var rew_str: String = (LocalizationManager.t("quest_rew_tix_fmt", [rew_t]) if LocalizationManager != null else ("+%d Tiket" % rew_t)) if rew_t > 0 else (LocalizationManager.t("quest_rew_gold_fmt", [rew_g]) if LocalizationManager != null else ("+%d Gold" % rew_g))
+
+		var qc := PanelContainer.new()
+		qc.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.07, 0.12, 0.17, 0.92), 14, Color(0.45, 0.82, 0.96, 0.30), 1))
+		_quests_box.add_child(qc)
+		var qrow := HBoxContainer.new()
+		qrow.add_theme_constant_override("separation", 10)
+		qc.add_child(qrow)
+		var qv := VBoxContainer.new()
+		qv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		qv.add_theme_constant_override("separation", 4)
+		qrow.add_child(qv)
+		var qtitle := Label.new()
+		qtitle.add_theme_font_size_override("font_size", 13)
+		var q_localized: String = String(q.get("title_en" if use_en else "title_id", qid))
+		if LocalizationManager != null:
+			var lkey := "quest_" + qid
+			var tr := LocalizationManager.t(lkey)
+			if tr != lkey:
+				q_localized = tr
+		qtitle.text = "%s  (%d/%d)  •  %s" % [q_localized, prog, targ, rew_str]
+		qv.add_child(qtitle)
+		var pbar := ProgressBar.new()
+		pbar.min_value = 0
+		pbar.max_value = targ
+		pbar.value = prog
+		pbar.show_percentage = false
+		pbar.custom_minimum_size = Vector2(0, 10)
+		qv.add_child(pbar)
+		var qbtn := Button.new()
+		qbtn.custom_minimum_size = Vector2(106, 34)
+		qbtn.disabled = claimed or prog < targ
+		qbtn.text = (LocalizationManager.t("quest_claimed") if claimed else LocalizationManager.t("quest_claim")) if LocalizationManager != null else ("✓ Diklaim" if claimed else "Klaim")
+		if not qbtn.disabled:
+			Style.primary(qbtn)
+		qbtn.pressed.connect(func():
+			AudioManager.play_ui_tap()
+			InventoryController.claim_daily_quest(qid)
+		)
+		qrow.add_child(qbtn)
+
+	# 3. 10-Tier Galatama Season Pass (Free + VIP Milestone Track backed by PostgreSQL 16)
+	var sp: Dictionary = InventoryController.season_pass_status
+	var sp_tiers: Array = sp.get("tiers", [
+		{"tier": 1, "required_xp": 0, "free_label": "+150 Gold", "vip_label": "+1 Tiket", "unlocked": true, "free_claimed": false, "vip_claimed": false},
+		{"tier": 2, "required_xp": 250, "free_label": "+220 Gold", "vip_label": "+8 Berlian", "unlocked": false, "free_claimed": false, "vip_claimed": false},
+		{"tier": 3, "required_xp": 550, "free_label": "+1 Tiket", "vip_label": "+450 Gold", "unlocked": false, "free_claimed": false, "vip_claimed": false},
+		{"tier": 4, "required_xp": 900, "free_label": "+320 Gold", "vip_label": "+12 Berlian", "unlocked": false, "free_claimed": false, "vip_claimed": false},
+		{"tier": 5, "required_xp": 1300, "free_label": "+1 Tiket", "vip_label": "+2 Tiket", "unlocked": false, "free_claimed": false, "vip_claimed": false},
+	])
+	var sp_is_vip: bool = bool(sp.get("is_vip", false))
+	var sp_hdr := Label.new()
+	sp_hdr.add_theme_font_size_override("font_size", 15)
+	sp_hdr.modulate = Color(1.0, 0.86, 0.36)
+	sp_hdr.text = LocalizationManager.t("sp_title") if LocalizationManager != null else "🏅 GALATAMA PASS — MUSIM NUSANTARA 1 (10 TIER)"
+	_quests_box.add_child(sp_hdr)
+
+	var sp_grid := GridContainer.new()
+	sp_grid.columns = 2
+	sp_grid.add_theme_constant_override("h_separation", 8)
+	sp_grid.add_theme_constant_override("v_separation", 8)
+	_quests_box.add_child(sp_grid)
+
+	var lbl_free := LocalizationManager.t("sp_free_track") if LocalizationManager != null else "Gratis"
+	var lbl_vip := LocalizationManager.t("sp_vip_track") if LocalizationManager != null else "VIP"
+	var lbl_claim := LocalizationManager.t("sp_claim") if LocalizationManager != null else "Klaim"
+	var lbl_claimed := LocalizationManager.t("sp_claimed") if LocalizationManager != null else "✓"
+	var lbl_locked := LocalizationManager.t("sp_locked") if LocalizationManager != null else "🔒"
+
+	for raw_t in sp_tiers:
+		if typeof(raw_t) != TYPE_DICTIONARY:
+			continue
+		var td: Dictionary = raw_t
+		var t_num: int = int(td.get("tier", 1))
+		var req_xp: int = int(td.get("required_xp", 0))
+		var unlocked: bool = bool(td.get("unlocked", false))
+		var f_cl: bool = bool(td.get("free_claimed", false))
+		var v_cl: bool = bool(td.get("vip_claimed", false))
+		var f_lbl := String(td.get("free_label", "+150 Gold"))
+		var v_lbl := String(td.get("vip_label", "+1 Tiket"))
+		if LocalizationManager != null and LocalizationManager.has_method("translate_checkin_label"):
+			f_lbl = LocalizationManager.translate_checkin_label(f_lbl)
+			v_lbl = LocalizationManager.translate_checkin_label(v_lbl)
+
+		var tcard := PanelContainer.new()
+		tcard.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tcard.add_theme_stylebox_override("panel", Widgets.make_glass_pill(
+			Color(0.09, 0.18, 0.22, 0.94) if unlocked else Color(0.06, 0.10, 0.14, 0.88),
+			12,
+			Color(0.98, 0.82, 0.26, 0.70) if unlocked else Color(0.55, 0.70, 0.82, 0.22),
+			2 if unlocked else 1
+		))
+		sp_grid.add_child(tcard)
+		var tv := VBoxContainer.new()
+		tv.add_theme_constant_override("separation", 4)
+		tcard.add_child(tv)
+
+		var th := Label.new()
+		th.add_theme_font_size_override("font_size", 12)
+		th.modulate = Color(1.0, 0.90, 0.48) if unlocked else Color(0.70, 0.78, 0.86)
+		th.text = LocalizationManager.t("sp_tier_fmt", [t_num, req_xp]) if LocalizationManager != null else ("Tier %d  •  %d XP" % [t_num, req_xp])
+		tv.add_child(th)
+
+		var f_row := HBoxContainer.new()
+		f_row.add_theme_constant_override("separation", 6)
+		tv.add_child(f_row)
+		var fl := Label.new()
+		fl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		fl.add_theme_font_size_override("font_size", 11)
+		fl.text = "%s: %s" % [lbl_free, f_lbl]
+		f_row.add_child(fl)
+		var fb := Button.new()
+		fb.custom_minimum_size = Vector2(68, 26)
+		fb.add_theme_font_size_override("font_size", 11)
+		fb.disabled = (not unlocked) or f_cl
+		fb.text = lbl_claimed if f_cl else (lbl_claim if unlocked else lbl_locked)
+		if not fb.disabled:
+			Style.primary(fb)
+		fb.pressed.connect(func():
+			AudioManager.play_ui_tap()
+			InventoryController.claim_season_pass_tier(t_num, "free")
+		)
+		f_row.add_child(fb)
+
+		var v_row := HBoxContainer.new()
+		v_row.add_theme_constant_override("separation", 6)
+		tv.add_child(v_row)
+		var vl := Label.new()
+		vl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		vl.add_theme_font_size_override("font_size", 11)
+		vl.modulate = Color(0.98, 0.84, 0.42)
+		vl.text = "%s: %s" % [lbl_vip, v_lbl]
+		v_row.add_child(vl)
+		var vb := Button.new()
+		vb.custom_minimum_size = Vector2(68, 26)
+		vb.add_theme_font_size_override("font_size", 11)
+		vb.disabled = (not unlocked) or (not sp_is_vip) or v_cl
+		vb.text = lbl_claimed if v_cl else (lbl_claim if (unlocked and sp_is_vip) else lbl_locked)
+		if not vb.disabled:
+			Style.primary(vb)
+		vb.pressed.connect(func():
+			AudioManager.play_ui_tap()
+			InventoryController.claim_season_pass_tier(t_num, "vip")
+		)
+		v_row.add_child(vb)
+
+
+func _rebuild_guide_tab() -> void:
+	if _guide_box == null:
+		return
+	for ch in _guide_box.get_children():
+		ch.queue_free()
+
+	var use_en: bool = (LocalizationManager != null and LocalizationManager.current_lang != "id")
+	var hdr := Label.new()
+	hdr.add_theme_font_size_override("font_size", 15)
+	hdr.modulate = Color(1.0, 0.88, 0.42)
+	hdr.text = LocalizationManager.t("guide_title") if LocalizationManager != null else "📖 Buku Panduan Umpan, Spesies & Tackle"
+	_guide_box.add_child(hdr)
+
+	var entries: Array = []
+	if LocalizationManager != null:
+		entries = [
+			[LocalizationManager.t("guide_lele_t"), LocalizationManager.t("guide_lele_b")],
+			[LocalizationManager.t("guide_mas_t"), LocalizationManager.t("guide_mas_b")],
+			[LocalizationManager.t("guide_bawal_t"), LocalizationManager.t("guide_bawal_b")],
+			[LocalizationManager.t("guide_patin_t"), LocalizationManager.t("guide_patin_b")],
+			[LocalizationManager.t("guide_anti_t"), LocalizationManager.t("guide_anti_b")],
+		]
+	else:
+		entries = [
+			["🐍 Lele Galatama Sangkuriang", "Amis Tajam + Mud Dive"],
+			["🐟 Ikan Mas & Babon", "Gurih Wangi + Bank Panic Surge"],
+			["🔥 Bawal Merah", "Kacang Mede + Gigi Tajam (PE / Neklin)"],
+			["🌊 Patin Jambal", "Roti Santan + Counter-Steer"],
+			["⚠ Anti-Zonk & Anti Joran Patah", "Seimbangkan joran & senar, hindari overdosis essen!"],
+		]
+	for item in entries:
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.07, 0.12, 0.18, 0.93), 14, Color(0.55, 0.82, 0.95, 0.28), 1))
+		_guide_box.add_child(card)
+		var gv := VBoxContainer.new()
+		gv.add_theme_constant_override("separation", 4)
+		card.add_child(gv)
+		var gt := Label.new()
+		gt.add_theme_font_size_override("font_size", 13)
+		gt.modulate = Color(1.0, 0.90, 0.48)
+		gt.text = String(item[0])
+		gv.add_child(gt)
+		var gb := Label.new()
+		gb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		gb.add_theme_font_size_override("font_size", 12)
+		gb.modulate = Color(0.90, 0.96, 1.0)
+		gb.text = String(item[1])
+		gv.add_child(gb)

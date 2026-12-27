@@ -50,9 +50,10 @@ type PlayerProfile struct {
 	UserID          string    `json:"user_id"`
 	DisplayName     string    `json:"display_name"`
 	AvatarID        string    `json:"avatar_id"`
-	CharacterSkin   string    `json:"character_skin"`
-	HatCosmetic     string    `json:"hat_cosmetic"`
-	Level           int       `json:"level"`
+	CharacterSkin     string    `json:"character_skin"`
+	HatCosmetic       string    `json:"hat_cosmetic"`
+	StarlightCosmetic string    `json:"starlight_cosmetic,omitempty"`
+	Level             int       `json:"level"`
 	XP              int64     `json:"xp"`
 	VIPTier         int        `json:"vip_tier"`
 	VIPExpiresAt    *time.Time `json:"vip_expires_at,omitempty"`
@@ -114,6 +115,69 @@ type RoomHistoryRecord struct {
 	EndedAt          *time.Time `json:"ended_at,omitempty"`
 }
 
+type RetentionStateRecord struct {
+	UserID          string          `json:"user_id"`
+	LastCheckInDate string          `json:"last_checkin_date"`
+	StreakDay       int             `json:"streak_day"`
+	QuestDate       string          `json:"quest_date"`
+	CatchCount      int             `json:"catch_count"`
+	CraftCount      int             `json:"craft_count"`
+	HeavyCatchCount int             `json:"heavy_catch_count"`
+	ClaimedQuests   map[string]bool `json:"claimed_quests"`
+}
+
+type AdTicketStateRecord struct {
+	UserID             string `json:"user_id"`
+	UTCDate            string `json:"utc_date"`
+	WatchedTowardNext  int    `json:"watched_toward_next"`
+	TicketsEarnedToday int    `json:"tickets_earned_today"`
+}
+
+type GlobalRankEntry struct {
+	Rank            int     `json:"rank"`
+	UserID          string  `json:"user_id"`
+	DisplayName     string  `json:"display_name"`
+	AvatarID        string  `json:"avatar_id"`
+	ClanTag         string  `json:"clan_tag,omitempty"`
+	Level           int     `json:"level"`
+	XP              int64   `json:"xp"`
+	TotalCatches    int     `json:"total_catches"`
+	HeaviestCatchKg float64 `json:"heaviest_catch_kg"`
+	TournamentsWon  int     `json:"tournaments_won"`
+	RankTier        string  `json:"rank_tier"`
+}
+
+type SeasonPassClaim struct {
+	UserID   string `json:"user_id"`
+	SeasonID string `json:"season_id"`
+	Tier     int    `json:"tier"`
+	Track    string `json:"track"` // free | vip
+}
+
+type ClanWarEntry struct {
+	Rank            int     `json:"rank"`
+	ClanID          string  `json:"clan_id"`
+	Tag             string  `json:"tag"`
+	Name            string  `json:"name"`
+	MemberCount     int     `json:"member_count"`
+	WarPoints       int64   `json:"war_points"`
+	TotalCatches    int     `json:"total_catches"`
+	HeaviestCatchKg float64 `json:"heaviest_catch_kg"`
+}
+
+func ComputeSeasonRankTier(heaviestKg float64, totalCatches int, xp int64) string {
+	switch {
+	case heaviestKg >= 9.0 || totalCatches >= 35 || xp >= 3000:
+		return "Raja Galatama"
+	case heaviestKg >= 6.5 || totalCatches >= 18 || xp >= 1400:
+		return "Master Empang"
+	case heaviestKg >= 4.0 || totalCatches >= 6 || xp >= 450:
+		return "Juragan"
+	default:
+		return "Pemula"
+	}
+}
+
 // Store abstracts authoritative persistence so gameplay services remain transport- and DB-driver agnostic.
 type Store interface {
 	Mode() string
@@ -141,6 +205,7 @@ type Store interface {
 	ListEquipmentCatalog(ctx context.Context) ([]EquipmentItem, error)
 	ListOwnedEquipment(ctx context.Context, userID string) ([]OwnedEquipment, error)
 	GrantEquipmentOwnership(ctx context.Context, userID, equipmentID, source string) error
+	AdjustEquipmentDurability(ctx context.Context, userID, equipmentID string, delta int) (*OwnedEquipment, error)
 	EquipGearItem(ctx context.Context, userID, equipmentID string) (*PlayerProfile, error)
 	ListBaitIngredients(ctx context.Context) ([]BaitIngredient, error)
 	ListPlayerInventory(ctx context.Context, userID string) ([]InventoryStack, error)
@@ -174,4 +239,19 @@ type Store interface {
 
 	// Purchases & Monetization Receipts (Phase 7)
 	RecordVerifiedPurchase(ctx context.Context, p PurchaseRecord, grantMut *CurrencyMutation) (*PurchaseRecord, *Currencies, error)
+
+	// Persistent Daily Retention, Ad Caps, Profile Customization & Global Leaderboard
+	LoadRetentionState(ctx context.Context, userID string) (*RetentionStateRecord, error)
+	SaveRetentionState(ctx context.Context, rec RetentionStateRecord) error
+	LoadAdTicketState(ctx context.Context, userID string) (*AdTicketStateRecord, error)
+	SaveAdTicketState(ctx context.Context, rec AdTicketStateRecord) error
+	HasPurchaseOrder(ctx context.Context, externalOrderID string) (bool, error)
+	UpdatePlayerProfileDisplay(ctx context.Context, userID, displayName, avatarID string) (*PlayerProfile, error)
+	ListGlobalLeaderboard(ctx context.Context, limit int) ([]GlobalRankEntry, error)
+	ListPondBestCatches(ctx context.Context) ([]PondRecordRow, error)
+
+	// Season Pass & Clan War (Live-Ops)
+	ListSeasonPassClaims(ctx context.Context, userID, seasonID string) ([]SeasonPassClaim, error)
+	RecordSeasonPassClaim(ctx context.Context, userID, seasonID string, tier int, track string) (bool, error)
+	ListClanWarStandings(ctx context.Context, limit int) ([]ClanWarEntry, error)
 }

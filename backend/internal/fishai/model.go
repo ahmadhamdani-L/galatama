@@ -36,11 +36,13 @@ type SpeciesProfile struct {
 	SpeciesID        string  `json:"species_id"`
 	DisplayName      string  `json:"display_name"`
 	BaseRarity       string  `json:"base_rarity"`
+	BiteStyle        string  `json:"bite_style"` // carp_lift | catfish_slide | bawal_snap | patin_steady
 	SpawnWeight      float64 `json:"-"`
 	MinWeightKg      float64 `json:"min_weight_kg"`
 	MaxWeightKg      float64 `json:"max_weight_kg"`
 	TrophyThreshold  float64 `json:"trophy_threshold_kg"`
 	LengthFactorCm   float64 `json:"-"`
+	LengthExponent   float64 `json:"-"`
 	BaseStamina      float64 `json:"-"`
 	BurstStrength    float64 `json:"-"`
 	BaseEscapeChance float64 `json:"-"`
@@ -53,11 +55,13 @@ var GalatamaSpeciesCatalog = []SpeciesProfile{
 		SpeciesID:        "ikan_mas",
 		DisplayName:      "Ikan Mas Rame",
 		BaseRarity:       "common",
+		BiteStyle:        "carp_lift",
 		SpawnWeight:      46.0,
 		MinWeightKg:      1.20,
 		MaxWeightKg:      4.20,
 		TrophyThreshold:  3.80,
 		LengthFactorCm:   28.0,
+		LengthExponent:   0.33,
 		BaseStamina:      100.0,
 		BurstStrength:    0.65,
 		BaseEscapeChance: 0.08,
@@ -68,11 +72,13 @@ var GalatamaSpeciesCatalog = []SpeciesProfile{
 		SpeciesID:        "bawal",
 		DisplayName:      "Ikan Bawal Galatama",
 		BaseRarity:       "uncommon",
+		BiteStyle:        "bawal_snap",
 		SpawnWeight:      22.0,
 		MinWeightKg:      2.00,
 		MaxWeightKg:      8.40,
 		TrophyThreshold:  6.20,
-		LengthFactorCm:   26.5,
+		LengthFactorCm:   25.2,
+		LengthExponent:   0.31,
 		BaseStamina:      125.0,
 		BurstStrength:    0.85,
 		BaseEscapeChance: 0.12,
@@ -83,11 +89,13 @@ var GalatamaSpeciesCatalog = []SpeciesProfile{
 		SpeciesID:        "lele_master",
 		DisplayName:      "Lele Galatama Sangkuriang",
 		BaseRarity:       "rare",
+		BiteStyle:        "catfish_slide",
 		SpawnWeight:      28.0,
 		MinWeightKg:      1.80,
 		MaxWeightKg:      11.60,
 		TrophyThreshold:  7.00,
-		LengthFactorCm:   34.5,
+		LengthFactorCm:   35.5,
+		LengthExponent:   0.36,
 		BaseStamina:      152.0,
 		BurstStrength:    0.84,
 		BaseEscapeChance: 0.10,
@@ -98,11 +106,13 @@ var GalatamaSpeciesCatalog = []SpeciesProfile{
 		SpeciesID:        "patin",
 		DisplayName:      "Ikan Patin sungai Master",
 		BaseRarity:       "rare",
+		BiteStyle:        "patin_steady",
 		SpawnWeight:      11.0,
 		MinWeightKg:      3.40,
 		MaxWeightKg:      13.80,
 		TrophyThreshold:  9.50,
-		LengthFactorCm:   33.0,
+		LengthFactorCm:   33.8,
+		LengthExponent:   0.35,
 		BaseStamina:      165.0,
 		BurstStrength:    0.95,
 		BaseEscapeChance: 0.14,
@@ -113,11 +123,13 @@ var GalatamaSpeciesCatalog = []SpeciesProfile{
 		SpeciesID:        "ikan_mas_babon",
 		DisplayName:      "Ikan Mas Indukan Babon",
 		BaseRarity:       "babon",
+		BiteStyle:        "carp_lift",
 		SpawnWeight:      7.0,
 		MinWeightKg:      4.80,
 		MaxWeightKg:      12.60,
 		TrophyThreshold:  7.50,
 		LengthFactorCm:   31.0,
+		LengthExponent:   0.33,
 		BaseStamina:      180.0,
 		BurstStrength:    1.05,
 		BaseEscapeChance: 0.16,
@@ -141,7 +153,10 @@ type RolledFish struct {
 	BiteDelaySec     float64
 	BiteWindowSec    float64
 	Intensity        string
+	BiteStyle        string
+	BaitSuitability  float64 // Effective species affinity to this bait (0.20..1.72)
 	RejectFirstPass  bool
+	RefuseCompletely bool // True when bait is ruined/wrong species and fish sniffs then leaves without biting (real zonk!)
 	HasFalseRub      bool
 	HotspotBonus     float64
 	ScentPlumeBonus  float64
@@ -325,6 +340,7 @@ type EncounterRollContext struct {
 	Zone             string
 	PlayerLevel      int
 	BaitAffinity     map[string]float64
+	BaitQualityTier  string // poor | average | good | specialized
 	AromaLabel       string
 	PreferredAroma   string
 	BaitPressure     float64 // 0..1 room-wide saturation of this exact aroma
@@ -484,15 +500,29 @@ func RollEncounterForZone(rng *rand.Rand, ctx EncounterRollContext) RolledFish {
 		}
 	}
 
-	// Skewed beta-like weight roll + tactical zone/skill/luck modifiers
-	u := (rng.Float64() + rng.Float64()*0.75) / 1.75
-	if mult, ok := ctx.BaitAffinity[chosen.SpeciesID]; ok && mult > 1.15 {
-		u = math.Min(1.0, u*1.12)
+	// Realistic right-skewed ecological weight curve:
+	// Most natural catches (~68%) are small/medium "ikan rame", while trophy Babon (7-12kg) are genuinely rare
+	// and require species-matching specialized bait, hotspot accuracy, and consistent "nitik" scent plumes!
+	chosenAff := 1.0
+	if mult, ok := ctx.BaitAffinity[chosen.SpeciesID]; ok && mult > 0 {
+		chosenAff = mult
+	}
+	u := math.Pow(rng.Float64(), 1.85)
+	if chosenAff < 0.65 || ctx.BaitQualityTier == "poor" {
+		// Wary trophy Babon refuse ruined or wrong-species bait; only small reckless juveniles might ever nibble
+		u *= 0.45
+	} else if chosenAff >= 1.25 {
+		u = math.Min(1.0, u+0.10+math.Min(0.14, (chosenAff-1.25)*0.32))
+	} else if chosenAff > 1.08 {
+		u = math.Min(1.0, u*1.08)
+	}
+	if ctx.BaitQualityTier == "specialized" && chosenAff >= 1.15 {
+		u = math.Min(1.0, u+0.07)
 	}
 	if zone == ZoneFarDeep && !isWindy {
-		u = math.Min(1.0, u*1.06)
+		u = math.Min(1.0, u*1.08)
 	} else if zone == ZoneNearShore && (isRainOrOvercast || ctx.Turbidity > 0.45) {
-		u = math.Min(1.0, u*1.06)
+		u = math.Min(1.0, u*1.08)
 	}
 	if ctx.PlayerLevel > 1 {
 		skillBonus := math.Min(0.06, float64(ctx.PlayerLevel-1)*0.004)
@@ -500,24 +530,29 @@ func RollEncounterForZone(rng *rand.Rand, ctx EncounterRollContext) RolledFish {
 	}
 	// Hotspot accuracy & consistent spot-baiting ("nitik") attract larger cautious Babon!
 	spotQuality := math.Min(1.0, ctx.HotspotProximity*0.75+ctx.ScentPlume*0.65)
-	if spotQuality > 0.35 {
-		u = math.Min(1.0, u*(1.0+0.12*spotQuality))
+	if spotQuality > 0.35 && chosenAff >= 0.85 {
+		u = math.Min(1.0, u+0.14*spotQuality)
 	}
 	// Ultra-thick visible line slightly reduces wary Babon size ceiling in clear daytime water (mitigated at night!)
 	if ctx.LineVisibility > 0.45 && ctx.Turbidity < 0.42 && !isNight {
-		u *= 0.94
+		u *= 0.90
 	}
-	if rigType == "glosor" {
-		u = math.Min(1.0, u*1.07) // Wary bottom Babon feed more confidently on sunken Glosor rigs
+	if rigType == "glosor" && chosenAff >= 0.85 {
+		u = math.Min(1.0, u+0.06) // Wary bottom Babon feed more confidently on sunken Glosor rigs
 	}
-	if isNight && (chosen.SpeciesID == "lele_master" || chosen.SpeciesID == "patin") {
-		u = math.Min(1.0, u*1.08)
+	if isNight && (chosen.SpeciesID == "lele_master" || chosen.SpeciesID == "patin") && chosenAff >= 0.85 {
+		u = math.Min(1.0, u+0.06)
 	}
+	u = math.Max(0.0, math.Min(1.0, u))
 
 	weight := chosen.MinWeightKg + u*(chosen.MaxWeightKg-chosen.MinWeightKg)
 	weight = math.Round(weight*1000) / 1000
 
-	length := chosen.LengthFactorCm * math.Pow(weight, 0.34)
+	exp := chosen.LengthExponent
+	if exp <= 0 {
+		exp = 0.34
+	}
+	length := chosen.LengthFactorCm * math.Pow(weight, exp)
 	length = math.Round(length*100) / 100
 
 	isTrophy := weight >= chosen.TrophyThreshold
@@ -541,29 +576,26 @@ func RollEncounterForZone(rng *rand.Rand, ctx EncounterRollContext) RolledFish {
 		zoneTimeFactor = 0.94
 	}
 
-	bestAff := 1.0
-	if mult, ok := ctx.BaitAffinity[chosen.SpeciesID]; ok && mult > 1.0 {
-		bestAff = math.Min(1.45, mult)
-	}
-	// Dynamic weather aroma match bonus
-	if ctx.PreferredAroma != "" && ctx.AromaLabel != "" && ctx.AromaLabel == ctx.PreferredAroma {
-		bestAff = math.Min(1.58, bestAff*1.14)
+	bestAff := math.Max(0.28, math.Min(1.65, chosenAff))
+	// Dynamic weather aroma match bonus (only when bait is not ruined)
+	if ctx.BaitQualityTier != "poor" && ctx.PreferredAroma != "" && ctx.AromaLabel != "" && ctx.AromaLabel == ctx.PreferredAroma {
+		bestAff = math.Min(1.75, bestAff*1.14)
 	}
 
 	// Spot accuracy multiplier:
 	// - Direct hit on active blukutuk hotspot or established scent plume ("nitik"): fast 0.58x..0.85x bite!
-	// - Blind cast into empty water (when hotspots are active): patient 1.55x..1.85x wait!
+	// - Blind cast into empty water (when hotspots are active): patient 1.60x..2.0x wait!
 	spotDelayFactor := 1.0
 	if spotQuality >= 0.45 {
 		spotDelayFactor = 1.0 - 0.42*spotQuality
 	} else if ctx.HotspotProximity == 0 && ctx.ScentPlume == 0 && ctx.WaterTempC > 0 {
-		spotDelayFactor = 1.58
+		spotDelayFactor = 1.65
 	}
 	if ctx.HeavySplashSpook {
-		spotDelayFactor *= 1.28
+		spotDelayFactor *= 1.32
 	}
 	if ctx.LineVisibility > 0.42 && !isNight {
-		spotDelayFactor *= 1.0 + (ctx.LineVisibility-0.42)*0.32
+		spotDelayFactor *= 1.0 + (ctx.LineVisibility-0.42)*0.35
 	}
 
 	// Depth Stopper ("Stoper Kedalaman") vs active feeding column matching:
@@ -578,13 +610,14 @@ func RollEncounterForZone(rng *rand.Rand, ctx EncounterRollContext) RolledFish {
 	if depthSetting == idealDepth {
 		spotDelayFactor *= 0.84
 	} else if (idealDepth == "bottom" && depthSetting == "shallow") || (idealDepth == "shallow" && depthSetting == "bottom" && rigType != "glosor") {
-		spotDelayFactor *= 1.24
+		spotDelayFactor *= 1.26
 	}
 	if isNight {
 		spotDelayFactor *= 0.88
 	}
 
-	rawDelay := ((2.2 + rng.Float64()*3.8) * zoneTimeFactor * spotDelayFactor) / bestAff
+	// Realistic patient Galatama wait time (3.8s - 9.4s base; ruined/wrong bait drags out to 14s-28s!)
+	rawDelay := ((3.8 + rng.Float64()*5.6) * zoneTimeFactor * spotDelayFactor) / bestAff
 	biteDelay := math.Max(0.08, rawDelay*delayScale)
 
 	windowSec := 2.5
@@ -614,14 +647,29 @@ func RollEncounterForZone(rng *rand.Rand, ctx EncounterRollContext) RolledFish {
 		sizeTier = "rare_trophy"
 	}
 
-	rejProb := ctx.RejectionChance + ctx.BaitPressure*0.18
-	if ctx.PreferredAroma != "" && ctx.AromaLabel == ctx.PreferredAroma {
+	rejProb := ctx.RejectionChance + ctx.BaitPressure*0.20
+	if chosenAff < 0.72 {
+		// Species actively dislikes this bait flavor/ingredient mix!
+		rejProb += (0.78 - chosenAff) * 0.95
+	}
+	if ctx.BaitQualityTier == "poor" {
+		rejProb = math.Max(rejProb, 0.82)
+	}
+	if ctx.BaitQualityTier != "poor" && ctx.PreferredAroma != "" && ctx.AromaLabel == ctx.PreferredAroma {
 		rejProb = math.Max(0.0, rejProb-0.08)
 	}
 	if rejProb < 0 {
 		rejProb = 0
 	}
-	rejectFirst := rejProb > 0 && rng.Float64() < math.Min(0.75, rejProb)
+	rejProb = math.Min(0.94, rejProb)
+	rejectFirst := rejProb > 0 && rng.Float64() < rejProb
+	// Authentic "Ikan Ogah Makan (Zonk)": ruined bait or strongly mismatched species flavor causes total refusal!
+	refuseCompletely := false
+	if rejectFirst && (ctx.BaitQualityTier == "poor" || chosenAff < 0.56) {
+		if rng.Float64() < 0.78 {
+			refuseCompletely = true
+		}
+	}
 	hasFalseRub := !rejectFirst && (chosen.SpeciesID == "lele_master" || chosen.SpeciesID == "patin" || spotQuality > 0.3) && rng.Float64() < 0.34
 	approachAngle := (rng.Float64()*2.0 - 1.0) * 0.65
 
@@ -647,13 +695,20 @@ func RollEncounterForZone(rng *rand.Rand, ctx EncounterRollContext) RolledFish {
 		BiteDelaySec:     biteDelay,
 		BiteWindowSec:    windowSec,
 		Intensity:        intensity,
+		BiteStyle:        chosen.BiteStyle,
+		BaitSuitability:  round2AI(chosenAff),
 		RejectFirstPass:  rejectFirst,
+		RefuseCompletely: refuseCompletely,
 		HasFalseRub:      hasFalseRub,
 		HotspotBonus:     ctx.HotspotProximity,
 		ScentPlumeBonus:  ctx.ScentPlume,
 		Spooked:          ctx.HeavySplashSpook,
 		ApproachAngleRad: approachAngle,
 	}
+}
+
+func round2AI(v float64) float64 {
+	return math.Round(v*100) / 100
 }
 
 // PreBiteStateForProgress maps normalized pre-bite elapsed progress [0..1) across authentic feeding behavior states.

@@ -98,13 +98,23 @@ func (r *RedisCoordinator) ClearPlayerPresence(ctx context.Context, playerID, ex
 
 func (r *RedisCoordinator) AllowRateLimit(ctx context.Context, key string, limit int, window time.Duration) (bool, error) {
 	fullKey := "galatama:rl:" + key
-	pipe := r.client.TxPipeline()
-	incr := pipe.Incr(ctx, fullKey)
-	pipe.Expire(ctx, fullKey, window)
-	if _, err := pipe.Exec(ctx); err != nil {
+	// Atomic fixed-window counter: only set TTL when key is freshly created so active traffic cannot extend lockout forever.
+	const luaFixedWindow = `
+		local current = redis.call("INCR", KEYS[1])
+		if current == 1 then
+			redis.call("PEXPIRE", KEYS[1], ARGV[1])
+		end
+		return current
+	`
+	ms := window.Milliseconds()
+	if ms < 100 {
+		ms = 100
+	}
+	res, err := r.client.Eval(ctx, luaFixedWindow, []string{fullKey}, ms).Int64()
+	if err != nil {
 		return false, err
 	}
-	return incr.Val() <= int64(limit), nil
+	return res <= int64(limit), nil
 }
 
 // MemoryCoordinator provides single-node ephemeral coordination when REDIS_URL is not configured.
@@ -181,6 +191,21 @@ func (m *MemoryCoordinator) AllowRateLimit(_ context.Context, key string, limit 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := time.Now()
+	// Bound in-memory rate-limit table against unbounded IP cardinality growth.
+	if len(m.counters) > 4096 {
+		for k, v := range m.counters {
+			if now.After(v.expiresAt) {
+				delete(m.counters, k)
+			}
+		}
+	}
+	if len(m.presence) > 4096 {
+		for k, v := range m.presence {
+			if now.After(v.expiresAt) {
+				delete(m.presence, k)
+			}
+		}
+	}
 	w, ok := m.counters[key]
 	if !ok || now.After(w.expiresAt) {
 		m.counters[key] = rateWindow{count: 1, expiresAt: now.Add(window)}

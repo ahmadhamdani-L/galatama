@@ -5,6 +5,7 @@ extends Node
 signal auth_succeeded(profile: Dictionary)
 signal auth_failed(error_message: String)
 signal account_linked(profile: Dictionary)
+signal profile_updated(profile: Dictionary)
 
 var access_token: String = ""
 var refresh_token: String = ""
@@ -111,6 +112,25 @@ func link_guest_to_google(google_id_token: String) -> void:
 	)
 
 
+func update_profile_display(new_name: String, avatar_id: String = "") -> void:
+	if access_token.is_empty() or _http.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
+		return
+	_pending_action = "update_profile"
+	var headers := PackedStringArray([
+		"Content-Type: application/json",
+		"Authorization: Bearer " + access_token,
+	])
+	var body := {"display_name": new_name.strip_edges()}
+	if not avatar_id.is_empty():
+		body["avatar_id"] = avatar_id
+	_http.request(
+		NetworkManager.http_base_url + "/api/v1/me/profile",
+		headers,
+		HTTPClient.METHOD_POST,
+		JSON.stringify(body)
+	)
+
+
 func refresh_session() -> void:
 	if refresh_token.is_empty() or _http.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
 		return
@@ -170,6 +190,18 @@ func _on_http_completed(_result: int, response_code: int, _headers: PackedString
 		var err_obj: Dictionary = data.get("error", {}) if typeof(data.get("error", {})) == TYPE_DICTIONARY else {}
 		var msg := String(err_obj.get("message", "HTTP %d" % response_code))
 		auth_failed.emit(msg)
+		return
+
+	if _pending_action == "update_profile":
+		var p_new: Dictionary = data.get("profile", {})
+		if not p_new.is_empty():
+			profile_data = p_new
+			display_name = String(profile_data.get("display_name", display_name))
+			var cfg_u := ConfigFile.new()
+			cfg_u.load(_save_path())
+			cfg_u.set_value("auth", "display_name", display_name)
+			cfg_u.save(_save_path())
+			profile_updated.emit(profile_data)
 		return
 
 	access_token = String(data.get("access_token", ""))

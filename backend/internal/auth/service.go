@@ -402,13 +402,20 @@ func (s *Service) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		hdr := r.Header.Get("Authorization")
 		if !strings.HasPrefix(hdr, "Bearer ") {
-			http.Error(w, `{"error":"missing bearer token"}`, http.StatusUnauthorized)
+			http.Error(w, `{"error":{"code":"ERR_UNAUTHORIZED","message":"missing bearer token"}}`, http.StatusUnauthorized)
 			return
 		}
 		claims, err := s.VerifyAccessToken(strings.TrimPrefix(hdr, "Bearer "))
 		if err != nil {
-			http.Error(w, `{"error":"invalid or expired token"}`, http.StatusUnauthorized)
+			http.Error(w, `{"error":{"code":"ERR_UNAUTHORIZED","message":"invalid or expired token"}}`, http.StatusUnauthorized)
 			return
+		}
+		if s.store != nil {
+			u, errU := s.store.GetUserByID(r.Context(), claims.Subject)
+			if errU == nil && u != nil && u.IsSuspended {
+				http.Error(w, `{"error":{"code":"ERR_SUSPENDED","message":"account is suspended"}}`, http.StatusForbidden)
+				return
+			}
 		}
 		ctx := context.WithValue(r.Context(), claimsContextKey, claims)
 		next(w, r.WithContext(ctx))
@@ -433,15 +440,6 @@ func sanitizeDisplayName(name string) (string, error) {
 		return "", ErrInvalidDisplayName
 	}
 	return trimmed, nil
-}
-
-func generateRefreshPair() (string, string, error) {
-	// placeholder when userID not yet attached; GenerateScoped used once userID exists
-	tok, err := randomHex(24)
-	if err != nil {
-		return "", "", err
-	}
-	return tok, hashOpaqueSecret(tok), nil
 }
 
 // GenerateRefreshForUser creates a user-prefixed opaque refresh token "<userID>.<secret>" and its SHA-256 hash.

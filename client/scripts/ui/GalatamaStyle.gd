@@ -32,7 +32,7 @@ static func heading(parent: Control, caption: String, px: int, tone := GOLD) -> 
 	label.add_theme_color_override("font_color", tone)
 	var font := FontVariation.new()
 	font.base_font = ThemeDB.fallback_font
-	font.variation_embolden = 0.9
+	font.variation_embolden = 0.75
 	label.add_theme_font_override("font", font)
 	parent.add_child(label)
 	return label

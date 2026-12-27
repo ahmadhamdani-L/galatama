@@ -138,3 +138,114 @@ func TestFalseLineRubGesrekSenarAndTarikUlurMudDivePhysics(t *testing.T) {
 		t.Fatalf("expected high rod lift (66 deg) to pull Babon out of mud dive (%.2f -> %.2f)", startDist, eLift.FishDistanceM)
 	}
 }
+
+func TestSpeciesAllometricGrowthAndFishRecoveryBurst(t *testing.T) {
+	// 1. Verify each species has distinct realistic allometric growth parameters
+	exps := make(map[string]float64)
+	for _, sp := range fishai.GalatamaSpeciesCatalog {
+		if sp.LengthExponent <= 0.25 || sp.LengthExponent >= 0.45 {
+			t.Fatalf("species %s has invalid allometric exponent %.3f", sp.SpeciesID, sp.LengthExponent)
+		}
+		exps[sp.SpeciesID] = sp.LengthExponent
+	}
+	if exps["lele_master"] <= exps["bawal"] {
+		t.Fatalf("expected elongated Lele exponent (%.2f) > deep-bodied Bawal exponent (%.2f)", exps["lele_master"], exps["bawal"])
+	}
+
+	// 2. Verify tired fish recovers stamina when angler gives slack and can trigger recovery_burst
+	rng := mrand.New(mrand.NewSource(42))
+	now := time.Now()
+	cast := fishing.CastValidation{BobberX: 0, BobberZ: 5.0, DistanceM: 10.0, Power: 0.5, Zone: fishai.ZoneMidDistance}
+	gear := fishing.GearStats{
+		RodID:           "rod_carbon_subang",
+		MaxTensionKg:    11.5,
+		RodPowerKg:      11.5,
+		DragSmoothness:  0.84,
+		LineStretch:     0.07,
+		DurabilityRatio: 0.20, // Low durability test
+		HookExposure:    0.70,
+	}
+	rolled := fishai.RolledFish{
+		Profile:       fishai.GalatamaSpeciesCatalog[3], // Patin
+		WeightKg:      6.2,
+		SizeTier:      "large",
+		BiteDelaySec:  1.0,
+		BiteWindowSec: 2.0,
+	}
+	enc := fishing.NewEncounter("p2", 8, cast, gear, rolled, now)
+	biteTime := now.Add(1100 * time.Millisecond)
+	_, _, _ = enc.AttemptHookWithRng(biteTime, rng)
+	enc.FishStamina = enc.MaxStamina * 0.14
+	enc.FishDistanceM = 6.0
+	_, _ = enc.ApplyReelInput(0.0, 45.0) // Stop reeling -> slack recovery
+
+	staminaBefore := enc.FishStamina
+	sawRecoveryOrBurst := false
+	for i := 1; i <= 15; i++ {
+		_ = enc.Step(biteTime.Add(time.Duration(i*100)*time.Millisecond), 0.1, rng)
+		if enc.FishStamina > staminaBefore || enc.FightPhase == fishing.PhaseRecoveryBurst {
+			sawRecoveryOrBurst = true
+			break
+		}
+	}
+	if !sawRecoveryOrBurst {
+		t.Fatalf("expected exhausted fish with slack line to recover stamina or trigger recovery_burst (stam %.2f -> %.2f, phase=%s)", staminaBefore, enc.FishStamina, enc.FightPhase)
+	}
+}
+
+func TestCounterSteerAndNeighborTanglePhysics(t *testing.T) {
+	rng := mrand.New(mrand.NewSource(99))
+	now := time.Now()
+	cast := fishing.CastValidation{BobberX: 0, BobberZ: 5.0, DistanceM: 12.0, Power: 0.55, Zone: fishai.ZoneMidDistance}
+	gear := fishing.GearStats{
+		RodID:          "rod_carbon_subang",
+		MaxTensionKg:   11.5,
+		RodPowerKg:     11.5,
+		DragSmoothness: 0.84,
+		LineStretch:    0.07,
+		HookExposure:   0.70,
+	}
+	rolled := fishai.RolledFish{
+		Profile:       fishai.GalatamaSpeciesCatalog[2],
+		WeightKg:      6.5,
+		SizeTier:      "babon",
+		BiteStyle:     "catfish_slide",
+		BiteDelaySec:  1.0,
+		BiteWindowSec: 2.0,
+	}
+	eGood := fishing.NewEncounter("p1", 10, cast, gear, rolled, now)
+	eBad := fishing.NewEncounter("p2", 11, cast, gear, rolled, now)
+	bt := now.Add(1100 * time.Millisecond)
+	_, _, _ = eGood.AttemptHookWithRng(bt, rng)
+	_, _, _ = eBad.AttemptHookWithRng(bt, rng)
+
+	// Fish pulls LEFT -> counter-steering RIGHT (+0.85) must reduce tension and drain stamina faster than steering LEFT (-0.85)
+	eGood.FightPhase = fishing.PhaseRun
+	eGood.RunBurstTimer = 5.0
+	eGood.FishPullDir = "left"
+	_, _ = eGood.ApplyReelInputFull(0.65, 55.0, 0.85) // Counter-steer right!
+
+	eBad.FightPhase = fishing.PhaseRun
+	eBad.RunBurstTimer = 5.0
+	eBad.FishPullDir = "left"
+	_, _ = eBad.ApplyReelInputFull(0.65, 55.0, -0.85) // Wrong steer left -> lets fish bolt into neighbor lapak!
+
+	sawTangle := false
+	for i := 1; i <= 45; i++ {
+		ts := bt.Add(time.Duration(i*100) * time.Millisecond)
+		_ = eGood.Step(ts, 0.1, rng)
+		evBad := eBad.Step(ts, 0.1, rng)
+		if evBad.Type == "neighbor_tangle" || eBad.TangleRisk {
+			sawTangle = true
+		}
+	}
+	if !eGood.CounterSteerGood {
+		t.Fatalf("expected CounterSteerGood=true when steering opposite to left pull")
+	}
+	if eGood.FishStamina >= eBad.FishStamina {
+		t.Fatalf("expected counter-steered fish stamina (%.2f) < wrong-steered fish stamina (%.2f)", eGood.FishStamina, eBad.FishStamina)
+	}
+	if !sawTangle {
+		t.Fatalf("expected neighbor_tangle risk when steering with sideways fish pull")
+	}
+}

@@ -98,6 +98,64 @@ func (s *Service) BuyEquipment(
 	return updatedCurr, nil
 }
 
+// RepairEquipment restores an owned equipment item back to full durability for a fair server-calculated Gold service fee.
+func (s *Service) RepairEquipment(
+	ctx context.Context,
+	userID string,
+	equipmentID string,
+	idempotencyKey string,
+) (*database.OwnedEquipment, *database.Currencies, int64, error) {
+	equipmentID = strings.TrimSpace(equipmentID)
+	catalog, err := s.store.ListEquipmentCatalog(ctx)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	var target *database.EquipmentItem
+	for i := range catalog {
+		if catalog[i].ID == equipmentID {
+			target = &catalog[i]
+			break
+		}
+	}
+	if target == nil {
+		return nil, nil, 0, ErrItemNotFound
+	}
+
+	owned, err := s.store.ListOwnedEquipment(ctx, userID)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	var curOwned *database.OwnedEquipment
+	for i := range owned {
+		if owned[i].EquipmentID == equipmentID {
+			curOwned = &owned[i]
+			break
+		}
+	}
+	if curOwned == nil {
+		return nil, nil, 0, errors.New("equipment not owned by player")
+	}
+	missing := target.DurabilityMax - curOwned.DurabilityCurrent
+	if missing <= 0 {
+		_, curr, errP := s.store.GetProfileAndCurrencies(ctx, userID)
+		return curOwned, curr, 0, errP
+	}
+
+	cost := int64(missing) * 2
+	if cost < 15 {
+		cost = 15
+	}
+	_, updatedCurr, err := s.economy.SpendCurrency(ctx, userID, idempotencyKey, database.CurrencyGold, cost, "shop_repair_equipment", "equipment", equipmentID)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	repaired, err := s.store.AdjustEquipmentDurability(ctx, userID, equipmentID, missing)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	return repaired, updatedCurr, cost, nil
+}
+
 func (s *Service) BuyBaitIngredient(
 	ctx context.Context,
 	userID string,

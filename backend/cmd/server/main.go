@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -27,8 +28,30 @@ func main() {
 	rootCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 
+	appEnv := strings.ToLower(envOr("APP_ENV", "development"))
 	addr := envOr("SERVER_ADDR", ":8080")
-	jwtSecret := envOr("JWT_SECRET", "galatama-dev-jwt-secret-change-in-production")
+	const devJWTSecret = "galatama-dev-jwt-secret-change-in-production"
+	jwtSecret := envOr("JWT_SECRET", devJWTSecret)
+	if appEnv == "production" || appEnv == "prod" {
+		if jwtSecret == devJWTSecret || len(jwtSecret) < 32 {
+			logger.Error("unsafe_production_jwt_secret",
+				"hint", "APP_ENV=production requires JWT_SECRET with at least 32 high-entropy bytes",
+			)
+			os.Exit(1)
+		}
+	} else if jwtSecret == devJWTSecret {
+		logger.Warn("using_dev_default_jwt_secret", "env", appEnv)
+	}
+
+	var allowedOrigins []string
+	if rawOrigins := strings.TrimSpace(os.Getenv("ALLOWED_ORIGINS")); rawOrigins != "" {
+		for _, part := range strings.Split(rawOrigins, ",") {
+			if p := strings.TrimSpace(part); p != "" {
+				allowedOrigins = append(allowedOrigins, p)
+			}
+		}
+	}
+	adminAPIKey := strings.TrimSpace(os.Getenv("ADMIN_API_KEY"))
 	googleClientID := os.Getenv("GOOGLE_OAUTH_CLIENT_ID")
 	dbURL := os.Getenv("DATABASE_URL")
 	redisURL := os.Getenv("REDIS_URL")
@@ -88,10 +111,12 @@ func main() {
 	}
 
 	inst := server.NewInstance(server.Options{
-		RootCtx:     rootCtx,
-		Store:       store,
-		Coordinator: coord,
-		JWTSecret:   jwtSecret,
+		RootCtx:        rootCtx,
+		Store:          store,
+		Coordinator:    coord,
+		JWTSecret:      jwtSecret,
+		AdminAPIKey:    adminAPIKey,
+		AllowedOrigins: allowedOrigins,
 		GoogleVerifier: &auth.HTTPTokenInfoVerifier{
 			AllowedClientID: googleClientID,
 		},
@@ -131,6 +156,11 @@ func main() {
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	// 1. Drain active WebSocket sessions cleanly with CloseGoingAway frames
+	inst.Gateway.Shutdown(shutdownCtx)
+	// 2. Close all room actors so room_history records flush before DB close
+	inst.Matchmaking.ShutdownAllRooms()
+	// 3. Stop HTTP server cleanly
 	if err := httpSrv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("graceful_shutdown_error", "error", err)
 	}

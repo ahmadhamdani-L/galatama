@@ -29,13 +29,22 @@ var reel_grip := ReelGrip.new()
 var crank_bone := -1
 var rotor_bone := -1
 var spool_bone := -1
+var bail_bone := -1
 var crank_rest := Quaternion.IDENTITY
 var rotor_rest := Quaternion.IDENTITY
 var spool_rest := Quaternion.IDENTITY
+var bail_rest := Quaternion.IDENTITY
 var spool_rest_pos := Vector3.ZERO
 var crank_phase := 0.0
 var rotor_phase := 0.0
 var spool_phase := 0.0
+var _bail_open_angle := 0.0
+var _blink_timer := 2.4
+var _blink_dur := 0.0
+var _eye_nodes: Array[Node3D] = []
+var _anim_tree: AnimationTree
+var _upper_emote_blend: float = 0.0
+var _upper_emote_timer: float = 0.0
 var _line_out_speed_mps := 0.0
 var _fish_pull_dir := 0.0
 var _headshake_impulse := 0.0
@@ -104,8 +113,58 @@ func _ready() -> void:
 					detail.set_shader_parameter("surface_kind",["Mat_Skin","Mat_Hair","Mat_Cap"].find(base.resource_name))
 					part.set_surface_override_material(index,detail)
 	_configure_animation_loops()
+	_setup_upper_lower_blend_tree()
 	_attach_equipment_to_hands()
 	play_blended("idle_standing")
+
+
+func _setup_upper_lower_blend_tree() -> void:
+	if _anim_player == null or _skeleton == null:
+		return
+	# Real Godot AnimationTree with Upper-Body Bone-Mask Blend2 so emotes/gestures layer smoothly over seated/standing/walking legs!
+	_anim_tree = AnimationTree.new()
+	_anim_tree.name = "UpperLowerBlendTree"
+	var bt := AnimationNodeBlendTree.new()
+	var base_node := AnimationNodeAnimation.new()
+	base_node.animation = "idle_standing"
+	var upper_node := AnimationNodeAnimation.new()
+	upper_node.animation = "emote_wave"
+	var blend2 := AnimationNodeBlend2.new()
+	blend2.filter_enabled = true
+	var skel_rel := String(_humanoid_root.get_path_to(_skeleton))
+	for upper_bone in ["Spine", "Chest", "Neck", "Head", "UpperArm.L", "ForeArm.L", "Hand.L", "UpperArm.R", "ForeArm.R", "Hand.R", "RodGrip"]:
+		blend2.set_filter_path(NodePath(skel_rel + ":" + upper_bone), true)
+	bt.add_node("BaseAnim", base_node, Vector2(0, 0))
+	bt.add_node("UpperAnim", upper_node, Vector2(0, 160))
+	bt.add_node("UpperBlend", blend2, Vector2(240, 60))
+	bt.connect_node("UpperBlend", 0, "BaseAnim")
+	bt.connect_node("UpperBlend", 1, "UpperAnim")
+	bt.connect_node("output", 0, "UpperBlend")
+	_anim_tree.tree_root = bt
+	_anim_tree.active = false # Activates cleanly whenever upper-body overlay (emotes) blends over locomotion!
+	_humanoid_root.add_child(_anim_tree)
+	_anim_tree.anim_player = _anim_tree.get_path_to(_anim_player)
+
+
+func play_emote(emote_id: String, duration_sec: float = 1.65) -> void:
+	if _anim_player == null:
+		return
+	var clip_name := "emote_" + emote_id.to_lower()
+	if not _anim_player.has_animation(clip_name):
+		clip_name = "catch_celebration"
+	if _anim_tree != null and _anim_tree.tree_root is AnimationNodeBlendTree:
+		var bt := _anim_tree.tree_root as AnimationNodeBlendTree
+		var base_n := bt.get_node("BaseAnim") as AnimationNodeAnimation
+		var up_n := bt.get_node("UpperAnim") as AnimationNodeAnimation
+		if base_n != null and up_n != null:
+			var cur_base := _stance_clip(_current_anim) if not _current_anim.is_empty() else "idle_standing"
+			if _anim_player.has_animation(cur_base):
+				base_n.animation = cur_base
+			up_n.animation = clip_name
+			_anim_tree.active = true
+			_upper_emote_timer = maxf(0.4, duration_sec)
+			return
+	play_one_shot(clip_name, duration_sec, _fallback_loop_anim, 0.16)
 
 
 func _configure_animation_loops() -> void:
@@ -143,10 +202,13 @@ func _attach_equipment_to_hands() -> void:
 		crank_bone = _rod_skeleton.find_bone("ReelCrank")
 		rotor_bone = _rod_skeleton.find_bone("ReelRotor")
 		spool_bone = _rod_skeleton.find_bone("ReelSpool")
+		bail_bone = _rod_skeleton.find_bone("ReelBail")
 		if crank_bone >= 0:
 			crank_rest = _rod_skeleton.get_bone_rest(crank_bone).basis.get_rotation_quaternion()
 		if rotor_bone >= 0:
 			rotor_rest = _rod_skeleton.get_bone_rest(rotor_bone).basis.get_rotation_quaternion()
+		if bail_bone >= 0:
+			bail_rest = _rod_skeleton.get_bone_rest(bail_bone).basis.get_rotation_quaternion()
 		if spool_bone >= 0:
 			var sp_rest := _rod_skeleton.get_bone_rest(spool_bone)
 			spool_rest = sp_rest.basis.get_rotation_quaternion()
@@ -212,6 +274,25 @@ func apply_appearance(skin_id: String, hat_id: String, is_remote: bool = false, 
 	elif skin_id == "angler_navy_pro":
 		shirt_col = Color(0.12, 0.24, 0.46)
 		accent_col = Color(0.96, 0.76, 0.20)
+	elif skin_id == "jersey_merah_putih":
+		shirt_col = Color(0.84, 0.12, 0.14)
+		accent_col = Color(0.98, 0.98, 0.98)
+		pants_col = Color(0.14, 0.15, 0.18)
+	elif skin_id == "hoodie_malam_neon":
+		shirt_col = Color(0.08, 0.11, 0.18)
+		accent_col = Color(0.18, 0.96, 0.92)
+		pants_col = Color(0.07, 0.08, 0.12)
+	elif skin_id == "kemeja_jawara_sunda":
+		shirt_col = Color(0.12, 0.12, 0.13)
+		accent_col = Color(0.88, 0.68, 0.24)
+		pants_col = Color(0.10, 0.10, 0.11)
+
+	if hat_id == "bucket_empang":
+		cap_col = Color(0.32, 0.40, 0.26)
+	elif hat_id == "kacamata_pro":
+		cap_col = Color(0.09, 0.18, 0.34)
+	elif hat_id == "peci_jawara":
+		cap_col = Color(0.03, 0.03, 0.04)
 
 	if _body_mesh != null and _body_mesh.mesh != null:
 		for s in range(_body_mesh.mesh.get_surface_count()):
@@ -271,11 +352,84 @@ func apply_appearance(skin_id: String, hat_id: String, is_remote: bool = false, 
 		_caping_mesh.visible = use_caping
 	if _cap_mesh != null:
 		_cap_mesh.visible = not use_caping
+		if hat_id == "peci_jawara":
+			_cap_mesh.scale = Vector3(0.96, 1.18, 0.88)
+		elif hat_id == "bucket_empang":
+			_cap_mesh.scale = Vector3(1.16, 0.96, 1.16)
+		else:
+			_cap_mesh.scale = Vector3.ONE
 
 
 func set_rod_visible(vis: bool) -> void:
 	if _rod_instance != null:
 		_rod_instance.visible = vis
+
+
+func apply_rod_tier_visual(rod_id: String) -> void:
+	if _rod_instance == null:
+		return
+	# Distinct 7-Tier 3D PBR Rod Blank & Reel Accent Palettes so high-tier rods look visibly prestige in-hand!
+	var blank_col := Color(0.24, 0.34, 0.22)
+	var accent_col := Color(0.76, 0.78, 0.80)
+	var metallic := 0.28
+	var rough := 0.44
+	match rod_id:
+		"rod_bamboo_starter":
+			blank_col = Color(0.46, 0.36, 0.20) # Warm natural bamboo
+			accent_col = Color(0.26, 0.34, 0.22)
+			metallic = 0.14
+			rough = 0.54
+		"rod_fiber_harian":
+			blank_col = Color(0.14, 0.36, 0.58) # Blue fiberglass
+			accent_col = Color(0.84, 0.88, 0.92)
+			metallic = 0.32
+			rough = 0.36
+		"rod_carbon_subang":
+			blank_col = Color(0.12, 0.14, 0.18) # Matte carbon weave + orange trim
+			accent_col = Color(0.96, 0.48, 0.14)
+			metallic = 0.48
+			rough = 0.28
+		"rod_graphite_bogor":
+			blank_col = Color(0.20, 0.16, 0.34) # Royal graphite + silver
+			accent_col = Color(0.78, 0.86, 0.96)
+			metallic = 0.56
+			rough = 0.24
+		"rod_titan_babon":
+			blank_col = Color(0.14, 0.15, 0.17) # Gunmetal titanium + gold accents
+			accent_col = Color(0.96, 0.78, 0.22)
+			metallic = 0.72
+			rough = 0.20
+		"rod_toray_monster":
+			blank_col = Color(0.58, 0.08, 0.12) # Crimson carbon monster blank
+			accent_col = Color(0.98, 0.86, 0.32)
+			metallic = 0.74
+			rough = 0.18
+		"rod_raja_galatama":
+			blank_col = Color(0.92, 0.72, 0.18) # Prestige Nusantara Gold Championship Blank!
+			accent_col = Color(0.12, 0.13, 0.16)
+			metallic = 0.86
+			rough = 0.16
+
+	var blank_mat := StandardMaterial3D.new()
+	blank_mat.albedo_color = blank_col
+	blank_mat.metallic = metallic
+	blank_mat.roughness = rough
+	var acc_mat := StandardMaterial3D.new()
+	acc_mat.albedo_color = accent_col
+	acc_mat.metallic = clampf(metallic + 0.15, 0.2, 0.92)
+	acc_mat.roughness = maxf(0.14, rough - 0.08)
+
+	for child in _rod_instance.find_children("*", "MeshInstance3D", true, false):
+		var mi := child as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		for s in range(mi.mesh.get_surface_count()):
+			var bmat := mi.mesh.surface_get_material(s)
+			var rname := bmat.resource_name if bmat != null else ""
+			if "Blank" in rname or "Rod" in rname or "Shaft" in rname or s == 0:
+				mi.set_surface_override_material(s, blank_mat)
+			elif "Reel" in rname or "Guide" in rname or "Metal" in rname or "Accent" in rname:
+				mi.set_surface_override_material(s, acc_mat)
 
 
 var _net_catch: Node3D
@@ -378,6 +532,30 @@ func _process(delta: float) -> void:
 			_current_anim = ""
 			play_blended(next_a, 0.24)
 
+	# Upper-body emote bone-mask overlay blending over lower-body pose (sitting/standing/walking)
+	if _anim_tree != null and _anim_tree.active:
+		if _upper_emote_timer > 0.0:
+			_upper_emote_timer = maxf(0.0, _upper_emote_timer - delta)
+			_upper_emote_blend = move_toward(_upper_emote_blend, 1.0, delta * 7.0)
+		else:
+			_upper_emote_blend = move_toward(_upper_emote_blend, 0.0, delta * 5.5)
+			if _upper_emote_blend <= 0.01:
+				_anim_tree.active = false
+		_anim_tree.set("parameters/UpperBlend/blend_amount", _upper_emote_blend)
+
+	# Natural periodic human eye-blink / subtle head micro-life (#9)
+	_blink_timer -= delta
+	if _blink_timer <= 0.0:
+		_blink_timer = randf_range(2.6, 5.4)
+		_blink_dur = 0.14
+	if _blink_dur > 0.0:
+		_blink_dur = maxf(0.0, _blink_dur - delta)
+		if _skeleton != null:
+			var h_idx := _skeleton.find_bone("Head")
+			if h_idx >= 0 and _current_anim in ["idle_standing", "sitting_lapak", "waiting_bite", "bobber_observation"]:
+				var blink_nod := sin((_blink_dur / 0.14) * PI) * 0.018
+				_skeleton.set_bone_pose_rotation(h_idx, _skeleton.get_bone_pose_rotation(h_idx) * Quaternion(Vector3.RIGHT, blink_nod))
+
 	if _rod_skeleton != null and crank_bone >= 0:
 		var is_reeling_anim := _current_anim in ["reeling", "retrieve_line"]
 		if is_reeling_anim:
@@ -387,6 +565,11 @@ func _process(delta: float) -> void:
 		_rod_skeleton.set_bone_pose_rotation(crank_bone, crank_rest * Quaternion(Vector3.UP, crank_phase))
 		if rotor_bone >= 0:
 			_rod_skeleton.set_bone_pose_rotation(rotor_bone, rotor_rest * Quaternion(Vector3.UP, rotor_phase))
+		if bail_bone >= 0:
+			# Bail wire flips open (+62 deg) during casting_prepare / casting_release, snaps closed (0 deg) on retrieve/wait!
+			var target_bail := deg_to_rad(62.0) if (_current_anim in ["casting_prepare", "casting_release"]) else 0.0
+			_bail_open_angle = move_toward(_bail_open_angle, target_bail, delta * 9.5)
+			_rod_skeleton.set_bone_pose_rotation(bail_bone, bail_rest * Quaternion(Vector3.RIGHT, _bail_open_angle))
 		if spool_bone >= 0:
 			# Spool oscillates smoothly fore-and-aft when laying line on retrieve, AND spins backward rapidly when drag peels line out!
 			if _line_out_speed_mps > 0.10:

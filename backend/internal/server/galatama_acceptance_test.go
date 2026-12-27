@@ -280,11 +280,12 @@ func TestAuthenticGalatamaAcceptanceSuite_Tests1To15(t *testing.T) {
 	writeWSEnv(t, cA, 1, websocket.MsgHookRequest, 52, map[string]any{"encounter_id": foulEncID})
 	_ = readUntilType(t, cA, websocket.MsgHookResult, 2*time.Second)
 
-	// Force body foul-hook with a massive 11.2 kg fish to prove even a heavier foul-hooked fish NEVER enters leaderboard!
+	// Force body foul-hook with a heavier fish (+5.0 kg over valid catch) to prove even a heavier foul-hooked fish NEVER enters leaderboard!
+	foulWeightKg := validLand.WeightKg + 5.0
 	rm.InspectOrMutateEncounterForTest(idA, func(enc *fishing.Encounter) {
 		enc.HookLocation = rules.HookBody
-		enc.FishWeightKg = 11.25
-		enc.Rolled.WeightKg = 11.25
+		enc.FishWeightKg = foulWeightKg
+		enc.Rolled.WeightKg = foulWeightKg
 		enc.FishDistanceM = 1.6
 	})
 	writeWSEnv(t, cA, 1, websocket.MsgLandingRequest, 53, map[string]any{"encounter_id": foulEncID})
@@ -304,11 +305,19 @@ func TestAuthenticGalatamaAcceptanceSuite_Tests1To15(t *testing.T) {
 		t.Fatalf("Test 11 failed: foul-hooked fish in body must yield 0 gold/xp and invalid status, got %+v", foulLand)
 	}
 
-	// Request authoritative ROOM_SNAPSHOT to verify leaderboard still has ONLY 1 valid catch (NOT 11.25 kg foul hook!)
+	// Request authoritative ROOM_SNAPSHOT to verify leaderboard still has ONLY 1 valid catch (NOT foulWeightKg foul hook!)
 	writeWSEnv(t, cA, 1, websocket.MsgRoomReady, 54, map[string]any{})
 	snapAfterFoul := readUntilType(t, cA, websocket.MsgRoomSnapshot, 2*time.Second)
-	if strings.Contains(string(snapAfterFoul), "11.25") {
-		t.Fatalf("Test 12 CRITICAL FAILURE: foul-hooked 11.25kg fish leaked into official leaderboard! %s", string(snapAfterFoul))
+	var snapCheck struct {
+		Leaderboard []struct {
+			BestFishKg float64 `json:"best_fish_kg"`
+		} `json:"leaderboard"`
+	}
+	_ = json.Unmarshal(snapAfterFoul, &snapCheck)
+	for _, e := range snapCheck.Leaderboard {
+		if e.BestFishKg > validLand.WeightKg+0.01 {
+			t.Fatalf("Test 12 CRITICAL FAILURE: foul-hooked %.2fkg fish leaked into official leaderboard (valid was %.3fkg)! %+v", foulWeightKg, validLand.WeightKg, snapCheck.Leaderboard)
+		}
 	}
 
 	// =========================================================================

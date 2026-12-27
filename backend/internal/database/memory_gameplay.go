@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"math"
 	"sort"
 	"strings"
@@ -45,12 +46,16 @@ func (m *MemoryStore) seedStarterGearLocked(userID string, now time.Time) {
 		UpdatedAt: now,
 	}
 	// Seed starter raw Galatama bait ingredients so anglers can mix & test recipes right away in Scene A
-	for _, ingID := range []string{"ing_pelet_halus", "ing_tepung_pengikat", "ing_essen_lele", "ing_jagung_manis", "ing_vanili_wangi"} {
+	for _, ingID := range []string{"ing_pelet_halus", "ing_tepung_pengikat", "ing_essen_lele", "ing_jagung_manis", "ing_vanili_wangi", "ing_cacing_kalung", "ing_tuna_deho", "ing_kacang_mede", "ing_roti_santan"} {
+		qty := 4
+		if ingID == "ing_cacing_kalung" || ingID == "ing_tuna_deho" || ingID == "ing_kacang_mede" || ingID == "ing_roti_santan" {
+			qty = 2
+		}
 		m.inventory[userID]["bait_ingredient:"+ingID] = &InventoryStack{
 			UserID:    userID,
 			ItemType:  "bait_ingredient",
 			ItemID:    ingID,
-			Quantity:  4,
+			Quantity:  qty,
 			UpdatedAt: now,
 		}
 	}
@@ -103,6 +108,30 @@ func (m *MemoryStore) GrantEquipmentOwnership(_ context.Context, userID, equipme
 	return nil
 }
 
+func (m *MemoryStore) AdjustEquipmentDurability(_ context.Context, userID, equipmentID string, delta int) (*OwnedEquipment, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	eq, ok := m.equipmentCatalog[equipmentID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	ownedMap := m.ownedEquipment[userID]
+	if ownedMap == nil || ownedMap[equipmentID] == nil {
+		return nil, ErrNotFound
+	}
+	it := ownedMap[equipmentID]
+	next := it.DurabilityCurrent + delta
+	if next < 0 {
+		next = 0
+	}
+	if eq.DurabilityMax > 0 && next > eq.DurabilityMax {
+		next = eq.DurabilityMax
+	}
+	it.DurabilityCurrent = next
+	cp := *it
+	return &cp, nil
+}
+
 func (m *MemoryStore) EquipGearItem(_ context.Context, userID, equipmentID string) (*PlayerProfile, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -131,6 +160,11 @@ func (m *MemoryStore) EquipGearItem(_ context.Context, userID, equipmentID strin
 			p.HatCosmetic = eq.Stats["hat_id"]
 			if p.HatCosmetic == "" {
 				p.HatCosmetic = strings.TrimPrefix(eq.ID, "hat_")
+			}
+		} else if eq.Stats["slot"] == "starlight" {
+			p.StarlightCosmetic = eq.Stats["starlight_id"]
+			if p.StarlightCosmetic == "" {
+				p.StarlightCosmetic = strings.TrimPrefix(eq.ID, "cosmetic_")
 			}
 		} else {
 			p.CharacterSkin = eq.Stats["skin_id"]
@@ -670,4 +704,242 @@ func newRandomID(prefix string) string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
 	return prefix + hex.EncodeToString(b[:])
+}
+
+func (m *MemoryStore) LoadRetentionState(_ context.Context, userID string) (*RetentionStateRecord, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	rec, ok := m.retentionStates[userID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	cp := *rec
+	cp.ClaimedQuests = make(map[string]bool, len(rec.ClaimedQuests))
+	for k, v := range rec.ClaimedQuests {
+		cp.ClaimedQuests[k] = v
+	}
+	return &cp, nil
+}
+
+func (m *MemoryStore) SaveRetentionState(_ context.Context, rec RetentionStateRecord) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cp := rec
+	cp.ClaimedQuests = make(map[string]bool, len(rec.ClaimedQuests))
+	for k, v := range rec.ClaimedQuests {
+		cp.ClaimedQuests[k] = v
+	}
+	m.retentionStates[rec.UserID] = &cp
+	return nil
+}
+
+func (m *MemoryStore) LoadAdTicketState(_ context.Context, userID string) (*AdTicketStateRecord, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	rec, ok := m.adTicketStates[userID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	cp := *rec
+	return &cp, nil
+}
+
+func (m *MemoryStore) SaveAdTicketState(_ context.Context, rec AdTicketStateRecord) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cp := rec
+	m.adTicketStates[rec.UserID] = &cp
+	return nil
+}
+
+func (m *MemoryStore) HasPurchaseOrder(_ context.Context, externalOrderID string) (bool, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	_, ok := m.purchasesByOrder[externalOrderID]
+	return ok, nil
+}
+
+func (m *MemoryStore) UpdatePlayerProfileDisplay(_ context.Context, userID, displayName, avatarID string) (*PlayerProfile, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.profiles[userID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	if clean := strings.TrimSpace(displayName); clean != "" {
+		p.DisplayName = clean
+	}
+	if cleanAv := strings.TrimSpace(avatarID); cleanAv != "" {
+		p.AvatarID = cleanAv
+	}
+	p.UpdatedAt = time.Now().UTC()
+	return cloneProfile(p), nil
+}
+
+func (m *MemoryStore) ListGlobalLeaderboard(_ context.Context, limit int) ([]GlobalRankEntry, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	entries := make([]GlobalRankEntry, 0, len(m.profiles))
+	for _, p := range m.profiles {
+		entries = append(entries, GlobalRankEntry{
+			UserID:          p.UserID,
+			DisplayName:     p.DisplayName,
+			AvatarID:        p.AvatarID,
+			ClanTag:         p.ClanTag,
+			Level:           p.Level,
+			XP:              p.XP,
+			TotalCatches:    p.TotalCatches,
+			HeaviestCatchKg: math.Round(p.HeaviestCatchKg*1000) / 1000,
+			TournamentsWon:  p.TournamentsWon,
+			RankTier:        ComputeSeasonRankTier(p.HeaviestCatchKg, p.TotalCatches, p.XP),
+		})
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].HeaviestCatchKg != entries[j].HeaviestCatchKg {
+			return entries[i].HeaviestCatchKg > entries[j].HeaviestCatchKg
+		}
+		if entries[i].TotalCatches != entries[j].TotalCatches {
+			return entries[i].TotalCatches > entries[j].TotalCatches
+		}
+		if entries[i].XP != entries[j].XP {
+			return entries[i].XP > entries[j].XP
+		}
+		return entries[i].UserID < entries[j].UserID
+	})
+	if len(entries) > limit {
+		entries = entries[:limit]
+	}
+	for i := range entries {
+		entries[i].Rank = i + 1
+	}
+	return entries, nil
+}
+
+func (m *MemoryStore) ListPondBestCatches(_ context.Context) ([]PondRecordRow, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	best := make(map[string]PondRecordRow)
+	for _, c := range m.catches {
+		if !c.IsValidCatch || c.PondID == "" || c.WeightKg <= 0 {
+			continue
+		}
+		cur, ok := best[c.PondID]
+		if !ok || c.WeightKg > cur.WeightKg {
+			holder := "Pemancing"
+			if p, pok := m.profiles[c.UserID]; pok && p.DisplayName != "" {
+				holder = p.DisplayName
+			}
+			best[c.PondID] = PondRecordRow{
+				PondID:      c.PondID,
+				HolderName:  holder,
+				SpeciesName: c.SpeciesName,
+				WeightKg:    math.Round(c.WeightKg*1000) / 1000,
+				StationID:   0,
+				UpdatedUnix: c.CaughtAt.Unix(),
+			}
+		}
+	}
+	out := make([]PondRecordRow, 0, len(best))
+	for _, r := range best {
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+func (m *MemoryStore) ListSeasonPassClaims(_ context.Context, userID, seasonID string) ([]SeasonPassClaim, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]SeasonPassClaim, 0)
+	prefix := userID + "|" + seasonID + "|"
+	for k, ok := range m.seasonPassClaims {
+		if !ok || !strings.HasPrefix(k, prefix) {
+			continue
+		}
+		parts := strings.Split(strings.TrimPrefix(k, prefix), "|")
+		if len(parts) != 2 {
+			continue
+		}
+		tier := 0
+		for _, ch := range parts[0] {
+			if ch >= '0' && ch <= '9' {
+				tier = tier*10 + int(ch-'0')
+			}
+		}
+		if tier >= 1 && tier <= 10 {
+			out = append(out, SeasonPassClaim{UserID: userID, SeasonID: seasonID, Tier: tier, Track: parts[1]})
+		}
+	}
+	return out, nil
+}
+
+func (m *MemoryStore) RecordSeasonPassClaim(_ context.Context, userID, seasonID string, tier int, track string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.seasonPassClaims == nil {
+		m.seasonPassClaims = make(map[string]bool)
+	}
+	key := fmt.Sprintf("%s|%s|%d|%s", userID, seasonID, tier, track)
+	if m.seasonPassClaims[key] {
+		return false, nil
+	}
+	m.seasonPassClaims[key] = true
+	return true, nil
+}
+
+func (m *MemoryStore) ListClanWarStandings(_ context.Context, limit int) ([]ClanWarEntry, error) {
+	if limit <= 0 || limit > 50 {
+		limit = 25
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	entries := make([]ClanWarEntry, 0, len(m.clans))
+	for _, cl := range m.clans {
+		var memCnt, totCatches int
+		var bestKg float64
+		var memberBonus int64
+		for uid, cid := range m.userClan {
+			if cid != cl.ID {
+				continue
+			}
+			memCnt++
+			if p, ok := m.profiles[uid]; ok {
+				totCatches += p.TotalCatches
+				if p.HeaviestCatchKg > bestKg {
+					bestKg = p.HeaviestCatchKg
+				}
+				memberBonus += p.XP/10 + int64(p.TotalCatches)*15
+			}
+		}
+		if memCnt == 0 {
+			memCnt = cl.MemberCount
+		}
+		entries = append(entries, ClanWarEntry{
+			ClanID:          cl.ID,
+			Tag:             cl.Tag,
+			Name:            cl.Name,
+			MemberCount:     memCnt,
+			WarPoints:       cl.TotalClanPoints + memberBonus,
+			TotalCatches:    totCatches,
+			HeaviestCatchKg: math.Round(bestKg*1000) / 1000,
+		})
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].WarPoints != entries[j].WarPoints {
+			return entries[i].WarPoints > entries[j].WarPoints
+		}
+		if entries[i].HeaviestCatchKg != entries[j].HeaviestCatchKg {
+			return entries[i].HeaviestCatchKg > entries[j].HeaviestCatchKg
+		}
+		return entries[i].ClanID < entries[j].ClanID
+	})
+	if len(entries) > limit {
+		entries = entries[:limit]
+	}
+	for i := range entries {
+		entries[i].Rank = i + 1
+	}
+	return entries, nil
 }

@@ -73,4 +73,13 @@ func run():
 			assert(anim.assigned_animation == "stand_fish_landing")
 			await pause(1.1)
 	print("PASS angler motion")
+	var am = root.get_node_or_null("AudioManager")
+	if am != null:
+		am.set_pond_ambience_active(false)
+		for p in am._sfx_pool:
+			if p != null:
+				p.stop()
+	if current_scene != null:
+		current_scene.queue_free()
+	await pause(0.12)
 	quit()

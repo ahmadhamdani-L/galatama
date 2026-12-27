@@ -26,6 +26,7 @@ AuthenticationManager="*res://scripts/auth/AuthenticationManager.gd"
 EconomyController="*res://scripts/economy/EconomyController.gd"
 InventoryController="*res://scripts/economy/InventoryController.gd"
 GraphicsSettingsManager="*res://scripts/ui/GraphicsSettingsManager.gd"
+LocalizationManager="*res://scripts/ui/LocalizationManager.gd"
 RoomManager="*res://scripts/room/RoomManager.gd"
 
 [display]

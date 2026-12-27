@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -29,18 +30,22 @@ type Metrics struct {
 	BytesIn          atomic.Uint64
 	BytesOut         atomic.Uint64
 	ErrorsOut        atomic.Uint64
+	DroppedFrames    atomic.Uint64
+	QueueHighWater   atomic.Int64
 }
 
 type Gateway struct {
-	authSvc  *auth.Service
-	store    database.Store
-	mm       *matchmaking.Manager
-	auditor  *security.Auditor
-	logger   *slog.Logger
-	metrics  *Metrics
-	upgrader gws.Upgrader
-	mu       sync.Mutex
-	byPlayer map[string]*ClientSession // active socket per authenticated player_id
+	authSvc        *auth.Service
+	store          database.Store
+	mm             *matchmaking.Manager
+	auditor        *security.Auditor
+	logger         *slog.Logger
+	metrics        *Metrics
+	upgrader       gws.Upgrader
+	allowedOrigins map[string]bool
+	mu             sync.Mutex
+	byPlayer       map[string]*ClientSession // active socket per authenticated player_id
+	allSessions    map[string]*ClientSession // all live sockets (including pre-auth) for graceful shutdown
 }
 
 func NewGateway(
@@ -54,22 +59,83 @@ func NewGateway(
 	if metrics == nil {
 		metrics = &Metrics{}
 	}
-	return &Gateway{
-		authSvc: authSvc,
-		store:   store,
-		mm:      mm,
-		auditor: auditor,
-		logger:  logger,
-		metrics: metrics,
-		upgrader: gws.Upgrader{
-			ReadBufferSize:    4096,
-			WriteBufferSize:   4096,
-			EnableCompression: true, // RFC 7692 permessage-deflate cuts 50-player mobile JSON downlink bandwidth significantly
-			CheckOrigin: func(_ *http.Request) bool {
-				return true // Mobile Godot & local desktop clients connect without browser origin restrictions
-			},
-		},
-		byPlayer: make(map[string]*ClientSession),
+	gw := &Gateway{
+		authSvc:        authSvc,
+		store:          store,
+		mm:             mm,
+		auditor:        auditor,
+		logger:         logger,
+		metrics:        metrics,
+		allowedOrigins: make(map[string]bool),
+		byPlayer:       make(map[string]*ClientSession),
+		allSessions:    make(map[string]*ClientSession),
+	}
+	gw.upgrader = gws.Upgrader{
+		ReadBufferSize:    4096,
+		WriteBufferSize:   4096,
+		EnableCompression: true, // RFC 7692 permessage-deflate cuts 50-player mobile JSON downlink bandwidth significantly
+		CheckOrigin:       gw.checkOrigin,
+	}
+	return gw
+}
+
+// SetAllowedOrigins configures a browser Origin allowlist for production deployments.
+// Native mobile Godot clients send no Origin header and remain permitted.
+func (g *Gateway) SetAllowedOrigins(origins []string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.allowedOrigins = make(map[string]bool, len(origins))
+	for _, o := range origins {
+		clean := strings.TrimSpace(o)
+		if clean != "" {
+			g.allowedOrigins[clean] = true
+		}
+	}
+}
+
+func (g *Gateway) checkOrigin(r *http.Request) bool {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" {
+		return true // Native mobile Godot & desktop clients do not send browser Origin headers
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.allowedOrigins) == 0 {
+		return true
+	}
+	return g.allowedOrigins[origin]
+}
+
+// Shutdown cleanly closes all live WebSocket connections during graceful server shutdown.
+func (g *Gateway) Shutdown(ctx context.Context) {
+	g.mu.Lock()
+	sessions := make([]*ClientSession, 0, len(g.allSessions))
+	for _, s := range g.allSessions {
+		sessions = append(sessions, s)
+	}
+	g.mu.Unlock()
+
+	for _, s := range sessions {
+		_ = s.conn.WriteControl(
+			gws.CloseMessage,
+			gws.FormatCloseMessage(gws.CloseGoingAway, "server shutting down"),
+			time.Now().Add(500*time.Millisecond),
+		)
+		s.closeSocket()
+	}
+
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(25 * time.Millisecond)
+	defer tick.Stop()
+	for g.metrics.ConnectedSockets.Load() > 0 {
+		select {
+		case <-ctx.Done():
+			return
+		case <-deadline.C:
+			return
+		case <-tick.C:
+		}
 	}
 }
 
@@ -105,18 +171,21 @@ func (g *Gateway) PushToPlayer(playerID, msgType string, payload any) bool {
 }
 
 type ClientSession struct {
-	gateway     *Gateway
-	conn        *gws.Conn
-	sessionID   string
-	sendCh      chan []byte
-	closed      atomic.Bool
-	stateMu     sync.RWMutex
-	playerID    string
-	displayName string
-	resumeHint  string
-	currentRoom *room.Room
-	msgLimiter  *security.TokenBucket // Overall frame limiter (45 msg/s burst 60)
-	moveLimiter *security.TokenBucket // Movement limiter (25 msg/s burst 30)
+	gateway          *Gateway
+	conn             *gws.Conn
+	sessionID        string
+	sendCh           chan []byte
+	doneCh           chan struct{}
+	closed           atomic.Bool
+	stateMu          sync.RWMutex
+	playerID         string
+	displayName      string
+	resumeHint       string
+	currentRoom      *room.Room
+	msgLimiter        *security.TokenBucket // Overall frame limiter (45 msg/s burst 60)
+	moveLimiter       *security.TokenBucket // Movement limiter (25 msg/s burst 30)
+	fishActionLimiter *security.TokenBucket // Critical fishing actions limiter (6/s sustained, burst 12)
+	recentReqIDs      map[string]time.Time
 }
 
 func (c *ClientSession) SessionID() string { return c.sessionID }
@@ -133,9 +202,17 @@ func (c *ClientSession) SendRaw(frame []byte) bool {
 	}
 	select {
 	case c.sendCh <- frame:
+		qlen := int64(len(c.sendCh))
+		for {
+			cur := c.gateway.metrics.QueueHighWater.Load()
+			if qlen <= cur || c.gateway.metrics.QueueHighWater.CompareAndSwap(cur, qlen) {
+				break
+			}
+		}
 		return true
 	default:
-		// Slow/unresponsive consumer: close socket so room enters reconnect grace cleanly without blocking other 49 players
+		// Slow/unresponsive consumer: record dropped frame and close socket cleanly without blocking other 49 players
+		c.gateway.metrics.DroppedFrames.Add(1)
 		c.closeSocket()
 		return false
 	}
@@ -179,6 +256,7 @@ func (c *ClientSession) sendError(reqID, code, message string) {
 
 func (c *ClientSession) closeSocket() {
 	if c.closed.CompareAndSwap(false, true) {
+		close(c.doneCh)
 		_ = c.conn.Close()
 	}
 }
@@ -193,13 +271,20 @@ func (g *Gateway) ServeWS(w http.ResponseWriter, r *http.Request) {
 	var sidBuf [8]byte
 	_, _ = rand.Read(sidBuf[:])
 	sess := &ClientSession{
-		gateway:     g,
-		conn:        conn,
-		sessionID:   "ws_" + hex.EncodeToString(sidBuf[:]),
-		sendCh:      make(chan []byte, SendQueueCapacity),
-		msgLimiter:  security.NewTokenBucket(60, 45),
-		moveLimiter: security.NewTokenBucket(30, 24),
+		gateway:      g,
+		conn:         conn,
+		sessionID:    "ws_" + hex.EncodeToString(sidBuf[:]),
+		sendCh:       make(chan []byte, SendQueueCapacity),
+		doneCh:       make(chan struct{}),
+		msgLimiter:        security.NewTokenBucket(60, 45),
+		moveLimiter:       security.NewTokenBucket(30, 24),
+		fishActionLimiter: security.NewTokenBucket(12, 6),
+		recentReqIDs:      make(map[string]time.Time, 32),
 	}
+
+	g.mu.Lock()
+	g.allSessions[sess.sessionID] = sess
+	g.mu.Unlock()
 
 	g.metrics.ConnectedSockets.Add(1)
 	go sess.writePump()
@@ -215,6 +300,8 @@ func (c *ClientSession) writePump() {
 
 	for {
 		select {
+		case <-c.doneCh:
+			return
 		case frame, ok := <-c.sendCh:
 			if !ok {
 				return
@@ -344,6 +431,8 @@ func (c *ClientSession) dispatchMessage(env *InboundEnvelope) {
 		}
 		if p.Action == "set_time" {
 			curRoom.HandleSetTimeOfDay(pid, env.ReqID, p.TimeOfDay)
+		} else if p.Action == "rotate_lapaks" {
+			curRoom.HandleRotateLapaks(pid, env.ReqID)
 		} else {
 			curRoom.HandleStationAction(pid, env.ReqID, p.Action, p.StationID)
 		}
@@ -389,7 +478,9 @@ func (c *ClientSession) dispatchMessage(env *InboundEnvelope) {
 		if err := json.Unmarshal(env.Payload, &p); err != nil {
 			return
 		}
-		curRoom.HandleEquipState(pid, p.RodEquipped, p.RodID)
+		// Security: WS EQUIP_STATE only toggles rod-in-hand state; rod tier & cosmetics MUST go through
+		// authoritative REST POST /api/v1/inventory/equip which verifies DB ownership & broadcasts via room sync.
+		curRoom.HandleEquipState(pid, p.RodEquipped, "")
 	case MsgAttachBait:
 		if curRoom == nil {
 			c.sendError(env.ReqID, "ERR_NOT_IN_ROOM", "join a room first")
@@ -401,6 +492,20 @@ func (c *ClientSession) dispatchMessage(env *InboundEnvelope) {
 			return
 		}
 		curRoom.HandleAttachBait(pid, env.ReqID, p.BaitID, p.BaitSize)
+	case MsgChumRequest:
+		if curRoom == nil {
+			c.sendError(env.ReqID, "ERR_NOT_IN_ROOM", "join a room first")
+			return
+		}
+		if !c.checkCriticalActionReplayAndCooldown(MsgChumRequest, env.ReqID, pid) {
+			return
+		}
+		var p ChumRequestPayload
+		if err := json.Unmarshal(env.Payload, &p); err != nil {
+			c.sendError(env.ReqID, "ERR_BAD_PAYLOAD", "invalid CHUM_REQUEST payload")
+			return
+		}
+		curRoom.HandleChumRequest(pid, env.ReqID, p.Power, p.DirX, p.DirZ)
 	case MsgPlayerEmote:
 		if curRoom == nil {
 			c.sendError(env.ReqID, "ERR_NOT_IN_ROOM", "join a room first")
@@ -415,6 +520,9 @@ func (c *ClientSession) dispatchMessage(env *InboundEnvelope) {
 	case MsgCastRequest:
 		if curRoom == nil {
 			c.sendError(env.ReqID, "ERR_NOT_IN_ROOM", "join a room first")
+			return
+		}
+		if !c.checkCriticalActionReplayAndCooldown(MsgCastRequest, env.ReqID, pid) {
 			return
 		}
 		var p CastRequestPayload
@@ -432,6 +540,9 @@ func (c *ClientSession) dispatchMessage(env *InboundEnvelope) {
 			c.sendError(env.ReqID, "ERR_NOT_IN_ROOM", "join a room first")
 			return
 		}
+		if !c.checkCriticalActionReplayAndCooldown(MsgHookRequest, env.ReqID, pid) {
+			return
+		}
 		var p HookRequestPayload
 		if err := json.Unmarshal(env.Payload, &p); err != nil {
 			c.sendError(env.ReqID, "ERR_BAD_PAYLOAD", "invalid HOOK_REQUEST payload")
@@ -447,7 +558,7 @@ func (c *ClientSession) dispatchMessage(env *InboundEnvelope) {
 			c.sendError(env.ReqID, "ERR_BAD_PAYLOAD", "invalid REEL_ACTION payload")
 			return
 		}
-		curRoom.HandleReelAction(pid, env.ReqID, p.EncounterID, p.ReelRate, p.RodAngle)
+		curRoom.HandleReelActionFull(pid, env.ReqID, p.EncounterID, p.ReelRate, p.RodAngle, p.RodSteer)
 	case MsgDragUpdate:
 		if curRoom == nil {
 			return
@@ -461,6 +572,9 @@ func (c *ClientSession) dispatchMessage(env *InboundEnvelope) {
 	case MsgLandingRequest:
 		if curRoom == nil {
 			c.sendError(env.ReqID, "ERR_NOT_IN_ROOM", "join a room first")
+			return
+		}
+		if !c.checkCriticalActionReplayAndCooldown(MsgLandingRequest, env.ReqID, pid) {
 			return
 		}
 		var p LandingRequestPayload
@@ -489,6 +603,35 @@ func (c *ClientSession) dispatchMessage(env *InboundEnvelope) {
 	}
 }
 
+func (c *ClientSession) checkCriticalActionReplayAndCooldown(msgType, reqID, playerID string) bool {
+	now := time.Now()
+	if reqID != "" {
+		if prev, dup := c.recentReqIDs[reqID]; dup && now.Sub(prev) < 2*time.Minute {
+			if c.gateway.auditor != nil {
+				c.gateway.auditor.Record(playerID, "", "ws_replay_req_id", "medium", map[string]any{"req_id": reqID, "type": msgType})
+			}
+			c.sendError(reqID, "ERR_REPLAY_DETECTED", "duplicate request id rejected")
+			return false
+		}
+		if len(c.recentReqIDs) >= 128 {
+			for k, ts := range c.recentReqIDs {
+				if now.Sub(ts) >= 2*time.Minute {
+					delete(c.recentReqIDs, k)
+				}
+			}
+		}
+		c.recentReqIDs[reqID] = now
+	}
+	if !c.fishActionLimiter.Allow(1) {
+		if c.gateway.auditor != nil {
+			c.gateway.auditor.Record(playerID, "", "fishing_action_spam", "medium", map[string]any{"type": msgType})
+		}
+		c.sendError(reqID, "ERR_ACTION_COOLDOWN", security.ErrCooldownActive.Error())
+		return false
+	}
+	return true
+}
+
 func (c *ClientSession) handleWhisperChat(senderID, reqID, targetID, rawMsg string) {
 	clean, err := chat.ValidateMessage(rawMsg)
 	if err != nil {
@@ -496,7 +639,9 @@ func (c *ClientSession) handleWhisperChat(senderID, reqID, targetID, rawMsg stri
 		return
 	}
 	if c.gateway.store != nil {
-		blocked, _ := c.gateway.store.IsBlockedBetween(context.Background(), senderID, targetID)
+		bCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		blocked, _ := c.gateway.store.IsBlockedBetween(bCtx, senderID, targetID)
+		cancel()
 		if blocked {
 			c.sendError(reqID, "ERR_USER_BLOCKED", "cannot send private message to this player")
 			return
@@ -539,6 +684,10 @@ func (c *ClientSession) handleAuthenticate(env *InboundEnvelope) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
+	if u, errU := c.gateway.store.GetUserByID(ctx, claims.Subject); errU == nil && u != nil && u.IsSuspended {
+		c.sendError(env.ReqID, "ERR_SUSPENDED", "account is suspended")
+		return
+	}
 	prof, _, err := c.gateway.store.GetProfileAndCurrencies(ctx, claims.Subject)
 	if err != nil {
 		c.sendError(env.ReqID, "ERR_PROFILE_NOT_FOUND", "account profile not found")
@@ -609,9 +758,10 @@ func (c *ClientSession) handleJoinRoom(pid string, env *InboundEnvelope) {
 			VIPTier:     prof.VIPTier,
 			VIPActive:   vipActive,
 			Appearance: player.Appearance{
-				AvatarID:      prof.AvatarID,
-				CharacterSkin: prof.CharacterSkin,
-				HatCosmetic:   prof.HatCosmetic,
+				AvatarID:          prof.AvatarID,
+				CharacterSkin:     prof.CharacterSkin,
+				HatCosmetic:       prof.HatCosmetic,
+				StarlightCosmetic: prof.StarlightCosmetic,
 			},
 			Equipment: player.EquipmentConfig{
 				RodID:  prof.EquippedRodID,
@@ -655,16 +805,16 @@ func (c *ClientSession) cleanupOnDisconnect() {
 	rm := c.currentRoom
 	c.stateMu.RUnlock()
 
-	if pid == "" {
-		return
-	}
 	c.gateway.mu.Lock()
-	if cur, ok := c.gateway.byPlayer[pid]; ok && cur == c {
-		delete(c.gateway.byPlayer, pid)
+	delete(c.gateway.allSessions, c.sessionID)
+	if pid != "" {
+		if cur, ok := c.gateway.byPlayer[pid]; ok && cur == c {
+			delete(c.gateway.byPlayer, pid)
+		}
 	}
 	c.gateway.mu.Unlock()
 
-	if rm != nil {
+	if pid != "" && rm != nil {
 		c.gateway.mm.NotifyDisconnected(rm, pid, player.PublicSnapshot{}, c.sessionID)
 	}
 }

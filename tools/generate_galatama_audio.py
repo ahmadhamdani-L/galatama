@@ -502,6 +502,185 @@ def gen_rod_pump_flex() -> list[float]:
     return out
 
 
+def gen_rod_snap_crack() -> list[float]:
+    """Sharp fiberglass/carbon fishing rod blank snap ('KRAK!') followed by whipping line recoil."""
+    dur = 0.62
+    n = int(SAMPLE_RATE * dur)
+    out = [0.0] * n
+    rng = random.Random(7701)
+    for i in range(n):
+        t = i / SAMPLE_RATE
+        # Initial dry carbon/wood splinter crack (0..0.09s)
+        crack1 = math.exp(-t * 48.0) * (rng.uniform(-1.0, 1.0) * 0.95 + math.sin(2.0 * math.pi * 620.0 * t) * 0.55)
+        # Secondary splinter fracture transient at 0.045s
+        crack2 = 0.0
+        if t >= 0.042:
+            dt2 = t - 0.042
+            crack2 = math.exp(-dt2 * 56.0) * (rng.uniform(-1.0, 1.0) * 0.85 + math.sin(2.0 * math.pi * 980.0 * dt2) * 0.45)
+        # Low hollow blank thud + line whip zing (0.06..0.55s)
+        thud = math.exp(-t * 14.0) * math.sin(2.0 * math.pi * (175.0 - 90.0 * t) * t) * 0.48
+        whip = 0.0
+        if t >= 0.07:
+            dt3 = t - 0.07
+            whip = math.exp(-dt3 * 9.5) * math.sin(2.0 * math.pi * (1450.0 - 950.0 * dt3) * dt3) * 0.28
+        out[i] = max(-0.98, min(0.98, (crack1 + crack2 + thud + whip) * 0.92))
+    return out
+
+
+def gen_lobby_bgm_nusantara() -> list[float]:
+    """Warm, calm acoustic Nusantara pentatonic lobby loop (kecapi pluck + soft bamboo suling + gentle gong pad, 12.0s seamless)."""
+    dur = 12.0
+    n = int(SAMPLE_RATE * dur)
+    out = [0.0] * n
+    # Pentatonic C-D-E-G-A (Slendro-inspired warm Nusantara scale)
+    kecapi_notes = [
+        (0.0, 261.63, 0.28), (0.5, 329.63, 0.24), (1.0, 392.00, 0.26), (1.5, 440.00, 0.24),
+        (2.0, 523.25, 0.28), (2.5, 440.00, 0.22), (3.0, 392.00, 0.26), (3.5, 329.63, 0.22),
+        (4.0, 293.66, 0.28), (4.5, 392.00, 0.24), (5.0, 440.00, 0.26), (5.5, 523.25, 0.24),
+        (6.0, 587.33, 0.28), (6.5, 523.25, 0.22), (7.0, 440.00, 0.25), (7.5, 392.00, 0.22),
+        (8.0, 329.63, 0.28), (8.5, 392.00, 0.24), (9.0, 523.25, 0.26), (9.5, 440.00, 0.23),
+        (10.0, 392.00, 0.26), (10.5, 329.63, 0.24), (11.0, 293.66, 0.25), (11.5, 261.63, 0.24),
+    ]
+    suling_phrases = [
+        (0.4, 1.8, 523.25), (2.2, 1.5, 587.33), (4.2, 1.9, 659.25),
+        (6.4, 1.6, 587.33), (8.3, 1.8, 523.25), (10.2, 1.4, 392.00),
+    ]
+    bass_hits = [(0.0, 130.81), (3.0, 146.83), (6.0, 164.81), (9.0, 130.81)]
+
+    for start_t, freq, amp in kecapi_notes:
+        s0 = int(start_t * SAMPLE_RATE)
+        slen = int(1.65 * SAMPLE_RATE)
+        for k in range(slen):
+            idx = (s0 + k) % n
+            kt = k / SAMPLE_RATE
+            env = (1.0 - math.exp(-kt * 140.0)) * math.exp(-kt * 3.1)
+            tone = (
+                0.72 * math.sin(2.0 * math.pi * freq * kt)
+                + 0.22 * math.sin(2.0 * math.pi * freq * 2.0 * kt) * math.exp(-kt * 5.0)
+                + 0.08 * math.sin(2.0 * math.pi * freq * 3.0 * kt) * math.exp(-kt * 9.0)
+            )
+            out[idx] += tone * env * amp * 0.48
+
+    for start_t, sdur, freq in suling_phrases:
+        s0 = int(start_t * SAMPLE_RATE)
+        slen = int(sdur * SAMPLE_RATE)
+        for k in range(slen):
+            idx = (s0 + k) % n
+            u = k / max(1, slen - 1)
+            kt = k / SAMPLE_RATE
+            env = (math.sin(math.pi * u) ** 1.35)
+            vib = 1.0 + 0.008 * math.sin(2.0 * math.pi * 5.2 * kt)
+            tone = 0.80 * math.sin(2.0 * math.pi * freq * vib * kt) + 0.16 * math.sin(2.0 * math.pi * freq * 2.0 * vib * kt)
+            out[idx] += tone * env * 0.14
+
+    for start_t, freq in bass_hits:
+        s0 = int(start_t * SAMPLE_RATE)
+        slen = int(2.8 * SAMPLE_RATE)
+        for k in range(slen):
+            idx = (s0 + k) % n
+            kt = k / SAMPLE_RATE
+            env = (1.0 - math.exp(-kt * 25.0)) * math.exp(-kt * 1.15)
+            out[idx] += (0.75 * math.sin(2.0 * math.pi * freq * kt) + 0.20 * math.sin(2.0 * math.pi * freq * 2.0 * kt)) * env * 0.22
+
+    # Gentle crossfade 0.20s for zero-click loop
+    xf = int(0.20 * SAMPLE_RATE)
+    for k in range(xf):
+        u = k / xf
+        out[k] = out[k] * u + out[n - xf + k] * (1.0 - u)
+    return out[: n - xf]
+
+
+def gen_chum_splash() -> list[float]:
+    """Heavy pellet chum ball ('Boman') plop-splash with deep cavity thump & scatter droplets."""
+    rng = random.Random(4225)
+    dur = 0.68
+    n = int(SAMPLE_RATE * dur)
+    noise = bandpass([rng.uniform(-1.0, 1.0) for _ in range(n)], 0.30, 0.04)
+    out = [0.0] * n
+    bubbles = [(0.02, 240.0, 560.0, 0.14, 0.68), (0.09, 380.0, 820.0, 0.11, 0.42), (0.19, 520.0, 990.0, 0.09, 0.26)]
+    for i in range(n):
+        t = i / SAMPLE_RATE
+        thump = math.sin(2.0 * math.pi * (140.0 * math.exp(-t * 10.0) + 62.0) * t) * math.exp(-t * 12.0) * 0.62
+        spray = noise[i] * math.exp(-t * 7.2) * (1.0 - math.exp(-t * 85.0)) * 0.72
+        val = thump + spray
+        for b_start, f0, f1, b_dur, amp in bubbles:
+            if b_start <= t <= b_start + b_dur:
+                bt = (t - b_start) / b_dur
+                f = f0 + (f1 - f0) * (bt ** 1.3)
+                val += math.sin(2.0 * math.pi * f * (t - b_start)) * math.sin(math.pi * bt) * amp
+        out[i] = val
+    return out
+
+
+def gen_camera_shutter() -> list[float]:
+    """Crisp DSLR mechanical camera shutter ('cek-rek!') for Trophy Babon Photo Snapshot."""
+    rng = random.Random(4226)
+    dur = 0.24
+    n = int(SAMPLE_RATE * dur)
+    noise = bandpass([rng.uniform(-1.0, 1.0) for _ in range(n)], 0.55, 0.14)
+    out = [0.0] * n
+    for i in range(n):
+        t = i / SAMPLE_RATE
+        c1 = math.exp(-((t - 0.022) ** 2) / (2.0 * 0.008 ** 2))
+        c2 = math.exp(-((t - 0.095) ** 2) / (2.0 * 0.011 ** 2)) * 0.85
+        click_tone = (
+            math.sin(2.0 * math.pi * 2450.0 * t) * c1 * 0.45
+            + math.sin(2.0 * math.pi * 1720.0 * t) * c2 * 0.40
+        )
+        out[i] = noise[i] * (c1 * 0.90 + c2 * 0.75) + click_tone
+    return out
+
+
+def gen_fight_bgm_babon() -> list[float]:
+    """Dynamic 128 BPM intense Babon Fight BGM loop (driving Nusantara kendang + tense bass pulse + slendro accents)."""
+    dur = 7.5  # Exactly 16 beats (4 bars) at 128 BPM for a seamless rhythmic loop
+    n = int(SAMPLE_RATE * dur)
+    out = [0.0] * n
+    beat_sec = 60.0 / 128.0
+    # Tense D-minor / Pelog-inspired ostinato frequencies
+    bass_seq = [73.42, 73.42, 87.31, 82.41, 73.42, 73.42, 98.00, 87.31]
+    lead_seq = [293.66, 329.63, 349.23, 440.00, 349.23, 329.63, 293.66, 261.63]
+    for i in range(n):
+        t = i / SAMPLE_RATE
+        beat_pos = t / beat_sec
+        step16 = int(beat_pos * 4.0)
+        frac16 = (beat_pos * 4.0) - step16
+        t16 = frac16 * (beat_sec * 0.25)
+
+        # 1. Driving Kendang / Taiko low thump on beats 1, 2.5, 3, 4
+        beat_in_bar = int(beat_pos * 2.0) % 8
+        t8 = ((beat_pos * 2.0) - int(beat_pos * 2.0)) * (beat_sec * 0.5)
+        kick = 0.0
+        if beat_in_bar in (0, 3, 4, 6):
+            f_k = 135.0 * math.exp(-t8 * 24.0) + 52.0
+            kick = math.sin(2.0 * math.pi * f_k * t8) * math.exp(-t8 * 14.0) * 0.34
+
+        # 2. Crisp Kendang slap / bamboo rim on syncopated 16ths
+        slap = 0.0
+        if (step16 % 16) in (2, 6, 10, 12, 14):
+            slap = (math.sin(2.0 * math.pi * 410.0 * t16) + 0.5 * math.sin(2.0 * math.pi * 890.0 * t16)) * math.exp(-t16 * 32.0) * 0.16
+
+        # 3. Pulsing sub-bass ostinato
+        b_freq = bass_seq[(step16 // 4) % len(bass_seq)]
+        b_env = math.exp(-t16 * 8.5)
+        bass = (math.sin(2.0 * math.pi * b_freq * t) + 0.35 * math.sin(2.0 * math.pi * b_freq * 2.0 * t)) * b_env * 0.22
+
+        # 4. Metallic Nusantara bonang/saron rhythmic stab on 8th accents
+        l_freq = lead_seq[(step16 // 2) % len(lead_seq)]
+        lead = 0.0
+        if step16 % 2 == 0:
+            lead = (math.sin(2.0 * math.pi * l_freq * t) + 0.28 * math.sin(2.0 * math.pi * l_freq * 2.756 * t)) * math.exp(-t16 * 15.0) * 0.14
+
+        # Seamless micro crossfade at loop edges
+        edge = 1.0
+        if i < 400:
+            edge = i / 400.0
+        elif i > n - 400:
+            edge = (n - i) / 400.0
+        out[i] = max(-0.88, min(0.88, (kick + slap + bass + lead) * edge))
+    return out
+
+
 def main() -> None:
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     out_dir = os.path.join(root, "client", "assets", "audio")
@@ -509,13 +688,17 @@ def main() -> None:
         "ambience_empang_loop.wav": gen_ambience_empang_loop(),
         "ambience_night_empang_loop.wav": gen_ambience_night_empang_loop(),
         "ambience_rain_empang_loop.wav": gen_ambience_rain_empang_loop(),
+        "lobby_bgm_nusantara.wav": gen_lobby_bgm_nusantara(),
+        "fight_bgm_babon.wav": gen_fight_bgm_babon(),
         "cast_whoosh.wav": gen_cast_whoosh(),
         "bobber_splash.wav": gen_bobber_splash(),
+        "chum_splash.wav": gen_chum_splash(),
         "bobber_nibble.wav": gen_bobber_nibble(),
         "bite_alarm_strike.wav": gen_bite_alarm_strike(),
         "glosor_bell.wav": gen_glosor_bell(),
         "hook_set_whip.wav": gen_hook_set_whip(),
         "rod_pump_flex.wav": gen_rod_pump_flex(),
+        "rod_snap_crack.wav": gen_rod_snap_crack(),
         "reel_drag_clicker_loop.wav": gen_reel_drag_clicker_loop(),
         "reel_crank_loop.wav": gen_reel_crank_loop(),
         "line_tension_whine_loop.wav": gen_line_tension_whine_loop(),
@@ -526,6 +709,7 @@ def main() -> None:
         "toa_panitia_chime.wav": gen_toa_panitia_chime(),
         "lapak_draw_drum.wav": gen_lapak_draw_drum(),
         "bait_knead_mix.wav": gen_bait_knead_mix(),
+        "camera_shutter.wav": gen_camera_shutter(),
         "ui_tap.wav": gen_ui_tap(),
     }
     for filename, samples in assets.items():

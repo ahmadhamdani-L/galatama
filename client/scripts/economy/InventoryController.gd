@@ -8,11 +8,24 @@ signal inventory_loaded(inventory: Dictionary, profile: Dictionary)
 signal action_feedback(message: String)
 signal bait_recipe_tested(test_result: Dictionary)
 signal bait_crafted_success(crafted_bait: Dictionary, physics_profile: Dictionary)
+signal retention_updated(retention: Dictionary, ad_ticket_status: Dictionary)
+signal season_pass_updated(season_pass: Dictionary)
+signal clan_war_updated(entries: Array)
 
 var shop_catalog: Dictionary = {}
 var owned_equipment: Array = []
 var inventory_items: Array = []
 var saved_recipes: Array = []
+var retention_status: Dictionary = {}
+var season_pass_status: Dictionary = {}
+var clan_war_entries: Array = []
+var ad_ticket_status: Dictionary = {
+	"ads_watched_toward_next": 0,
+	"ads_required_per_ticket": 2,
+	"tickets_earned_today": 0,
+	"daily_ticket_cap": 6,
+	"remaining_tickets_today": 6,
+}
 var equipped_loadout: Dictionary = {
 	"rod_id": "rod_bamboo_starter",
 	"reel_id": "reel_spin_1000",
@@ -25,6 +38,9 @@ var _http_catalog: HTTPRequest
 var _http_inv: HTTPRequest
 var _http_mut: HTTPRequest
 var _http_test_bait: HTTPRequest
+var _http_ret: HTTPRequest
+var _http_sp: HTTPRequest
+var _http_cw: HTTPRequest
 var _idemp_counter: int = 0
 
 var _mut_queue: Array[Dictionary] = []
@@ -40,13 +56,19 @@ func _ready() -> void:
 	_http_inv = HTTPRequest.new()
 	_http_mut = HTTPRequest.new()
 	_http_test_bait = HTTPRequest.new()
-	for h in [_http_catalog, _http_inv, _http_mut, _http_test_bait]:
+	_http_ret = HTTPRequest.new()
+	_http_sp = HTTPRequest.new()
+	_http_cw = HTTPRequest.new()
+	for h in [_http_catalog, _http_inv, _http_mut, _http_test_bait, _http_ret, _http_sp, _http_cw]:
 		h.timeout = 10.0
 		add_child(h)
+	_http_sp.request_completed.connect(_on_sp_completed)
+	_http_cw.request_completed.connect(_on_cw_completed)
 	_http_catalog.request_completed.connect(_on_catalog_completed)
 	_http_inv.request_completed.connect(_on_inv_completed)
 	_http_mut.request_completed.connect(_on_mut_completed)
 	_http_test_bait.request_completed.connect(_on_test_bait_completed)
+	_http_ret.request_completed.connect(_on_ret_completed)
 	_init_native_mobile_plugins()
 
 
@@ -69,12 +91,101 @@ func has_native_admob() -> bool:
 	return _admob_plugin != null
 
 
+func watch_rewarded_ad_for_ticket() -> void:
+	if _admob_plugin != null and _admob_plugin.has_method("show_rewarded_ad"):
+		_admob_plugin.call("show_rewarded_ad", "ticket_progress")
+		action_feedback.emit(LocalizationManager.t("ctrl_admob_playing") if LocalizationManager != null else "Memutar iklan rewarded AdMob (2x iklan = 1 Tiket Turnamen)...")
+	else:
+		action_feedback.emit(LocalizationManager.t("ctrl_admob_android") if LocalizationManager != null else "Iklan AdMob aktif di perangkat Android. Tonton 2 iklan untuk 1 Tiket gratis (maks 6/hari)!")
+
+
+func get_equipped_rod_durability_pct() -> int:
+	var rod_id := String(equipped_loadout.get("rod_id", "rod_bamboo_starter"))
+	var max_dur := 100
+	var eq_list: Array = shop_catalog.get("equipment", [])
+	for item in eq_list:
+		if typeof(item) == TYPE_DICTIONARY and String(item.get("id", "")) == rod_id:
+			max_dur = maxi(1, int(item.get("durability_max", 100)))
+			break
+	for o in owned_equipment:
+		if typeof(o) == TYPE_DICTIONARY and String(o.get("equipment_id", "")) == rod_id:
+			var cur := int(o.get("durability_current", max_dur))
+			return clampi(int(round(float(cur) / float(max_dur) * 100.0)), 0, 100)
+	return 100
+
+
+func fetch_retention_status() -> void:
+	if AuthenticationManager.access_token.is_empty():
+		return
+	if _http_ret.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
+		return
+	_http_ret.request(NetworkManager.http_base_url + "/api/v1/retention/status", _auth_headers())
+
+
+func claim_daily_checkin() -> void:
+	_post_mutation("/api/v1/retention/daily-checkin", {})
+
+
+func claim_daily_quest(quest_id: String) -> void:
+	_post_mutation("/api/v1/retention/claim-quest", {"quest_id": quest_id})
+
+
+func fetch_season_pass() -> void:
+	if AuthenticationManager.access_token.is_empty():
+		return
+	if _http_sp.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
+		return
+	_http_sp.request(NetworkManager.http_base_url + "/api/v1/season-pass/status", _auth_headers())
+
+
+func claim_season_pass_tier(tier: int, track: String = "free") -> void:
+	_post_mutation("/api/v1/season-pass/claim", {"tier": tier, "track": track})
+
+
+func fetch_clan_war() -> void:
+	if _http_cw.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
+		return
+	_http_cw.request(NetworkManager.http_base_url + "/api/v1/clans/war")
+
+
+func _on_sp_completed(_res: int, code: int, _hdrs: PackedStringArray, body: PackedByteArray) -> void:
+	if code != 200:
+		return
+	var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
+	if typeof(parsed) == TYPE_DICTIONARY and typeof(parsed.get("season_pass")) == TYPE_DICTIONARY:
+		season_pass_status = parsed["season_pass"]
+		season_pass_updated.emit(season_pass_status)
+
+
+func _on_cw_completed(_res: int, code: int, _hdrs: PackedStringArray, body: PackedByteArray) -> void:
+	if code != 200:
+		return
+	var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
+	if typeof(parsed) == TYPE_DICTIONARY and typeof(parsed.get("entries")) == TYPE_ARRAY:
+		clan_war_entries = parsed["entries"]
+		clan_war_updated.emit(clan_war_entries)
+
+
+func _on_ret_completed(_res: int, code: int, _hdrs: PackedStringArray, body: PackedByteArray) -> void:
+	if code != 200:
+		return
+	var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return
+	var d: Dictionary = parsed
+	if typeof(d.get("retention")) == TYPE_DICTIONARY:
+		retention_status = d["retention"]
+	if typeof(d.get("ad_ticket_status")) == TYPE_DICTIONARY:
+		ad_ticket_status = d["ad_ticket_status"]
+	retention_updated.emit(retention_status, ad_ticket_status)
+
+
 func purchase_google_play_sku(product_sku: String) -> void:
 	if _billing_plugin != null and _billing_plugin.has_method("purchase"):
 		_billing_plugin.call("purchase", product_sku)
-		action_feedback.emit("Membuka Google Play Billing (%s)..." % product_sku)
+		action_feedback.emit(LocalizationManager.t("ctrl_billing_opening", [product_sku]) if LocalizationManager != null else ("Membuka Google Play Billing (%s)..." % product_sku))
 	else:
-		action_feedback.emit("Google Play Billing hanya aktif pada perangkat Android resmi.")
+		action_feedback.emit(LocalizationManager.t("ctrl_billing_android") if LocalizationManager != null else "Google Play Billing hanya aktif pada perangkat Android resmi.")
 
 
 func _on_native_purchases_updated(purchases: Array) -> void:
@@ -137,6 +248,13 @@ func buy_equipment(equipment_id: String, currency: String = "gold") -> void:
 		"equipment_id": equipment_id,
 		"currency": currency,
 		"idempotency_key": _next_idempotency_key("buy_eq"),
+	})
+
+
+func repair_equipment(equipment_id: String) -> void:
+	_post_mutation("/api/v1/shop/repair-equipment", {
+		"equipment_id": equipment_id,
+		"idempotency_key": _next_idempotency_key("rep_eq"),
 	})
 
 
@@ -277,10 +395,10 @@ func _on_inv_completed(_res: int, code: int, _hdrs: PackedStringArray, body: Pac
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return
 	var d: Dictionary = parsed
-	var inv: Dictionary = d.get("inventory", {})
-	owned_equipment = inv.get("owned_equipment", [])
-	inventory_items = inv.get("items", [])
-	saved_recipes = inv.get("recipes", [])
+	var inv: Dictionary = d.get("inventory", {}) if typeof(d.get("inventory")) == TYPE_DICTIONARY else {}
+	owned_equipment = inv.get("owned_equipment", []) if typeof(inv.get("owned_equipment")) == TYPE_ARRAY else []
+	inventory_items = inv.get("items", []) if typeof(inv.get("items")) == TYPE_ARRAY else []
+	saved_recipes = inv.get("recipes", []) if typeof(inv.get("recipes")) == TYPE_ARRAY else []
 	var prof: Dictionary = d.get("profile", {})
 	if not prof.is_empty():
 		apply_profile_loadout(prof)
@@ -303,7 +421,8 @@ func _on_mut_completed(_res: int, code: int, _hdrs: PackedStringArray, body: Pac
 	var d: Dictionary = parsed if typeof(parsed) == TYPE_DICTIONARY else {}
 	if code < 200 or code >= 300:
 		var err_obj: Dictionary = d.get("error", {}) if typeof(d.get("error")) == TYPE_DICTIONARY else {}
-		action_feedback.emit("Gagal: " + String(err_obj.get("message", "HTTP %d" % code)))
+		var emsg := String(err_obj.get("message", "HTTP %d" % code))
+		action_feedback.emit(LocalizationManager.t("ctrl_http_fail_fmt", [emsg]) if LocalizationManager != null else ("Gagal: " + emsg))
 		call_deferred("_pump_mut_queue")
 		return
 	if typeof(d.get("currencies")) == TYPE_DICTIONARY:
@@ -319,7 +438,13 @@ func _on_mut_completed(_res: int, code: int, _hdrs: PackedStringArray, body: Pac
 		var p_prof: Dictionary = d.get("physics_profile", {}) if typeof(d.get("physics_profile")) == TYPE_DICTIONARY else {}
 		equipped_loadout["bait_id"] = String(c_bait.get("item_id", equipped_loadout["bait_id"]))
 		bait_crafted_success.emit(c_bait, p_prof)
-	action_feedback.emit("Berhasil diperbarui di server!")
+	if typeof(d.get("retention")) == TYPE_DICTIONARY:
+		retention_status = d["retention"]
+		retention_updated.emit(retention_status, ad_ticket_status)
+	if typeof(d.get("season_pass")) == TYPE_DICTIONARY:
+		season_pass_status = d["season_pass"]
+		season_pass_updated.emit(season_pass_status)
+	action_feedback.emit(LocalizationManager.t("server_synced_ok") if LocalizationManager != null else "Berhasil diperbarui di server!")
 	fetch_inventory()
 	call_deferred("_pump_mut_queue")
 

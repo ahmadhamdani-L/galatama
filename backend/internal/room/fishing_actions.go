@@ -56,6 +56,8 @@ func (r *Room) stepFishingEncounters(acc *roomStateAccess, dtSec float64) {
 				"encounter_id":   enc.EncounterID,
 				"cue":            ev.Cue,
 				"ai_state":       string(enc.AIState),
+				"bite_style":     enc.Rolled.BiteStyle,
+				"fish_family":    fishFamilyForSpecies(enc.SpeciesID),
 				"bait_condition": math.Round(enc.BaitCondition*100) / 100,
 			})
 
@@ -95,6 +97,7 @@ func (r *Room) stepFishingEncounters(acc *roomStateAccess, dtSec float64) {
 				"player_id":      pid,
 				"encounter_id":   enc.EncounterID,
 				"intensity":      enc.Rolled.Intensity,
+				"bite_style":     enc.Rolled.BiteStyle,
 				"window_ms":      windowMs,
 				"bait_condition": math.Round(enc.BaitCondition*100) / 100,
 			})
@@ -104,7 +107,8 @@ func (r *Room) stepFishingEncounters(acc *roomStateAccess, dtSec float64) {
 				"intensity": enc.Rolled.Intensity,
 			}, pid)
 
-		case "bite_missed", "line_snapped", "escaped":
+		case "bite_missed", "line_snapped", "rod_snapped", "escaped":
+			r.escapesOrSnaps.Add(1)
 			slot.data.HasActiveBobber = false
 			slot.data.HookBaited = false
 			if slot.data.StationID > 0 {
@@ -116,11 +120,42 @@ func (r *Room) stepFishingEncounters(acc *roomStateAccess, dtSec float64) {
 			}
 			delete(acc.encounters, pid)
 			r.persistFailedAttempt(enc)
-			acc.broadcast("FIGHT_EVENT", map[string]any{
+			rodDur := -1
+			if ev.Type == "rod_snapped" && r.cfg.Store != nil && enc.Gear.RodID != "" {
+				dctx, dcancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+				if updatedEq, errD := r.cfg.Store.AdjustEquipmentDurability(dctx, pid, enc.Gear.RodID, -35); errD == nil && updatedEq != nil {
+					rodDur = updatedEq.DurabilityCurrent
+				}
+				dcancel()
+			}
+			evPayload := map[string]any{
 				"player_id":    pid,
 				"encounter_id": enc.EncounterID,
 				"event":        ev.PublicEvent,
 				"outcome":      enc.ResultState,
+				"reason":       enc.FailureReason,
+			}
+			if ev.Type == "rod_snapped" {
+				evPayload["rod_id"] = enc.Gear.RodID
+				if rodDur >= 0 {
+					evPayload["rod_durability"] = rodDur
+				}
+			}
+			acc.broadcast("FIGHT_EVENT", evPayload, "")
+
+		case "neighbor_tangle":
+			acc.sendDirect(slot.sub, "", "FIGHT_STATE", enc.ClientFightSnapshot())
+			acc.sendDirect(slot.sub, "", "RULE_VIOLATION", rules.ViolationVerdict{
+				Violated:    true,
+				Violation:   rules.ViolationInvalidZone,
+				Penalty:     rules.PenaltyWarning,
+				Message:     "Ikan melintas ke jalur lapak sebelah! Arahkan joran berlawanan (Counter-Steer) agar senar tidak kusut!",
+				StrikeCount: slot.data.RuleStrikes,
+			})
+			acc.broadcast("FIGHT_EVENT", map[string]any{
+				"player_id":    pid,
+				"encounter_id": enc.EncounterID,
+				"event":        "neighbor_tangle",
 			}, "")
 
 		case "phase_changed":
@@ -236,6 +271,151 @@ func (r *Room) HandleAttachBait(playerID, reqID, baitID, baitSize string) {
 	})
 }
 
+// HandleChumRequest lets a seated angler toss a deliberate "Ngebom / Boman" pellet ball to build a scent plume
+// and draw nearby fish hotspots closer, strictly enforced by active pond rules and session caps.
+func (r *Room) HandleChumRequest(playerID, reqID string, power, dirX, dirZ float64) {
+	r.enqueueAsync(func(acc *roomStateAccess) {
+		if *acc.state != StateActive {
+			return
+		}
+		slot, ok := acc.members[playerID]
+		if !ok || !slot.data.Connected {
+			return
+		}
+		if slot.data.Disqualified {
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_DISQUALIFIED",
+				"message": "Anda telah didiskualifikasi dari sesi turnamen ini.",
+			})
+			return
+		}
+		if slot.data.StationID < 1 {
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_MUST_SIT_AT_STATION",
+				"message": "Duduk di lapak terlebih dahulu untuk melempar bom umpan.",
+			})
+			return
+		}
+		if _, fighting := acc.encounters[playerID]; fighting {
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_ALREADY_FISHING",
+				"message": "Gulung kail dulu sebelum melempar bom umpan.",
+			})
+			return
+		}
+		pr := r.pondRules()
+		if !pr.AllowChummingBoman || pr.MaxChumPerSession <= 0 {
+			acc.sendDirect(slot.sub, reqID, "RULE_VIOLATION", rules.ViolationVerdict{
+				Violated:    true,
+				Violation:   rules.ViolationIllegalBait,
+				Penalty:     rules.PenaltyWarning,
+				Message:     "Aturan " + pr.VenueName + " melarang Ngebom/Boman Umpan!",
+				StrikeCount: slot.data.RuleStrikes,
+			})
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_CHUM_FORBIDDEN",
+				"message": "Aturan " + pr.VenueName + " melarang Ngebom/Boman Umpan.",
+			})
+			return
+		}
+		if slot.data.ChumUsedCount >= pr.MaxChumPerSession {
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_CHUM_LIMIT_REACHED",
+				"message": "Kuota Bom Umpan sesi ini sudah habis.",
+			})
+			return
+		}
+		now := time.Now()
+		if !slot.data.LastChumAt.IsZero() && now.Sub(slot.data.LastChumAt) < 4*time.Second {
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_CHUM_COOLDOWN",
+				"message": "Tunggu beberapa detik sebelum melempar bom umpan lagi.",
+			})
+			return
+		}
+
+		if power < 0.2 {
+			power = 0.55
+		}
+		if power > 1.0 {
+			power = 1.0
+		}
+		gear, _, _, _, _, _ := r.resolvePlayerGearAndBaitFull(slot.data, "medium")
+		cast, err := fishing.ValidateAndComputeCastWithEnv(fishing.CastInput{
+			StationID:    slot.data.StationID,
+			StationTf:    slot.data.Transform,
+			Power:        power,
+			DirX:         dirX,
+			DirZ:         dirZ,
+			RigType:      "float",
+			Gear:         gear,
+			WindDirX:     acc.conditions.WindDirX,
+			WindDirZ:     acc.conditions.WindDirZ,
+			WindSpeedMPS: acc.conditions.WindSpeedMPS,
+		})
+		if err != nil {
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_INVALID_CHUM_POS",
+				"message": err.Error(),
+			})
+			return
+		}
+
+		// Consume 1 Pelet Halus if stocked; allow 1 free starter panitia pellet ball on first chum if stock is 0
+		consumedPelet := false
+		if r.cfg.Store != nil {
+			cCtx, cCancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+			_, errAdj := r.cfg.Store.AdjustInventoryItem(cCtx, playerID, "bait_ingredient", "ing_pelet_halus", -1, nil)
+			cCancel()
+			if errAdj == nil {
+				consumedPelet = true
+			} else if slot.data.ChumUsedCount > 0 {
+				acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+					"code":    "ERR_NO_CHUM_PELET",
+					"message": "Stok Pelet Halus habis — beli Pelet di Toko untuk Ngebom Umpan!",
+				})
+				return
+			}
+		}
+
+		slot.data.ChumUsedCount++
+		slot.data.LastChumAt = now
+		slot.data.HasLastSpot = true
+		slot.data.LastSpotX = cast.BobberX
+		slot.data.LastSpotZ = cast.BobberZ
+		slot.data.ScentPlume = math.Min(1.0, math.Round((slot.data.ScentPlume+0.48)*100)/100)
+
+		// Pull the nearest active fish hotspot 25% closer to the freshly chummed spot
+		if acc.hotspots != nil && len(*acc.hotspots) > 0 {
+			bestIdx := 0
+			bestD := 9999.0
+			hsList := *acc.hotspots
+			for i := range hsList {
+				d := math.Hypot(hsList[i].X-cast.BobberX, hsList[i].Z-cast.BobberZ)
+				if d < bestD {
+					bestD = d
+					bestIdx = i
+				}
+			}
+			hsList[bestIdx].X = math.Round((hsList[bestIdx].X+(cast.BobberX-hsList[bestIdx].X)*0.28)*100) / 100
+			hsList[bestIdx].Z = math.Round((hsList[bestIdx].Z+(cast.BobberZ-hsList[bestIdx].Z)*0.28)*100) / 100
+			hsList[bestIdx].Strength = math.Min(1.0, hsList[bestIdx].Strength+0.12)
+		}
+
+		acc.broadcast("CHUM_ACCEPTED", map[string]any{
+			"player_id":      playerID,
+			"display_name":   slot.data.DisplayName,
+			"x":              cast.BobberX,
+			"z":              cast.BobberZ,
+			"distance_m":     cast.DistanceM,
+			"scent_plume":    slot.data.ScentPlume,
+			"chum_used":      slot.data.ChumUsedCount,
+			"chum_max":       pr.MaxChumPerSession,
+			"consumed_pelet": consumedPelet,
+		}, "")
+	})
+}
+
 func (r *Room) HandleCastRequest(playerID, reqID string, power, dirX, dirZ, reqDist, releaseAngleDeg float64, standing bool) {
 	r.HandleCastRequestFull(playerID, reqID, power, dirX, dirZ, reqDist, releaseAngleDeg, standing, "float", "mid")
 }
@@ -286,6 +466,15 @@ func (r *Room) HandleCastRequestFull(playerID, reqID string, power, dirX, dirZ, 
 
 		_ = reqDist
 		gear, baitAffinity, baitProf, rodIt, lineIt, hookIt := r.resolvePlayerGearAndBaitFull(slot.data, slot.data.BaitedSize)
+
+		// Block casting if equipped rod is snapped/broken (durability == 0) until repaired or swapped!
+		if gear.RodDurabilityCurrent == 0 && gear.DurabilityRatio == 0.0 && r.cfg.Store != nil {
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_ROD_BROKEN",
+				"message": "Joran Anda patah (Durabilitas 0%)! Perbaiki di Toko atau ganti joran yang lebih kuat.",
+			})
+			return
+		}
 
 		// Re-verify pond rules at cast moment so swapping illegal gear after baiting is blocked
 		pr := r.pondRules()
@@ -396,6 +585,7 @@ func (r *Room) HandleCastRequestFull(playerID, reqID string, power, dirX, dirZ, 
 			Zone:             cast.Zone,
 			PlayerLevel:      gear.PlayerLevel,
 			BaitAffinity:     baitAffinity,
+			BaitQualityTier:  baitProf.QualityTier,
 			AromaLabel:       baitProf.AromaLabel,
 			PreferredAroma:   acc.conditions.PreferredAroma,
 			BaitPressure:     baitPressure,
@@ -534,6 +724,10 @@ func (r *Room) HandleHookRequest(playerID, reqID, encounterID string) {
 }
 
 func (r *Room) HandleReelAction(playerID, reqID, encounterID string, reelRate, rodAngleDeg float64) {
+	r.HandleReelActionFull(playerID, reqID, encounterID, reelRate, rodAngleDeg, 0.0)
+}
+
+func (r *Room) HandleReelActionFull(playerID, reqID, encounterID string, reelRate, rodAngleDeg, rodSteer float64) {
 	r.enqueueAsync(func(acc *roomStateAccess) {
 		slot, ok := acc.members[playerID]
 		if !ok || !slot.data.Connected {
@@ -546,11 +740,12 @@ func (r *Room) HandleReelAction(playerID, reqID, encounterID string, reelRate, r
 		if encounterID != "" && encounterID != enc.EncounterID {
 			return
 		}
-		anomaly, err := enc.ApplyReelInput(reelRate, rodAngleDeg)
+		anomaly, err := enc.ApplyReelInputFull(reelRate, rodAngleDeg, rodSteer)
 		if anomaly && r.auditor != nil {
 			r.auditor.Record(playerID, r.cfg.RoomID, "fight_reel_input_anomaly", "medium", map[string]any{
 				"reel_rate": reelRate,
 				"rod_angle": rodAngleDeg,
+				"rod_steer": rodSteer,
 			})
 		}
 		if err != nil {
@@ -660,6 +855,24 @@ func (r *Room) HandleLandingRequest(playerID, reqID, encounterID string) {
 				}
 			}
 
+			// Realistic gear wear: heavy fights gradually wear rod, reel & line durability (repairable in Shop)
+			wearPts := 1
+			if finalized.WeightKg >= 5.0 {
+				wearPts = 2
+			}
+			if finalized.WeightKg >= 8.5 {
+				wearPts = 3
+			}
+			if enc.Gear.RodID != "" {
+				_, _ = r.cfg.Store.AdjustEquipmentDurability(ctx, playerID, enc.Gear.RodID, -wearPts)
+			}
+			if enc.Gear.ReelID != "" {
+				_, _ = r.cfg.Store.AdjustEquipmentDurability(ctx, playerID, enc.Gear.ReelID, -wearPts)
+			}
+			if enc.Gear.LineID != "" {
+				_, _ = r.cfg.Store.AdjustEquipmentDurability(ctx, playerID, enc.Gear.LineID, -(wearPts + 1))
+			}
+
 			if finalized.IsValidCatch {
 				slot.data.AnimState = player.AnimCelebrate
 				slot.data.LastCatchSpecies = finalized.SpeciesID
@@ -705,6 +918,9 @@ func (r *Room) HandleLandingRequest(playerID, reqID, encounterID string) {
 					newLevel = prof.Level
 					newXP = prof.XP
 				}
+				if r.cfg.OnValidCatch != nil {
+					r.cfg.OnValidCatch(playerID, finalized.WeightKg)
+				}
 			} else {
 				// FOUL-HOOKED FISH: Record audit attempt ONLY — ZERO official catch record, ZERO Gold, ZERO XP!
 				slot.data.AnimState = player.AnimSit
@@ -735,6 +951,7 @@ func (r *Room) HandleLandingRequest(playerID, reqID, encounterID string) {
 		// MANDATORY GALATAMA RULE: ONLY mouth-hooked valid catches enter official leaderboard & trophy announcements!
 		newPondRecord := false
 		if finalized.IsValidCatch {
+			r.validCatches.Add(1)
 			acc.board.RecordCatchWithMeta(
 				playerID,
 				slot.data.DisplayName,
@@ -755,6 +972,7 @@ func (r *Room) HandleLandingRequest(playerID, reqID, encounterID string) {
 				)
 			}
 		} else {
+			r.foulHooks.Add(1)
 			acc.sendDirect(slot.sub, reqID, "RULE_VIOLATION", rules.ViolationVerdict{
 				Violated:    true,
 				Violation:   rules.ViolationFoulHook,
@@ -896,9 +1114,10 @@ func (r *Room) RefreshPlayerProfile(playerID string, prof *database.PlayerProfil
 		slot.data.VIPTier = prof.VIPTier
 		slot.data.VIPActive = prof.VIPTier > 0 && (prof.VIPExpiresAt == nil || prof.VIPExpiresAt.After(time.Now()))
 		slot.data.Appearance = player.Appearance{
-			AvatarID:      prof.AvatarID,
-			CharacterSkin: prof.CharacterSkin,
-			HatCosmetic:   prof.HatCosmetic,
+			AvatarID:          prof.AvatarID,
+			CharacterSkin:     prof.CharacterSkin,
+			HatCosmetic:       prof.HatCosmetic,
+			StarlightCosmetic: prof.StarlightCosmetic,
 		}
 		slot.data.Equipment = player.EquipmentConfig{
 			RodID:  prof.EquippedRodID,
@@ -943,17 +1162,19 @@ func (r *Room) resolvePlayerGearAndBaitFull(
 		LineID:            rp.Equipment.LineID,
 		HookID:            rp.Equipment.HookID,
 		BaitID:            rp.Equipment.BaitID,
-		MaxTensionKg:      6.2,
-		RodPowerKg:        6.5,
-		CastDistanceM:     20.0,
-		DragSmoothness:    0.75,
-		LineAeroFactor:    1.00,
-		LineVisibility:    0.16,
-		LineStretch:       0.14,
-		IsBarbless:        true,
-		BaitWeightRatio:   baitProf.BaitWeightRatio,
-		DurabilityRatio:   1.00,
-		HookExposure:      baitProf.HookExposure,
+		MaxTensionKg:         6.2,
+		LinePowerKg:          5.8,
+		RodPowerKg:           6.5,
+		CastDistanceM:        20.0,
+		DragSmoothness:       0.75,
+		LineAeroFactor:       1.00,
+		LineVisibility:       0.16,
+		LineStretch:          0.14,
+		IsBarbless:           true,
+		BaitWeightRatio:      baitProf.BaitWeightRatio,
+		DurabilityRatio:      1.00,
+		RodDurabilityCurrent: 100,
+		HookExposure:         baitProf.HookExposure,
 		WaterStabilitySec: baitProf.WaterStabilitySec,
 		BaitQualityTier:   baitProf.QualityTier,
 		BaitTextureClass:  baitProf.TextureClass,
@@ -1010,6 +1231,9 @@ func (r *Room) resolvePlayerGearAndBaitFull(
 		if minLink < 100.0 {
 			gear.MaxTensionKg = minLink
 		}
+		if lineIt.MaxTensionKg > 0 {
+			gear.LinePowerKg = lineIt.MaxTensionKg
+		}
 		if rodIt.MaxTensionKg > 0 {
 			gear.RodPowerKg = rodIt.MaxTensionKg
 		}
@@ -1019,8 +1243,12 @@ func (r *Room) resolvePlayerGearAndBaitFull(
 		if reel.DragSmoothness > 0 {
 			gear.DragSmoothness = reel.DragSmoothness
 		}
-		if strings.Contains(lineIt.ID, "pe2_braid") {
-			gear.LineAeroFactor = 1.04
+		if strings.Contains(lineIt.ID, "neklin") {
+			gear.LineAeroFactor = 0.96
+			gear.LineStretch = 0.01 // Wire/Neklin leader: zero stretch & 100% immune to Bawal razor teeth!
+			gear.LineVisibility = 0.30
+		} else if strings.Contains(lineIt.ID, "pe2_braid") || strings.Contains(lineIt.ID, "pe5_monster") {
+			gear.LineAeroFactor = 1.05
 			gear.LineStretch = 0.02
 			gear.LineVisibility = 0.34
 		} else if strings.Contains(lineIt.ID, "fluorocarbon") {
@@ -1035,6 +1263,7 @@ func (r *Room) resolvePlayerGearAndBaitFull(
 		if owned, errO := r.cfg.Store.ListOwnedEquipment(ctx, rp.PlayerID); errO == nil {
 			for _, o := range owned {
 				if o.EquipmentID == rodIt.ID && rodIt.DurabilityMax > 0 {
+					gear.RodDurabilityCurrent = o.DurabilityCurrent
 					gear.DurabilityRatio = float64(o.DurabilityCurrent) / float64(rodIt.DurabilityMax)
 					break
 				}

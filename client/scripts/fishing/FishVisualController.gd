@@ -33,7 +33,14 @@ var _fight_active: bool = false
 var _fight_foul: bool = false
 var _fight_splash_cd: float = 0.0
 
+var _approach_fish_root: Node3D
+var _approach_models: Dictionary = {}
+var _approach_timer: float = 0.0
+var _approach_target: Vector3 = Vector3.ZERO
+var _approach_origin: Vector3 = Vector3.ZERO
+
 var _inspect_root: Node3D
+var _inspect_turntable: Node3D
 var _inspect_lele: Node3D
 var _inspect_carp: Node3D
 var _inspect_patin: Node3D
@@ -49,6 +56,7 @@ var _tray := Node3D.new()
 var _sling_root := Node3D.new()
 var _hook_halo_mat: StandardMaterial3D
 var _inspect_timer: float = 0.0
+var _inspect_user_yaw: float = 0.0
 
 var _splash_pool: Array[Node3D] = []
 
@@ -58,8 +66,65 @@ var _splash_cursor: int = 0
 func _ready() -> void:
 	_build_underwater_galatama_fish()
 	_build_active_fight_fish_actor()
+	_build_approaching_fish_actor()
 	_build_catch_inspection_actor()
 	_build_splash_pool()
+
+
+func _build_approaching_fish_actor() -> void:
+	# Dedicated underwater 3D fish swimming up to inspect/nose the angler's bait before biting (#15)!
+	_approach_fish_root = Node3D.new()
+	_approach_fish_root.visible = false
+	add_child(_approach_fish_root)
+	for skey in ["lele", "carp", "patin", "bawal"]:
+		var inst := scene_for_species(skey).instantiate() as Node3D
+		apply_lifelike_wet_shader(inst, skey)
+		apply_fish_morphology(inst, "medium")
+		inst.visible = (skey == "lele")
+		var ap := inst.get_node_or_null("AnimationPlayer") as AnimationPlayer
+		if ap != null and ap.has_animation("swim_cruise"):
+			var a := ap.get_animation("swim_cruise")
+			if a != null:
+				a.loop_mode = Animation.LOOP_LINEAR
+			ap.play("swim_cruise", 0.0, 1.1)
+		_approach_fish_root.add_child(inst)
+		_approach_models[skey] = inst
+
+
+func show_approaching_fish(bobber_world_pos: Vector3, fish_family: String = "lele", cue: String = "water_ripple") -> void:
+	if _approach_fish_root == null or _fight_active:
+		return
+	var skey := resolve_species_key(fish_family)
+	for k in _approach_models.keys():
+		var m: Node3D = _approach_models[k]
+		if m != null:
+			m.visible = (String(k) == skey)
+	_approach_target = Vector3(bobber_world_pos.x, -0.14 if cue == "subtle_nibble" else -0.22, bobber_world_pos.z)
+	if not _approach_fish_root.visible:
+		var ang := randf_range(0.0, TAU)
+		_approach_origin = _approach_target + Vector3(cos(ang) * 1.65, -0.14, sin(ang) * 1.65)
+		_approach_fish_root.global_position = _approach_origin
+	_approach_fish_root.visible = true
+	_approach_timer = 2.4
+
+
+func hide_approaching_fish() -> void:
+	_approach_timer = 0.0
+	if _approach_fish_root != null:
+		_approach_fish_root.visible = false
+
+
+static func set_fish_thrash_shader(fish_instance: Node3D, intensity: float) -> void:
+	if fish_instance == null:
+		return
+	for c in fish_instance.find_children("*", "MeshInstance3D", true, false):
+		var mi := c as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		for s in range(mi.mesh.get_surface_count()):
+			var om := mi.get_surface_override_material(s)
+			if om is ShaderMaterial:
+				(om as ShaderMaterial).set_shader_parameter("thrash_intensity", clampf(intensity, 0.0, 1.0))
 
 
 func trigger_water_splash(world_pos: Vector3, intensity: float = 1.0) -> void:
@@ -239,6 +304,7 @@ static func _make_jackpot_ribbon_tag() -> Node3D:
 
 
 func update_active_fight_fish(world_pos: Vector3, angler_pos: Vector3, size_tier: String, hook_location: String, distance_m: float, fish_family: String = "catfish", has_ribbon: bool = false) -> void:
+	hide_approaching_fish()
 	if _fight_fish_root == null:
 		return
 	_fight_active = true
@@ -253,6 +319,7 @@ func update_active_fight_fish(world_pos: Vector3, angler_pos: Vector3, size_tier
 	var active_fish: Node3D = _fight_fish_models.get(skey, _fight_fish_lele)
 	var active_anim: AnimationPlayer = _fight_fish_anims.get(skey, _fight_fish_anim)
 	apply_fish_morphology(active_fish, size_tier)
+	set_fish_thrash_shader(active_fish, 0.92)
 	if _fight_ribbon_tag != null:
 		_fight_ribbon_tag.visible = has_ribbon
 		var rib_y := 0.19 if skey == "bawal" else (0.14 if skey == "carp" else (0.11 if skey == "patin" else 0.08))
@@ -316,6 +383,14 @@ func show_landed_fish_inspection(cam: Camera3D, payload: Dictionary) -> void:
 		if anim != null:
 			anim.loop_mode = Animation.LOOP_LINEAR
 		ap.play("weigh_present", 0.1)
+	set_fish_thrash_shader(active_model, 0.34)
+	if _panitia_judge != null:
+		var jap := _panitia_judge.get_node_or_null("AnimationPlayer") as AnimationPlayer
+		if jap != null and jap.has_animation("judge_inspect_weigh"):
+			var ja := jap.get_animation("judge_inspect_weigh")
+			if ja != null:
+				ja.loop_mode = Animation.LOOP_LINEAR
+			jap.play("judge_inspect_weigh", 0.18)
 
 	# Place glowing hook-validation marker at the exact anatomical hook location!
 	# Model nose is at Z ~ 0.02, tail at Z ~ -1.00 in Godot local space
@@ -336,8 +411,11 @@ func show_landed_fish_inspection(cam: Camera3D, payload: Dictionary) -> void:
 	_inspect_hook_pin.position = pin_local * active_model.scale
 	_tray.scale = Vector3(maxf(1.0, active_model.scale.x), 1.0, maxf(1.0, active_model.scale.z))
 	_sling_root.scale = Vector3(clampf(active_model.scale.x, 0.85, 1.32), 1.0, clampf(active_model.scale.z, 0.82, 1.25))
-	# Elevate & tilt fish slightly toward camera (+X) well above open-front wet weigh cradle so head, eyes, barbels, mottled skin & fins are 100% unobstructed!
-	active_model.position = Vector3(0.015, 0.068 + 0.052 * active_model.scale.y, 0.02)
+	# Elevate & tilt fish slightly toward camera (+X) inside centered 360° turntable pivot (Z=-0.44 in _inspect_root)
+	_inspect_user_yaw = 0.0
+	if _inspect_turntable != null:
+		_inspect_turntable.rotation = Vector3.ZERO
+	active_model.position = Vector3(0.015, 0.068 + 0.052 * active_model.scale.y, 0.46)
 	active_model.rotation_degrees = Vector3(0.0, 0.0, -8.0)
 	_inspect_hook_pin.position += active_model.position
 	if _inspect_ribbon_tag != null and _inspect_ribbon_tag.visible:
@@ -358,7 +436,7 @@ func show_landed_fish_inspection(cam: Camera3D, payload: Dictionary) -> void:
 	_return_cam = cam
 	_inspect_root.rotation = Vector3(0.0, yaw, 0.0)
 	_inspect_root.global_position = st_pos + Vector3(1.10, 1.02, -1.60).rotated(Vector3.UP, yaw)
-	_display.text = "%.3f KG" % weight_kg
+	_display.text = LocalizationManager.format_weight_kg(weight_kg, true) if LocalizationManager != null else ("%.2f KG" % weight_kg).replace(".", ",")
 	_inspect_root.visible = true
 	_scale_cam.position = Vector3(1.74, 0.48, 0.24)
 	_scale_cam.look_at(_inspect_root.to_global(Vector3(0.0, 0.14, -0.44)), Vector3.UP)
@@ -372,12 +450,27 @@ func show_landed_fish_inspection(cam: Camera3D, payload: Dictionary) -> void:
 	)
 
 
+func rotate_inspected_fish_yaw(delta_rad: float) -> void:
+	if _inspect_root == null or not _inspect_root.visible or _inspect_turntable == null:
+		return
+	_inspect_user_yaw = wrapf(_inspect_user_yaw + delta_rad, -PI, PI)
+	_inspect_turntable.rotation.y = _inspect_user_yaw
+	_inspect_timer = maxf(_inspect_timer, 7.5)
+
+
+func get_inspected_fish_yaw() -> float:
+	return _inspect_user_yaw
+
+
 func hide_landed_fish_inspection() -> void:
 	RoomManager.set_remote_nameplates_visible(true)
 	if is_instance_valid(_return_cam) and _scale_cam.current:
 		_return_cam.make_current()
 	_return_cam = null
 	_inspect_timer = 0.0
+	_inspect_user_yaw = 0.0
+	if _inspect_turntable != null:
+		_inspect_turntable.rotation = Vector3.ZERO
 	if _inspect_root != null:
 		_inspect_root.visible = false
 
@@ -443,11 +536,15 @@ func _build_catch_inspection_actor() -> void:
 	_inspect_root.visible = false
 	add_child(_inspect_root)
 
+	_inspect_turntable = Node3D.new()
+	_inspect_turntable.position = Vector3(0.0, 0.0, -0.44)
+	_inspect_root.add_child(_inspect_turntable)
+
 	for skey in ["lele", "carp", "patin", "bawal"]:
 		var inst := scene_for_species(skey).instantiate() as Node3D
 		apply_lifelike_wet_shader(inst, skey)
 		inst.visible = (skey == "lele")
-		_inspect_root.add_child(inst)
+		_inspect_turntable.add_child(inst)
 		_inspect_models[skey] = inst
 
 	_inspect_lele = _inspect_models["lele"]
@@ -456,10 +553,10 @@ func _build_catch_inspection_actor() -> void:
 	_inspect_bawal = _inspect_models["bawal"]
 
 	_inspect_ribbon_tag = _make_jackpot_ribbon_tag()
-	_inspect_root.add_child(_inspect_ribbon_tag)
+	_inspect_turntable.add_child(_inspect_ribbon_tag)
 
 	_inspect_hook_pin = Node3D.new()
-	_inspect_root.add_child(_inspect_hook_pin)
+	_inspect_turntable.add_child(_inspect_hook_pin)
 
 	# Dedicated Soft 3-Point Weigh-Station Illumination (balanced exposure so scales & mottled skin retain rich color depth!)
 	var key_l := OmniLight3D.new()
@@ -752,6 +849,17 @@ func _process(delta: float) -> void:
 		_inspect_timer -= delta
 		if _inspect_timer <= 0.0:
 			hide_landed_fish_inspection()
+
+	if _approach_timer > 0.0 and _approach_fish_root != null and _approach_fish_root.visible:
+		_approach_timer -= delta
+		var to_b := _approach_target - _approach_fish_root.global_position
+		if to_b.length() > 0.18:
+			_approach_fish_root.global_position = _approach_fish_root.global_position.lerp(_approach_target, minf(1.0, delta * 1.45))
+			_approach_fish_root.rotation.y = atan2(to_b.x, to_b.z)
+		else:
+			_approach_fish_root.rotation.y += delta * 0.9
+		if _approach_timer <= 0.0:
+			_approach_fish_root.visible = false
 
 	if _fight_active and _fight_fish_root != null and _fight_fish_root.visible:
 		_fight_splash_cd -= delta

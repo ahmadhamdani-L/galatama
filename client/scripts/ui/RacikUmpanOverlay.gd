@@ -15,38 +15,50 @@ signal closed_bait_mode()
 signal bait_ready_on_hook(bait_id: String, bait_size: String)
 
 const GRID_INGREDIENTS := [
-	{"id": "ing_pelet_halus", "name": "Pelet", "price_str": "50 Gold"},
-	{"id": "ing_tepung_pengikat", "name": "Tepung", "price_str": "30 Gold"},
-	{"id": "ing_essen_lele", "name": "Essen Lele", "price_str": "80 Gold"},
-	{"id": "ing_kroto_kristal", "name": "Kroto", "price_str": "60 Gold"},
-	{"id": "ing_jagung_manis", "name": "Jagung", "price_str": "40 Gold"},
-	{"id": "ing_vanili_wangi", "name": "Vanili", "price_str": "40 Gold"},
+	{"id": "ing_pelet_halus", "name": "Pelet", "price_g": 50},
+	{"id": "ing_tepung_pengikat", "name": "Tepung", "price_g": 30},
+	{"id": "ing_essen_lele", "name": "Essen Lele", "price_g": 80},
+	{"id": "ing_cacing_kalung", "name": "Cacing/Hati", "price_g": 70},
+	{"id": "ing_tuna_deho", "name": "Tuna Deho", "price_g": 85},
+	{"id": "ing_kacang_mede", "name": "Kacang Mede", "price_g": 65},
+	{"id": "ing_roti_santan", "name": "Roti Santan", "price_g": 55},
+	{"id": "ing_kroto_kristal", "name": "Kroto", "price_g": 60},
+	{"id": "ing_jagung_manis", "name": "Jagung", "price_g": 40},
+	{"id": "ing_vanili_wangi", "name": "Vanili", "price_g": 40},
 ]
 
 const PRESET_SAVE_PATH := "user://saved_oplosan_presets.cfg"
 const BUILTIN_PRESETS := [
 	{
-		"id": "hujan_amis",
-		"label": "🌧 Amis Hujan",
-		"qty": {"ing_pelet_halus": 2, "ing_tepung_pengikat": 1, "ing_essen_lele": 2, "ing_kroto_kristal": 0, "ing_jagung_manis": 0, "ing_vanili_wangi": 0},
+		"id": "lele_amis",
+		"label": "🐍 Lele Amis",
+		"qty": {"ing_pelet_halus": 2, "ing_tepung_pengikat": 1, "ing_essen_lele": 1, "ing_cacing_kalung": 1},
 		"liquid": 0.48,
-		"knead": 0.58,
+		"knead": 0.60,
 		"size": "medium",
 	},
 	{
-		"id": "terik_pandan",
-		"label": "☀ Gurih Terik",
-		"qty": {"ing_pelet_halus": 2, "ing_tepung_pengikat": 1, "ing_essen_lele": 0, "ing_kroto_kristal": 0, "ing_jagung_manis": 1, "ing_vanili_wangi": 1},
+		"id": "mas_deho",
+		"label": "🐟 Mas Deho",
+		"qty": {"ing_pelet_halus": 1, "ing_tepung_pengikat": 1, "ing_tuna_deho": 1, "ing_jagung_manis": 1, "ing_vanili_wangi": 1},
 		"liquid": 0.50,
-		"knead": 0.54,
+		"knead": 0.55,
 		"size": "medium",
 	},
 	{
-		"id": "malam_babon",
-		"label": "🌙 Babon Malam",
-		"qty": {"ing_pelet_halus": 2, "ing_tepung_pengikat": 1, "ing_essen_lele": 1, "ing_kroto_kristal": 0, "ing_jagung_manis": 1, "ing_vanili_wangi": 1},
+		"id": "bawal_mede",
+		"label": "🔥 Bawal Mede",
+		"qty": {"ing_pelet_halus": 2, "ing_tepung_pengikat": 1, "ing_kacang_mede": 2},
+		"liquid": 0.46,
+		"knead": 0.68,
+		"size": "medium",
+	},
+	{
+		"id": "patin_santan",
+		"label": "🌊 Patin Santan",
+		"qty": {"ing_roti_santan": 2, "ing_tepung_pengikat": 1, "ing_vanili_wangi": 1, "ing_jagung_manis": 1},
 		"liquid": 0.52,
-		"knead": 0.64,
+		"knead": 0.54,
 		"size": "large",
 	},
 ]
@@ -56,6 +68,10 @@ var _selected_qty: Dictionary = {
 	"ing_pelet_halus": 2,
 	"ing_tepung_pengikat": 1,
 	"ing_essen_lele": 1,
+	"ing_cacing_kalung": 0,
+	"ing_tuna_deho": 0,
+	"ing_kacang_mede": 0,
+	"ing_roti_santan": 0,
 	"ing_kroto_kristal": 0,
 	"ing_jagung_manis": 0,
 	"ing_vanili_wangi": 1,
@@ -75,12 +91,17 @@ var _last_profile: Dictionary = {
 	"hook_exposure": 0.68,
 	"water_stability_sec": 56.0,
 	"rejection_chance": 0.08,
+	"recipe_advice": "",
 	"ingredient_ids": ["ing_pelet_halus", "ing_tepung_pengikat", "ing_essen_lele", "ing_vanili_wangi"],
 }
 var _offline_stock: Dictionary = {
 	"ing_pelet_halus": 6,
 	"ing_tepung_pengikat": 5,
 	"ing_essen_lele": 4,
+	"ing_cacing_kalung": 4,
+	"ing_tuna_deho": 4,
+	"ing_kacang_mede": 4,
+	"ing_roti_santan": 4,
 	"ing_kroto_kristal": 3,
 	"ing_jagung_manis": 4,
 	"ing_vanili_wangi": 4,
@@ -90,6 +111,14 @@ var _rule_warning: String = ""
 
 var _card_buttons: Dictionary = {} # ing_id -> PanelContainer
 var _card_qty_labels: Dictionary = {} # ing_id -> Label
+var _card_name_labels: Dictionary = {} # ing_id -> Label
+var _preset_buttons: Dictionary = {} # preset_id -> Button
+var _back_btn: Button
+var _liq_lbl: Label
+var _knd_lbl: Label
+var _detail_title_lbl: Label
+var _save_preset_btn: Button
+var _card_buy_buttons: Array[Button] = []
 var _aroma_lbl: Label
 var _tekstur_lbl: Label
 var _ikat_lbl: Label
@@ -116,6 +145,9 @@ func _ready() -> void:
 	InventoryController.bait_crafted_success.connect(_on_bait_crafted)
 	InventoryController.inventory_loaded.connect(func(_i, _p): _refresh_ingredient_cards())
 	InventoryController.action_feedback.connect(_on_inventory_feedback)
+	if LocalizationManager != null:
+		LocalizationManager.language_changed.connect(func(_l): _apply_racik_localization())
+		_apply_racik_localization()
 
 
 func open_racik_mode(p_fishing: Node) -> void:
@@ -180,6 +212,7 @@ func _build_ui() -> void:
 	back_btn.text = "←  Racik Umpan"
 	back_btn.pressed.connect(close_racik_mode)
 	h_row.add_child(back_btn)
+	_back_btn = back_btn
 
 	var help_btn := Button.new()
 	help_btn.text = "?"
@@ -221,6 +254,7 @@ func _build_ui() -> void:
 		pb.add_theme_font_size_override("font_size", 12)
 		pb.pressed.connect(func(): apply_recipe_preset(p_dict))
 		pr_row.add_child(pb)
+		_preset_buttons[String(p_dict["id"])] = pb
 
 	_custom_preset_btn = Button.new()
 	_custom_preset_btn.text = "★ Resepku"
@@ -229,30 +263,36 @@ func _build_ui() -> void:
 	pr_row.add_child(_custom_preset_btn)
 
 	var save_pr_btn := Button.new()
-	save_pr_btn.text = "💾 Simpan"
+	save_pr_btn.text = "Simpan"
 	save_pr_btn.add_theme_font_size_override("font_size", 12)
 	save_pr_btn.pressed.connect(save_current_recipe_preset)
 	pr_row.add_child(save_pr_btn)
+	_save_preset_btn = save_pr_btn
 
 	# 2. Left Card: 2x3 Illustrated Ingredient Grid + Air & Kepadatan Sliders
 	var left_card := PanelContainer.new()
 	left_card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.07, 0.10, 0.14, 0.86), 16, Color(0.85, 0.90, 0.96, 0.22), 1))
 	left_card.set_anchors_preset(Control.PRESET_CENTER_LEFT)
 	left_card.offset_left = 20
-	left_card.offset_top = -205
+	left_card.offset_top = -222
 	left_card.offset_right = 368
-	left_card.offset_bottom = 150
+	left_card.offset_bottom = 188
 	add_child(left_card)
 
 	var left_v := VBoxContainer.new()
 	left_v.add_theme_constant_override("separation", 8)
 	left_card.add_child(left_v)
 
+	var grid_scroll := ScrollContainer.new()
+	grid_scroll.custom_minimum_size = Vector2(332, 260)
+	grid_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	left_v.add_child(grid_scroll)
+
 	var grid := GridContainer.new()
 	grid.columns = 3
 	grid.add_theme_constant_override("h_separation", 8)
 	grid.add_theme_constant_override("v_separation", 8)
-	left_v.add_child(grid)
+	grid_scroll.add_child(grid)
 
 	for item in GRID_INGREDIENTS:
 		var ing_id: String = item["id"]
@@ -275,12 +315,13 @@ func _build_ui() -> void:
 		nm.add_theme_font_size_override("font_size", 13)
 		nm.text = item["name"]
 		cv.add_child(nm)
+		_card_name_labels[ing_id] = nm
 
 		var sub := Label.new()
 		sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		sub.add_theme_font_size_override("font_size", 11)
 		sub.modulate = Color(0.95, 0.84, 0.48)
-		sub.text = item["price_str"]
+		sub.text = "%dG" % int(item.get("price_g", 50))
 		cv.add_child(sub)
 		_card_qty_labels[ing_id] = sub
 
@@ -310,6 +351,7 @@ func _build_ui() -> void:
 		b_btn.add_theme_font_size_override("font_size", 10)
 		b_btn.pressed.connect(func(): _buy_single_ingredient(ing_id))
 		step_row.add_child(b_btn)
+		_card_buy_buttons.append(b_btn)
 
 	# Water/Liquid & Kneading Sliders + Hook Bait Size selector
 	var liq_row := HBoxContainer.new()
@@ -319,6 +361,7 @@ func _build_ui() -> void:
 	liq_l.custom_minimum_size = Vector2(92, 0)
 	liq_l.add_theme_font_size_override("font_size", 12)
 	liq_row.add_child(liq_l)
+	_liq_lbl = liq_l
 	_liq_slider = HSlider.new()
 	_liq_slider.min_value = 0.15
 	_liq_slider.max_value = 0.88
@@ -335,6 +378,7 @@ func _build_ui() -> void:
 	knd_l.custom_minimum_size = Vector2(92, 0)
 	knd_l.add_theme_font_size_override("font_size", 12)
 	knd_row.add_child(knd_l)
+	_knd_lbl = knd_l
 	_knd_slider = HSlider.new()
 	_knd_slider.min_value = 0.15
 	_knd_slider.max_value = 0.90
@@ -373,6 +417,7 @@ func _build_ui() -> void:
 	dtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	dtitle.add_theme_font_size_override("font_size", 16)
 	dv.add_child(dtitle)
+	_detail_title_lbl = dtitle
 
 	var sep := HSeparator.new()
 	dv.add_child(sep)
@@ -479,14 +524,14 @@ func save_current_recipe_preset() -> void:
 	cfg.set_value("custom", "knead", _knead_level)
 	cfg.set_value("custom", "size", _bait_size)
 	cfg.save(PRESET_SAVE_PATH)
-	_rule_lbl.text = "✓ Resep favorit disimpan ke [★ Resepku]!"
+	_rule_lbl.text = LocalizationManager.t("racik_saved_ok") if LocalizationManager != null else "✓ Resep favorit disimpan ke [★ Resepku]!"
 	_rule_lbl.modulate = Color(1.0, 0.88, 0.36)
 
 
 func _load_custom_saved_preset() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(PRESET_SAVE_PATH) != OK or not cfg.has_section("custom"):
-		_rule_lbl.text = "Belum ada resep tersimpan — atur takaran lalu klik [💾 Simpan]."
+		_rule_lbl.text = LocalizationManager.t("racik_no_saved") if LocalizationManager != null else "Belum ada resep tersimpan — atur takaran lalu klik [💾 Simpan]."
 		_rule_lbl.modulate = Color(1.0, 0.80, 0.34)
 		return
 	apply_recipe_preset({
@@ -495,12 +540,16 @@ func _load_custom_saved_preset() -> void:
 		"knead": float(cfg.get_value("custom", "knead", 0.54)),
 		"size": String(cfg.get_value("custom", "size", "medium")),
 	})
-	_rule_lbl.text = "✓ [★ Resepku] dimuat ke mangkuk racikan!"
+	_rule_lbl.text = LocalizationManager.t("racik_loaded_ok") if LocalizationManager != null else "✓ [★ Resepku] dimuat ke mangkuk racikan!"
 	_rule_lbl.modulate = Color(0.45, 0.98, 0.68)
 
 
 func _sync_size_btn_label() -> void:
 	if _size_btn == null:
+		return
+	if LocalizationManager != null:
+		var skey := "racik_size_" + (_bait_size if _bait_size in ["small", "medium", "large"] else "medium")
+		_size_btn.text = LocalizationManager.t(skey)
 		return
 	if _bait_size == "small":
 		_size_btn.text = "Ukuran Umpan di Kail: Kecil (Sensitif Ikan Rame)"
@@ -526,7 +575,7 @@ func _buy_single_ingredient(ing_id: String) -> void:
 	if RoomManager.current_mode == RoomManager.GameMode.SINGLEPLAYER_PRACTICE:
 		_offline_stock[ing_id] = int(_offline_stock.get(ing_id, 0)) + 2
 		_refresh_ingredient_cards()
-		_rule_lbl.text = "✓ Stok latihan ditambah (+2 unit)."
+		_rule_lbl.text = LocalizationManager.t("racik_practice_stock_ok") if LocalizationManager != null else "✓ Stok latihan ditambah (+2 unit)."
 		_rule_lbl.modulate = Color(0.45, 0.96, 0.65)
 		return
 	InventoryController.buy_ingredient(ing_id, 1)
@@ -584,13 +633,13 @@ func _refresh_ingredient_cards() -> void:
 
 		var sub: Label = _card_qty_labels[ing_id]
 		if is_banned:
-			sub.text = "DILARANG! (%dx)" % qty if qty > 0 else "DILARANG KOLAM"
+			sub.text = (LocalizationManager.t("racik_banned_qty", [qty]) if qty > 0 else LocalizationManager.t("racik_banned_pond")) if LocalizationManager != null else ("DILARANG! (%dx)" % qty if qty > 0 else "DILARANG KOLAM")
 			sub.modulate = Color(1.0, 0.42, 0.42)
 		elif qty > 0:
-			sub.text = "Pakai: %d | Stok: %d" % [qty, owned]
+			sub.text = LocalizationManager.t("racik_use_stock_fmt", [qty, owned]) if LocalizationManager != null else ("Pakai: %d | Stok: %d" % [qty, owned])
 			sub.modulate = Color(1.0, 0.88, 0.36)
 		else:
-			sub.text = "%s (Stok %d)" % [item["price_str"], owned]
+			sub.text = LocalizationManager.t("racik_price_stock_fmt", [int(item.get("price_g", 50)), owned]) if LocalizationManager != null else ("%dG (Stok %d)" % [int(item.get("price_g", 50)), owned])
 			sub.modulate = Color(0.82, 0.88, 0.94)
 
 
@@ -612,28 +661,32 @@ func _evaluate_live_preview() -> void:
 
 func _apply_local_chemistry_fallback(active_ings: Dictionary, total_u: int) -> void:
 	if total_u < 2:
-		_rule_lbl.text = "Pilih minimal 2 takaran bahan untuk dicampur."
+		_rule_lbl.text = LocalizationManager.t("racik_min2_warn") if LocalizationManager != null else "Pilih minimal 2 takaran bahan untuk dicampur."
 		_rule_lbl.modulate = Color(1.0, 0.80, 0.32)
 		return
 	var pelet_u: int = int(active_ings.get("ing_pelet_halus", 0))
 	var binder_u: int = int(active_ings.get("ing_tepung_pengikat", 0))
 	var essen_u: int = int(active_ings.get("ing_essen_lele", 0))
+	var meat_u: int = int(active_ings.get("ing_cacing_kalung", 0))
+	var fish_p_u: int = int(active_ings.get("ing_tuna_deho", 0))
+	var nut_u: int = int(active_ings.get("ing_kacang_mede", 0))
+	var creamy_u: int = int(active_ings.get("ing_roti_santan", 0))
 	var kroto_u: int = int(active_ings.get("ing_kroto_kristal", 0))
 	var jagung_u: int = int(active_ings.get("ing_jagung_manis", 0))
 	var vanili_u: int = int(active_ings.get("ing_vanili_wangi", 0))
-	var grain_u: int = jagung_u + kroto_u
-	var sweet_u: int = jagung_u + vanili_u
-	var base_solid: int = pelet_u + binder_u + grain_u
+	var grain_u: int = jagung_u + kroto_u + nut_u
+	var sweet_u: int = jagung_u + vanili_u + creamy_u
+	var base_solid: int = pelet_u + binder_u + grain_u + meat_u + fish_p_u + creamy_u
 
-	var binder_ratio: float = float(binder_u) / float(total_u)
+	var binder_ratio: float = float(binder_u + creamy_u) / float(total_u)
 	var pellet_ratio: float = float(pelet_u) / float(total_u)
 	var grain_ratio: float = float(grain_u) / float(total_u)
-	var stickiness: float = clampf(0.26 + binder_ratio * 0.85 + _liquid_ratio * 0.32 - grain_ratio * 0.18, 0.12, 0.98)
+	var stickiness: float = clampf(0.26 + binder_ratio * 0.82 + _liquid_ratio * 0.32 - grain_ratio * 0.18, 0.12, 0.98)
 	var firmness: float = clampf(0.32 + _knead_level * 0.42 + binder_ratio * 0.34 - (_liquid_ratio - 0.48) * 0.48, 0.12, 0.96)
 
 	var tex := "soft_dough"
 	var tex_l := "Lembut"
-	if _liquid_ratio < 0.26 or base_solid == 0 or (binder_u == 0 and _liquid_ratio < 0.36):
+	if _liquid_ratio < 0.26 or base_solid == 0 or (binder_u == 0 and creamy_u == 0 and meat_u == 0 and _liquid_ratio < 0.36):
 		tex = "crumbly_bait"
 		tex_l = "Remah Mudah Hancur"
 		firmness = minf(firmness, 0.28)
@@ -652,9 +705,20 @@ func _apply_local_chemistry_fallback(active_ings: Dictionary, total_u: int) -> v
 		tex_l = "Kalis Padat"
 
 	var overdosed: bool = essen_u >= 4 or (base_solid == 0 and essen_u >= 2)
+	var plain_flour: bool = (binder_u == total_u)
 	var aroma_l := "Gurih Standar"
 	if overdosed:
 		aroma_l = "Overdosis Essen (Terlalu Menyengat)"
+	elif plain_flour:
+		aroma_l = "Hambar Tepung Polos"
+	elif nut_u > 0 and meat_u == 0 and essen_u == 0:
+		aroma_l = "Gurih Kacang Mede"
+	elif creamy_u > 0 and sweet_u > 0 and meat_u == 0:
+		aroma_l = "Santan Wangi Lembut"
+	elif meat_u > 0 and sweet_u == 0:
+		aroma_l = "Amis Daging Tajam"
+	elif fish_p_u > 0:
+		aroma_l = "Gurih Deho Wangi"
 	elif (pelet_u > 0 or essen_u > 0) and sweet_u > 0:
 		aroma_l = "Gurih Manis"
 	elif essen_u > 0:
@@ -664,10 +728,11 @@ func _apply_local_chemistry_fallback(active_ings: Dictionary, total_u: int) -> v
 	elif pelet_u > 0:
 		aroma_l = "Hambar Pelet Polos"
 
-	var water_stab: float = clampf(15.0 if tex == "crumbly_bait" else (24.0 + stickiness * 36.0 + firmness * 28.0 - absf(_liquid_ratio - 0.48) * 26.0), 14.0, 92.0)
+	var water_stab: float = clampf(14.0 if tex == "crumbly_bait" else (24.0 + stickiness * 36.0 + firmness * 28.0 - absf(_liquid_ratio - 0.48) * 26.0), 12.0, 92.0)
 	var hook_exp: float = 0.82 if _bait_size == "small" else ((0.44 - stickiness * 0.14) if _bait_size == "large" else (0.66 - maxf(0.0, stickiness - 0.75) * 0.25))
 	hook_exp = clampf(hook_exp, 0.20, 0.90)
-	var rej: float = 0.58 if (overdosed or tex == "crumbly_bait" or base_solid == 0) else (0.08 if active_ings.size() >= 3 else 0.18)
+	var is_poor: bool = overdosed or plain_flour or tex == "crumbly_bait" or base_solid == 0
+	var rej: float = 0.84 if is_poor else (0.06 if active_ings.size() >= 3 else 0.18)
 
 	var ing_ids: Array = active_ings.keys()
 	var banned_arr: Array = RoomManager.active_pond_rules.get("prohibited_ingredients", [])
@@ -679,12 +744,35 @@ func _apply_local_chemistry_fallback(active_ings: Dictionary, total_u: int) -> v
 			_rule_warning = "Bahan '%s' dilarang keras oleh aturan kolam ini!" % String(bid).replace("ing_", "")
 			break
 
+	var target_str := "Lele, Ikan Mas"
+	if meat_u > 0 or essen_u > 0:
+		target_str = "Lele, Bawal"
+	elif nut_u > 0:
+		target_str = "Bawal, Patin"
+	elif creamy_u > 0:
+		target_str = "Patin, Ikan Mas"
+	elif fish_p_u > 0 or kroto_u > 0:
+		target_str = "Mas Babon, Ikan Mas"
+
+	var advice := ""
+	if overdosed:
+		advice = "AWAS OVERDOSIS ESSEN! Ikan akan menolak makan."
+	elif plain_flour:
+		advice = "Tepung polos hambar — ikan tidak mau menyambar!"
+	elif tex == "crumbly_bait":
+		advice = "Adonan terlalu rapuh — mudah buyar sebelum dimakan."
+	elif sweet_u > 0 and meat_u == 0 and essen_u == 0 and fish_p_u == 0:
+		advice = "Kurang disukai: Lele. Cocok untuk Patin & Ikan Mas."
+	elif meat_u > 0 and fish_p_u == 0 and sweet_u == 0:
+		advice = "Kurang disukai: Ikan Mas. Mantap untuk Lele Babon!"
+
 	_last_profile["aroma_label"] = aroma_l
 	_last_profile["texture_class"] = tex
 	_last_profile["texture_label"] = tex_l
 	_last_profile["binding_label"] = "Sangat Kuat" if water_stab >= 66.0 else ("Rapuh" if water_stab < 26.0 else "Baik")
-	_last_profile["attraction_label"] = "Rendah" if overdosed or tex == "crumbly_bait" else ("Tinggi (Spesialis)" if active_ings.size() >= 3 else "Sedang")
-	_last_profile["target_display"] = "Ikan Mas, Babon" if kroto_u > 0 else ("Lele, Bawal" if essen_u > 0 else "Lele, Ikan Mas")
+	_last_profile["attraction_label"] = "Sangat Rendah (Ditolak)" if is_poor else ("Tinggi (Spesialis)" if active_ings.size() >= 3 else "Sedang")
+	_last_profile["target_display"] = target_str
+	_last_profile["recipe_advice"] = advice
 	_last_profile["hook_exposure"] = hook_exp
 	_last_profile["water_stability_sec"] = water_stab
 	_last_profile["rejection_chance"] = rej
@@ -716,18 +804,81 @@ func _on_recipe_tested(res: Dictionary) -> void:
 		)
 
 
+func _apply_racik_localization() -> void:
+	if LocalizationManager == null:
+		return
+	if _help_lbl != null:
+		_help_lbl.text = LocalizationManager.t("racik_help_text")
+	if _back_btn != null:
+		_back_btn.text = LocalizationManager.t("racik_back")
+	if _detail_title_lbl != null:
+		_detail_title_lbl.text = LocalizationManager.t("racik_detail")
+	if _liq_lbl != null:
+		_liq_lbl.text = LocalizationManager.t("racik_water")
+	if _knd_lbl != null:
+		_knd_lbl.text = LocalizationManager.t("racik_knead")
+	if _campur_btn != null:
+		_campur_btn.text = LocalizationManager.t("racik_mix_btn")
+	if _pasang_btn != null and not _pasang_btn.disabled:
+		_pasang_btn.text = LocalizationManager.t("racik_attach_btn")
+	if _custom_preset_btn != null:
+		_custom_preset_btn.text = LocalizationManager.t("racik_my_preset")
+	if _save_preset_btn != null:
+		_save_preset_btn.text = LocalizationManager.t("racik_save_preset")
+	for bb in _card_buy_buttons:
+		if is_instance_valid(bb):
+			bb.text = LocalizationManager.t("racik_buy_btn")
+	for ing in GRID_INGREDIENTS:
+		var iid: String = String(ing["id"])
+		if _card_name_labels.has(iid) and is_instance_valid(_card_name_labels[iid]):
+			(_card_name_labels[iid] as Label).text = LocalizationManager.translate_ingredient_name(iid, String(ing["name"]))
+	for pid_k in _preset_buttons.keys():
+		var pb: Button = _preset_buttons[pid_k]
+		if is_instance_valid(pb):
+			pb.text = LocalizationManager.t("preset_" + String(pid_k))
+	if _size_btn != null:
+		var skey := "racik_size_" + (_bait_size if _bait_size in ["small", "medium", "large"] else "medium")
+		_size_btn.text = LocalizationManager.t(skey)
+	_refresh_ingredient_cards()
+	_update_detail_labels()
+
+
 func _update_detail_labels() -> void:
-	_aroma_lbl.text = "Aroma : %s" % String(_last_profile.get("aroma_label", "Gurih Manis"))
-	_tekstur_lbl.text = "Tekstur : %s" % String(_last_profile.get("texture_label", "Lembut"))
-	_ikat_lbl.text = "Daya Ikat : %s" % String(_last_profile.get("binding_label", "Baik"))
-	_tarik_lbl.text = "Daya Tarik : %s" % String(_last_profile.get("attraction_label", "Tinggi"))
-	_target_lbl.text = "Target Ikan : %s" % String(_last_profile.get("target_display", "Lele, Bawal"))
+	var k_ar := LocalizationManager.t("racik_aroma") if LocalizationManager != null else "Aroma"
+	var k_tx := LocalizationManager.t("racik_texture") if LocalizationManager != null else "Tekstur"
+	var k_ik := LocalizationManager.t("racik_binding") if LocalizationManager != null else "Daya Ikat"
+	var k_tr := LocalizationManager.t("racik_attract") if LocalizationManager != null else "Daya Tarik"
+	var k_tg := LocalizationManager.t("racik_target") if LocalizationManager != null else "Target Ikan"
+	var v_ar := String(_last_profile.get("aroma_label", "Gurih Manis"))
+	var v_tx := String(_last_profile.get("texture_label", "Lembut"))
+	var v_ik := String(_last_profile.get("binding_label", "Baik"))
+	var v_tr := String(_last_profile.get("attraction_label", "Tinggi"))
+	var v_tg := String(_last_profile.get("target_display", "Lele, Bawal"))
+	if LocalizationManager != null:
+		v_ar = LocalizationManager.translate_chemistry(v_ar)
+		v_tx = LocalizationManager.translate_chemistry(v_tx)
+		v_ik = LocalizationManager.translate_chemistry(v_ik)
+		v_tr = LocalizationManager.translate_chemistry(v_tr)
+		if LocalizationManager.has_method("translate_species_list"):
+			v_tg = LocalizationManager.translate_species_list(v_tg)
+	_aroma_lbl.text = "%s : %s" % [k_ar, v_ar]
+	_tekstur_lbl.text = "%s : %s" % [k_tx, v_tx]
+	_ikat_lbl.text = "%s : %s" % [k_ik, v_ik]
+	_tarik_lbl.text = "%s : %s" % [k_tr, v_tr]
+	_target_lbl.text = "%s : %s" % [k_tg, v_tg]
 
 	if _rule_compliant:
-		_rule_lbl.text = "✓ Sah sesuai aturan %s" % String(RoomManager.active_pond_rules.get("venue_name", "Kolam Galatama"))
-		_rule_lbl.modulate = Color(0.36, 0.96, 0.58)
+		var adv := String(_last_profile.get("recipe_advice", ""))
+		if not adv.is_empty():
+			var adv_tr := LocalizationManager.translate_recipe_advice(adv) if (LocalizationManager != null and LocalizationManager.has_method("translate_recipe_advice")) else adv
+			_rule_lbl.text = adv_tr
+			_rule_lbl.modulate = Color(1.0, 0.62, 0.32) if ("AWAS" in adv or "tidak mau" in adv or "rapuh" in adv) else Color(0.55, 0.96, 0.72)
+		else:
+			var vnm := String(RoomManager.active_pond_rules.get("venue_name", "Galatama"))
+			_rule_lbl.text = LocalizationManager.t("racik_valid_pond_fmt", [vnm]) if LocalizationManager != null else ("✓ Sah sesuai aturan %s" % vnm)
+			_rule_lbl.modulate = Color(0.36, 0.96, 0.58)
 	else:
-		_rule_lbl.text = "✕ " + (_rule_warning if not _rule_warning.is_empty() else "Bahan ini dilarang di kolam aktif!")
+		_rule_lbl.text = LocalizationManager.t("racik_banned_warn") if (LocalizationManager != null and LocalizationManager.current_lang != "id") else ("✕ " + (_rule_warning if not _rule_warning.is_empty() else "Bahan ini dilarang di kolam aktif!"))
 		_rule_lbl.modulate = Color(1.0, 0.36, 0.36)
 
 
@@ -740,15 +891,15 @@ func _on_campur_pressed() -> void:
 		if q > 0:
 			var owned: int = int(stock_map.get(k, 0))
 			if owned < q:
-				var friendly: String = String(k).replace("ing_", "").replace("_", " ").capitalize()
-				_rule_lbl.text = "✕ Stok %s kurang (%d/%d) — klik Beli pada kartu bahan!" % [friendly, owned, q]
+				var friendly: String = LocalizationManager.translate_ingredient_name(String(k), String(k).replace("ing_", "").replace("_", " ").capitalize()) if LocalizationManager != null else String(k).replace("ing_", "").replace("_", " ").capitalize()
+				_rule_lbl.text = LocalizationManager.t("racik_stock_short_fmt", [friendly, owned, q]) if LocalizationManager != null else ("✕ Stok %s kurang (%d/%d) — klik Beli pada kartu bahan!" % [friendly, owned, q])
 				_rule_lbl.modulate = Color(1.0, 0.38, 0.36)
 				AudioManager.play_rule_violation()
 				return
 			active_ings[k] = q
 			total_u += q
 	if total_u < 2 or total_u > 8:
-		_rule_lbl.text = "Takaran bahan harus antara 2 s.d. 8 unit!"
+		_rule_lbl.text = LocalizationManager.t("racik_range_warn") if LocalizationManager != null else "Takaran bahan harus antara 2 s.d. 8 unit!"
 		_rule_lbl.modulate = Color(1.0, 0.72, 0.25)
 		AudioManager.play_rule_violation()
 		return
@@ -767,7 +918,7 @@ func _on_campur_pressed() -> void:
 		_mixed_bait_id = "bait_oplosan_offline"
 		if fishing_ctrl != null and fishing_ctrl.has_method("apply_offline_crafted_profile"):
 			fishing_ctrl.apply_offline_crafted_profile(_last_profile, active_ings)
-		_rule_lbl.text = "✓ Adonan tercampur merata (5 porsi)! Klik Pasang Umpan ke Kail."
+		_rule_lbl.text = LocalizationManager.t("racik_practice_mixed_ok") if LocalizationManager != null else "✓ Adonan tercampur merata (5 porsi)! Klik Pasang Umpan ke Kail."
 		_rule_lbl.modulate = Color(0.45, 1.0, 0.65)
 		return
 
@@ -781,7 +932,7 @@ func _on_bait_crafted(c_bait: Dictionary, p_prof: Dictionary) -> void:
 		_last_profile = p_prof
 		_update_detail_labels()
 	_has_mixed_current = true
-	_rule_lbl.text = "✓ Adonan siap (%d porsi)! Klik Pasang Umpan ke Kail." % int(c_bait.get("quantity", 5))
+	_rule_lbl.text = LocalizationManager.t("racik_mixed_ok_fmt", [int(c_bait.get("quantity", 5))]) if LocalizationManager != null else ("✓ Adonan siap (%d porsi)! Klik Pasang Umpan ke Kail." % int(c_bait.get("quantity", 5)))
 	_rule_lbl.modulate = Color(0.42, 1.0, 0.65)
 
 
@@ -796,7 +947,7 @@ func _on_pasang_kail_pressed() -> void:
 	var stage := _get_stage_3d()
 	if stage != null:
 		_pasang_btn.disabled = true
-		_pasang_btn.text = "Memasang Umpan ke Kail..."
+		_pasang_btn.text = LocalizationManager.t("racik_attaching") if LocalizationManager != null else "Memasang Umpan ke Kail..."
 		stage.play_hook_attach_sequence()
 	else:
 		_on_3d_hook_attach_done()
@@ -804,7 +955,7 @@ func _on_pasang_kail_pressed() -> void:
 
 func _on_3d_hook_attach_done() -> void:
 	_pasang_btn.disabled = false
-	_pasang_btn.text = "Pasang Umpan ke Kail ➔"
+	_pasang_btn.text = LocalizationManager.t("racik_attach_btn") if LocalizationManager != null else "Pasang Umpan ke Kail ➔"
 	if fishing_ctrl != null:
 		fishing_ctrl.request_attach_bait(_mixed_bait_id, _bait_size)
 	bait_ready_on_hook.emit(_mixed_bait_id, _bait_size)

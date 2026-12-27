@@ -19,7 +19,8 @@ var _hook_mesh: MeshInstance3D
 var _hook_bait_mesh: MeshInstance3D
 var _hand_left: Node3D
 var _hand_right: Node3D
-
+var _hand_skel_left: Skeleton3D
+var _hand_skel_right: Skeleton3D
 var _dough_mat: StandardMaterial3D
 var _grain_mat: StandardMaterial3D
 
@@ -54,6 +55,12 @@ func _ready() -> void:
 	_hook_bait_mesh = _find_mesh("CloseUpHookBaitMesh")
 	_hand_left = _stage_model.find_child("PrepHandLeft", true, false) as Node3D
 	_hand_right = _stage_model.find_child("PrepHandRight", true, false) as Node3D
+	var rig_l := _stage_model.find_child("PrepHandLeftRig", true, false)
+	var rig_r := _stage_model.find_child("PrepHandRightRig", true, false)
+	if rig_l != null:
+		_hand_skel_left = rig_l.get_node_or_null("Skeleton3D") as Skeleton3D
+	if rig_r != null:
+		_hand_skel_right = rig_r.get_node_or_null("Skeleton3D") as Skeleton3D
 
 	_dough_mat = StandardMaterial3D.new()
 	_dough_mat.albedo_color = Color(0.76, 0.56, 0.26)
@@ -353,23 +360,44 @@ func _process(delta: float) -> void:
 		# [0.35..0.72]: Fingers press & mold bait tightly around hook shank while keeping point exposed
 		# [0.72..1.00]: Hands part slightly so angler clearly inspects exposed hook tip & bait!
 		if _hand_left != null and _hand_right != null and _hook_bait_mesh != null:
+			var pinch_curl := 0.0
 			if p < 0.35:
 				var u: float = p / 0.35
+				pinch_curl = lerpf(0.15, 0.55, u)
 				_hand_left.position = _hand_left_rest + Vector3(-0.04 * (1.0 - u), 0.0, 0.0)
 				_hand_right.position = _hand_right_rest + Vector3(0.05 * (1.0 - u), -0.04 * (1.0 - u), 0.0)
 				_hook_bait_mesh.position = _hook_bait_rest + Vector3(0.03 * (1.0 - u), -0.03 * (1.0 - u), 0.0)
 			elif p < 0.72:
 				var squeeze: float = sin(((p - 0.35) / 0.37) * PI * 2.0) * 0.008
+				pinch_curl = 0.72 + sin(((p - 0.35) / 0.37) * PI * 4.0) * 0.24
 				_hand_left.position = _hand_left_rest + Vector3(squeeze, 0.0, 0.0)
 				_hand_right.position = _hand_right_rest - Vector3(squeeze, 0.0, 0.0)
 				_hook_bait_mesh.position = _hook_bait_rest
 			else:
 				var inspect_u: float = (p - 0.72) / 0.28
+				pinch_curl = lerpf(0.55, 0.08, inspect_u)
 				_hand_left.position = _hand_left_rest + Vector3(-0.035 * inspect_u, -0.015 * inspect_u, 0.0)
 				_hand_right.position = _hand_right_rest + Vector3(0.055 * inspect_u, -0.025 * inspect_u, 0.0)
+			_apply_articulated_finger_curl(pinch_curl)
 		if p >= 1.0:
 			_attach_active = false
 			hook_attach_animation_finished.emit()
+
+
+func _apply_articulated_finger_curl(curl_amount: float) -> void:
+	for pair in [[_hand_skel_left, -1.0], [_hand_skel_right, 1.0]]:
+		var sk: Skeleton3D = pair[0]
+		var sgn: float = float(pair[1])
+		if sk == null:
+			continue
+		var th_idx := sk.find_bone("HandThumb")
+		var ix_idx := sk.find_bone("HandIndex")
+		if th_idx >= 0:
+			var rest_q := sk.get_bone_rest(th_idx).basis.get_rotation_quaternion()
+			sk.set_bone_pose_rotation(th_idx, rest_q * Quaternion.from_euler(Vector3(0.18 * curl_amount, 0.0, -sgn * 0.26 * curl_amount)))
+		if ix_idx >= 0:
+			var rest_i := sk.get_bone_rest(ix_idx).basis.get_rotation_quaternion()
+			sk.set_bone_pose_rotation(ix_idx, rest_i * Quaternion.from_euler(Vector3(-0.24 * curl_amount, 0.0, sgn * 0.16 * curl_amount)))
 
 
 func _build_tableware() -> void:

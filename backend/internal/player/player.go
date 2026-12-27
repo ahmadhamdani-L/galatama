@@ -35,9 +35,10 @@ const (
 )
 
 type Appearance struct {
-	AvatarID      string `json:"avatar_id"`
-	CharacterSkin string `json:"character_skin"`
-	HatCosmetic   string `json:"hat_cosmetic"`
+	AvatarID          string `json:"avatar_id"`
+	CharacterSkin     string `json:"character_skin"`
+	HatCosmetic       string `json:"hat_cosmetic"`
+	StarlightCosmetic string `json:"starlight_cosmetic,omitempty"`
 }
 
 type EquipmentConfig struct {
@@ -84,6 +85,7 @@ type RoomPlayer struct {
 	LastSpotZ         float64         `json:"-"`
 	HasLastSpot       bool            `json:"-"`
 	ScentPlume        float64         `json:"scent_plume,omitempty"`
+	ChumUsedCount     int             `json:"chum_used_count,omitempty"`
 	LastCatchSpecies  string          `json:"last_catch_species,omitempty"`
 	LastCatchWeightKg float64         `json:"last_catch_weight_kg,omitempty"`
 	SessionCatchCount int             `json:"session_catch_count,omitempty"`
@@ -91,6 +93,7 @@ type RoomPlayer struct {
 	LastInputSeq      uint64          `json:"last_input_seq"`
 	JoinedAt          time.Time       `json:"joined_at"`
 	LastMoveAt        time.Time       `json:"-"`
+	LastChumAt        time.Time       `json:"-"`
 	LastEmoteAt       time.Time       `json:"-"`
 	LastChatAt        time.Time       `json:"-"`
 	DisconnectedAt    time.Time       `json:"-"`
@@ -123,6 +126,7 @@ type PublicSnapshot struct {
 	BobberX           float64         `json:"bobber_x,omitempty"`
 	BobberZ           float64         `json:"bobber_z,omitempty"`
 	ScentPlume        float64         `json:"scent_plume,omitempty"`
+	ChumUsedCount     int             `json:"chum_used_count,omitempty"`
 	LastCatchSpecies  string          `json:"last_catch_species,omitempty"`
 	LastCatchWeightKg float64         `json:"last_catch_weight_kg,omitempty"`
 	SessionCatchCount int             `json:"session_catch_count,omitempty"`
@@ -154,6 +158,8 @@ func (p *RoomPlayer) Snapshot() PublicSnapshot {
 		HasActiveBobber:   p.HasActiveBobber,
 		BobberX:           round3(p.BobberX),
 		BobberZ:           round3(p.BobberZ),
+		ScentPlume:        round3(p.ScentPlume),
+		ChumUsedCount:     p.ChumUsedCount,
 		LastCatchSpecies:  p.LastCatchSpecies,
 		LastCatchWeightKg: round3(p.LastCatchWeightKg),
 		SessionCatchCount: p.SessionCatchCount,

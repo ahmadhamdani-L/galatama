@@ -9,6 +9,7 @@ extends Node3D
 const FishVisualControllerScript := preload("res://scripts/fishing/FishVisualController.gd")
 const WaterShader := preload("res://shaders/galatama_water.gdshader")
 const ConcreteShader := preload("res://shaders/weathered_concrete.gdshader")
+const ClothWindShader := preload("res://shaders/cloth_wind.gdshader")
 
 const LapakScene := preload("res://assets/models/lapak_station.glb")
 const UmbrellaScene := preload("res://assets/models/umbrella_lapak.glb")
@@ -58,6 +59,13 @@ var _night_floodlights: Array[OmniLight3D] = []
 var _night_lamp_bulbs: Array[MeshInstance3D] = []
 var _lamp_bulb_mat: StandardMaterial3D
 var _sway_foliage: Array[Node3D] = []
+var _aerator_wheels: Array[Node3D] = []
+var _flag_cloth_mats: Array[ShaderMaterial] = []
+var _venue_staff_anims: Array[AnimationPlayer] = []
+var _venue_variant_root: Node3D = null
+var _active_venue_style: String = ""
+var _main_banner_lbls: Array[Label3D] = []
+var _main_banner_default: String = "GALATAMA LELE\nPIALA KOTA JAKARTA"
 var _wind_strength_mps: float = 1.8
 var _sway_clock: float = 0.0
 var _env_night_cur: float = 0.0
@@ -108,11 +116,25 @@ func register_water_splash(world_pos: Vector3, strength: float = 1.0) -> void:
 
 func update_pond_wind(wind_dir: Vector2, wind_speed_mps: float, turbidity_val: float) -> void:
 	_wind_strength_mps = clampf(wind_speed_mps, 0.3, 5.5)
+	for fmat in _flag_cloth_mats:
+		if fmat != null:
+			fmat.set_shader_parameter("wind_speed", _wind_strength_mps)
 	if water_material == null:
 		return
 	water_material.set_shader_parameter("wind_direction", wind_dir)
 	water_material.set_shader_parameter("wind_speed", _wind_strength_mps)
 	water_material.set_shader_parameter("turbidity", clampf(turbidity_val + 0.30, 0.35, 0.92))
+
+
+func trigger_staff_babon_applause() -> void:
+	for ap in _venue_staff_anims:
+		if is_instance_valid(ap) and ap.has_animation("npc_spectator_clap"):
+			ap.play("npc_spectator_clap", 0.18)
+			get_tree().create_timer(3.2).timeout.connect(func():
+				if is_instance_valid(ap):
+					var back := "npc_warung_sip" if ap.has_meta("is_warung") and ap.has_animation("npc_warung_sip") else "idle_standing"
+					ap.play(back, 0.25)
+			)
 
 
 func apply_pond_atmosphere(conditions: Dictionary, surface_clues: Array) -> void:
@@ -203,6 +225,10 @@ func _process(delta: float) -> void:
 		_env_dusk_cur = lerpf(_env_dusk_cur, _env_dusk_tgt, env_step)
 		_env_rain_cur = lerpf(_env_rain_cur, _env_rain_tgt, env_step)
 		_apply_blended_atmosphere_lighting()
+
+	for aw in _aerator_wheels:
+		if is_instance_valid(aw):
+			aw.rotation.x = fmod(aw.rotation.x + delta * 5.6, TAU)
 
 	_sway_clock += delta * (1.2 + _wind_strength_mps * 0.35)
 	var sway_amp := clampf(0.012 + _wind_strength_mps * 0.006, 0.012, 0.045)
@@ -598,28 +624,20 @@ func _build_bank_shelter_roof(parent: Node3D, z_center: float, tilt_rad: float) 
 
 
 func _populate_indonesian_venue_details() -> void:
-	# 1. Floating Pond Paddlewheel Aerators (Kincir Air Empang) in Far-Deep & Mid Pond Zones + continuous gentle ripples
+	# 1. Floating Pond Paddlewheel Aerators (Kincir Air Empang) with real spinning GLB PaddleWheelL/R + water spray!
 	for aer_pos in [Vector3(-13.5, -0.04, 0.0), Vector3(13.5, -0.04, 0.0)]:
 		var aer := AeratorScene.instantiate() as Node3D
 		aer.position = aer_pos
 		detail_props_root.add_child(aer)
-		for side in [-1,1]:
+		for side_pair in [[-1, "PaddleWheelL"], [1, "PaddleWheelR"]]:
+			var side: int = int(side_pair[0])
+			var wnode := aer.find_child(String(side_pair[1]), true, false) as Node3D
+			if wnode != null:
+				_aerator_wheels.append(wnode)
 			var spray := preload("res://scripts/fishing/WaterSpray.gd").new()
-			spray.position = Vector3(side*0.42,0.15,0.22)
+			spray.position = Vector3(side * 0.42, 0.15, 0.22)
 			aer.add_child(spray)
 			spray.configure(true)
-			var wheel := Node3D.new()
-			aer.add_child(wheel)
-			wheel.position = Vector3(side*0.42,0.18,0)
-			for vane in 6:
-				var blade := MeshInstance3D.new()
-				var mesh := BoxMesh.new()
-				mesh.size = Vector3(0.32,0.09,0.22)
-				blade.mesh = mesh
-				blade.rotation.x = TAU*vane/6
-				blade.position = Vector3(0,0.33,0).rotated(Vector3.RIGHT,blade.rotation.x)
-				wheel.add_child(blade)
-			wheel.create_tween().set_loops().tween_property(wheel,"rotation:x",TAU,1.1).from(0.0)
 		_ripples[_ripple_slot] = Vector4(aer_pos.x, aer_pos.z, 0.2, 0.55)
 		_ripple_slot = (_ripple_slot + 1) % 8
 
@@ -667,6 +685,19 @@ func _populate_indonesian_venue_details() -> void:
 	for flag_pos in [Vector3(6.2, 0.0, 15.4), Vector3(16.5, 0.0, 15.4), Vector3(-6.2, 0.0, -15.4), Vector3(-16.5, 0.0, -15.4)]:
 		var flg := FlagScene.instantiate() as Node3D
 		flg.position = flag_pos
+		var fcloth := flg.find_child("FlagCloth", true, false) as MeshInstance3D
+		if fcloth != null and fcloth.mesh != null:
+			for si in range(fcloth.mesh.get_surface_count()):
+				var bm := fcloth.mesh.surface_get_material(si)
+				var fmat := ShaderMaterial.new()
+				fmat.shader = ClothWindShader
+				fmat.set_shader_parameter("wind_speed", _wind_strength_mps)
+				if bm != null and "Merah" in bm.resource_name:
+					fmat.set_shader_parameter("albedo_tint", Color(0.86, 0.10, 0.10))
+				else:
+					fmat.set_shader_parameter("albedo_tint", Color(0.96, 0.96, 0.96))
+				fcloth.set_surface_override_material(si, fmat)
+				_flag_cloth_mats.append(fmat)
 		detail_props_root.add_child(flg)
 
 	var banner_specs := [
@@ -960,16 +991,8 @@ func _build_stadium_banner(pos: Vector3, yaw: float, sz: Vector2, bg_col: Color,
 	var lbl := Label3D.new()
 	lbl.text = title_text
 	if title_text.begins_with("GALATAMA LELE"):
-		var captions := {
-			"pond_subang": "GALATAMA\nSUBANG JAYA",
-			"pond_bogor_vip": "TELAGA BABON\nBOGOR VIP",
-			"pond_cikole": "PEMANCINGAN\nCIKOLE ASRI",
-			"pond_bekasi": "MASTER MONSTER\nBEKASI",
-		}
-		RoomManager.room_joined.connect(func(_info):
-			lbl.text = captions.get(RoomManager.current_pond_id, title_text)
-		)
-		RoomManager.room_left.connect(func(_reason): lbl.text = title_text)
+		_main_banner_lbls.append(lbl)
+		_main_banner_default = title_text
 	lbl.pixel_size = 0.0083
 	lbl.font_size = fsize
 	lbl.outline_size = 16
@@ -992,12 +1015,37 @@ func _build_stadium_banner(pos: Vector3, yaw: float, sz: Vector2, bg_col: Color,
 
 func _apply_venue(pond: String) -> void:
 	buildings.rebuild(pond)
+	var captions := {
+		"pond_subang": "GALATAMA\nSUBANG JAYA",
+		"pond_bogor_vip": "TELAGA BABON\nBOGOR VIP",
+		"pond_cikole": "PEMANCINGAN\nCIKOLE ASRI",
+		"pond_bekasi": "MASTER MONSTER\nBEKASI",
+	}
+	var next_caption: String = String(captions.get(pond, _main_banner_default))
+	for b_lbl in _main_banner_lbls:
+		if is_instance_valid(b_lbl):
+			b_lbl.text = next_caption
 	var tones := {
 		"pond_subang": Color("#ffca84"), "pond_bogor_vip": Color("#e9f5ff"),
 		"pond_cikole": Color("#d3e5ff"), "pond_bekasi": Color("#ffb9a0"),
 	}
 	sun_light.light_color = tones.get(pond, Color("#fff5e0"))
-	world_environment.environment.fog_density = 0.009 if pond == "pond_cikole" else 0.0014
+	world_environment.environment.fog_density = 0.009 if pond == "pond_cikole" else (0.0035 if pond == "pond_subang" else 0.0014)
+	if water_material != null:
+		match pond:
+			"pond_cikole":
+				water_material.set_shader_parameter("shallow_color", Color(0.14, 0.36, 0.28))
+				water_material.set_shader_parameter("deep_color", Color(0.05, 0.16, 0.14))
+			"pond_bogor_vip":
+				water_material.set_shader_parameter("shallow_color", Color(0.12, 0.34, 0.38))
+				water_material.set_shader_parameter("deep_color", Color(0.03, 0.14, 0.20))
+			"pond_subang":
+				water_material.set_shader_parameter("shallow_color", Color(0.24, 0.34, 0.18))
+				water_material.set_shader_parameter("deep_color", Color(0.09, 0.15, 0.07))
+			_:
+				water_material.set_shader_parameter("shallow_color", Color(0.22, 0.32, 0.16))
+				water_material.set_shader_parameter("deep_color", Color(0.08, 0.14, 0.06))
+	_rebuild_venue_3d_architecture(pond)
 	var texture := sponsor_art.get(pond) as Texture2D
 	for face in sponsor_faces:
 		face.visible = texture != null
@@ -1007,6 +1055,274 @@ func _apply_venue(pond: String) -> void:
 			material.albedo_texture = texture
 			material.roughness = 0.95
 			face.material_override = material
+
+
+func _rebuild_venue_3d_architecture(pond: String) -> void:
+	var style := "urban"
+	if pond == "pond_cikole":
+		style = "cikole_nature"
+	elif pond == "pond_subang":
+		style = "subang_traditional"
+	elif pond == "pond_bogor_vip":
+		style = "vip_resort"
+	if _active_venue_style == style and _venue_variant_root != null:
+		return
+	_active_venue_style = style
+	if _venue_variant_root != null:
+		_venue_variant_root.queue_free()
+	_venue_variant_root = Node3D.new()
+	_venue_variant_root.name = "VenueVariant3D_" + style
+	add_child(_venue_variant_root)
+
+	if style == "cikole_nature" or style == "subang_traditional":
+		# Lush highland mountain silhouette + warm bamboo lantern posts + conifer pine grove (Cikole / Subang)
+		var ridge_mat := StandardMaterial3D.new()
+		ridge_mat.albedo_color = Color(0.12, 0.24, 0.16)
+		ridge_mat.roughness = 0.96
+		for ri in range(7):
+			var hill := MeshInstance3D.new()
+			var cm := CylinderMesh.new()
+			cm.top_radius = 2.0 + float(ri % 3) * 1.4
+			cm.bottom_radius = 18.0 + float(ri % 2) * 6.0
+			cm.height = 14.0 + float((ri * 5) % 9)
+			cm.radial_segments = 8
+			hill.mesh = cm
+			hill.material_override = ridge_mat
+			hill.position = Vector3(-54.0 + float(ri) * 18.0, cm.height * 0.42 - 2.0, 44.0 + float(ri % 2) * 8.0)
+			_venue_variant_root.add_child(hill)
+		var pine_mat := StandardMaterial3D.new()
+		pine_mat.albedo_color = Color(0.10, 0.28, 0.13)
+		pine_mat.roughness = 0.92
+		var lantern_mat := StandardMaterial3D.new()
+		lantern_mat.albedo_color = Color(1.0, 0.82, 0.42)
+		lantern_mat.emission_enabled = true
+		lantern_mat.emission = Color(1.0, 0.72, 0.28)
+		lantern_mat.emission_energy_multiplier = 1.6
+		for pi in range(10):
+			var px := -26.0 + float(pi) * 5.8
+			var pine := MeshInstance3D.new()
+			var pm := CylinderMesh.new()
+			pm.top_radius = 0.15
+			pm.bottom_radius = 1.85
+			pm.height = 7.4
+			pm.radial_segments = 7
+			pine.mesh = pm
+			pine.material_override = pine_mat
+			pine.position = Vector3(px, 3.7, 22.8 + float(pi % 2) * 2.2)
+			_venue_variant_root.add_child(pine)
+			if pi % 2 == 0:
+				var lan := MeshInstance3D.new()
+				var lm := SphereMesh.new()
+				lm.radius = 0.22
+				lm.height = 0.42
+				lan.mesh = lm
+				lan.material_override = lantern_mat
+				lan.position = Vector3(px, 2.75, -17.2)
+				_venue_variant_root.add_child(lan)
+
+		if style == "cikole_nature":
+			# Distinct Cikole Nature Basin: Timber boardwalk rim, mossy river boulders & floating water lily pads!
+			var wood_mat := StandardMaterial3D.new()
+			wood_mat.albedo_color = Color(0.36, 0.23, 0.12)
+			wood_mat.roughness = 0.84
+			for side_z in [-11.88, 11.88]:
+				var deck := MeshInstance3D.new()
+				var db := BoxMesh.new()
+				db.size = Vector3(56.4, 0.09, 0.92)
+				deck.mesh = db
+				deck.material_override = wood_mat
+				deck.position = Vector3(0.0, 0.46, side_z)
+				_venue_variant_root.add_child(deck)
+			var rock_mat := StandardMaterial3D.new()
+			rock_mat.albedo_color = Color(0.28, 0.31, 0.24)
+			rock_mat.roughness = 0.94
+			for rp in [Vector3(-25.8, 0.24, -10.8), Vector3(25.8, 0.26, -10.6), Vector3(-25.4, 0.22, 10.6), Vector3(25.6, 0.28, 10.8)]:
+				var boulder := MeshInstance3D.new()
+				var bs := SphereMesh.new()
+				bs.radius = 0.72
+				bs.height = 0.92
+				bs.radial_segments = 10
+				boulder.mesh = bs
+				boulder.material_override = rock_mat
+				boulder.scale = Vector3(1.25, 0.68, 1.05)
+				boulder.position = rp
+				_venue_variant_root.add_child(boulder)
+			var pad_mat := StandardMaterial3D.new()
+			pad_mat.albedo_color = Color(0.14, 0.42, 0.16)
+			pad_mat.roughness = 0.62
+			var lotus_mat := StandardMaterial3D.new()
+			lotus_mat.albedo_color = Color(0.98, 0.56, 0.72)
+			lotus_mat.roughness = 0.48
+			for lp_pos in [Vector3(-23.5, 0.02, -9.2), Vector3(-22.2, 0.02, -8.5), Vector3(23.2, 0.02, -9.0), Vector3(22.0, 0.02, 8.9), Vector3(-22.8, 0.02, 9.1)]:
+				var pad := MeshInstance3D.new()
+				var pc := CylinderMesh.new()
+				pc.top_radius = 0.44
+				pc.bottom_radius = 0.44
+				pc.height = 0.025
+				pc.radial_segments = 12
+				pad.mesh = pc
+				pad.material_override = pad_mat
+				pad.position = lp_pos
+				_venue_variant_root.add_child(pad)
+				var fl := MeshInstance3D.new()
+				var fs := SphereMesh.new()
+				fs.radius = 0.11
+				fs.height = 0.12
+				fl.mesh = fs
+				fl.material_override = lotus_mat
+				fl.position = lp_pos + Vector3(0.0, 0.06, 0.0)
+				_venue_variant_root.add_child(fl)
+		else:
+			# Distinct Subang Traditional Basin: Red-brick pond coping & floating bamboo Keramba fish pens!
+			var brick_mat := StandardMaterial3D.new()
+			brick_mat.albedo_color = Color(0.54, 0.24, 0.16)
+			brick_mat.roughness = 0.88
+			for side_z in [-11.88, 11.88]:
+				var coping := MeshInstance3D.new()
+				var cb := BoxMesh.new()
+				cb.size = Vector3(56.4, 0.10, 0.78)
+				coping.mesh = cb
+				coping.material_override = brick_mat
+				coping.position = Vector3(0.0, 0.46, side_z)
+				_venue_variant_root.add_child(coping)
+			var bam_mat := StandardMaterial3D.new()
+			bam_mat.albedo_color = Color(0.68, 0.56, 0.28)
+			bam_mat.roughness = 0.72
+			for kx in [-25.2, 25.2]:
+				var keramba := Node3D.new()
+				keramba.position = Vector3(kx, 0.08, 0.0)
+				_venue_variant_root.add_child(keramba)
+				for rail in [[Vector3(0, 0, -1.6), Vector3(2.8, 0.12, 0.12)], [Vector3(0, 0, 1.6), Vector3(2.8, 0.12, 0.12)], [Vector3(-1.4, 0, 0), Vector3(0.12, 0.12, 3.2)], [Vector3(1.4, 0, 0), Vector3(0.12, 0.12, 3.2)]]:
+					var bm_i := MeshInstance3D.new()
+					var bb := BoxMesh.new()
+					bb.size = rail[1]
+					bm_i.mesh = bb
+					bm_i.material_override = bam_mat
+					bm_i.position = rail[0]
+					keramba.add_child(bm_i)
+	elif style == "vip_resort":
+		# VIP Resort Bogor: polished marble rim, gold perimeter pillars & twin glowing turquoise center fountains!
+		var marble_mat := StandardMaterial3D.new()
+		marble_mat.albedo_color = Color(0.88, 0.85, 0.78)
+		marble_mat.roughness = 0.28
+		marble_mat.metallic = 0.12
+		for side_z in [-11.88, 11.88]:
+			var mrim := MeshInstance3D.new()
+			var mb := BoxMesh.new()
+			mb.size = Vector3(56.6, 0.10, 0.95)
+			mrim.mesh = mb
+			mrim.material_override = marble_mat
+			mrim.position = Vector3(0.0, 0.46, side_z)
+			_venue_variant_root.add_child(mrim)
+		var gold_mat := StandardMaterial3D.new()
+		gold_mat.albedo_color = Color(0.88, 0.72, 0.26)
+		gold_mat.metallic = 0.78
+		gold_mat.roughness = 0.26
+		var glow_mat := StandardMaterial3D.new()
+		glow_mat.albedo_color = Color(0.42, 0.94, 0.98)
+		glow_mat.emission_enabled = true
+		glow_mat.emission = Color(0.28, 0.88, 0.96)
+		glow_mat.emission_energy_multiplier = 1.8
+		for vi in range(8):
+			var vx := -24.5 + float(vi) * 7.0
+			for side_z in [-16.6, 16.6]:
+				var col := MeshInstance3D.new()
+				var cyl := CylinderMesh.new()
+				cyl.top_radius = 0.16
+				cyl.bottom_radius = 0.20
+				cyl.height = 3.2
+				col.mesh = cyl
+				col.material_override = gold_mat
+				col.position = Vector3(vx, 1.6, side_z)
+				_venue_variant_root.add_child(col)
+				var orb := MeshInstance3D.new()
+				var sm := SphereMesh.new()
+				sm.radius = 0.22
+				orb.mesh = sm
+				orb.material_override = glow_mat
+				orb.position = Vector3(vx, 3.35, side_z)
+				_venue_variant_root.add_child(orb)
+		# Twin VIP Center Pond Fountains (2-Tier Marble Basin + Underwater LED Ring + Dynamic Arcing Water Jet Particles!)
+		var led_ring_mat := StandardMaterial3D.new()
+		led_ring_mat.albedo_color = Color(0.45, 0.96, 1.0)
+		led_ring_mat.emission_enabled = true
+		led_ring_mat.emission = Color(0.24, 0.90, 0.98)
+		led_ring_mat.emission_energy_multiplier = 2.2
+		var droplet_mesh := SphereMesh.new()
+		droplet_mesh.radius = 0.055
+		droplet_mesh.height = 0.11
+		droplet_mesh.radial_segments = 6
+		droplet_mesh.rings = 4
+		var drop_mat := StandardMaterial3D.new()
+		drop_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		drop_mat.albedo_color = Color(0.86, 0.97, 1.0, 0.78)
+		drop_mat.emission_enabled = true
+		drop_mat.emission = Color(0.35, 0.85, 0.95)
+		drop_mat.emission_energy_multiplier = 0.45
+		droplet_mesh.material = drop_mat
+		for fx in [-12.0, 12.0]:
+			var pedestal := MeshInstance3D.new()
+			var pcyl := CylinderMesh.new()
+			pcyl.top_radius = 0.78
+			pcyl.bottom_radius = 0.94
+			pcyl.height = 0.34
+			pedestal.mesh = pcyl
+			pedestal.material_override = marble_mat
+			pedestal.position = Vector3(fx, 0.08, 0.0)
+			_venue_variant_root.add_child(pedestal)
+
+			var tier2 := MeshInstance3D.new()
+			var t2c := CylinderMesh.new()
+			t2c.top_radius = 0.34
+			t2c.bottom_radius = 0.46
+			t2c.height = 0.42
+			tier2.mesh = t2c
+			tier2.material_override = gold_mat
+			tier2.position = Vector3(fx, 0.38, 0.0)
+			_venue_variant_root.add_child(tier2)
+
+			var led_ring := MeshInstance3D.new()
+			var ltor := TorusMesh.new()
+			ltor.inner_radius = 0.62
+			ltor.outer_radius = 0.72
+			ltor.rings = 20
+			ltor.ring_segments = 8
+			led_ring.mesh = ltor
+			led_ring.material_override = led_ring_mat
+			led_ring.position = Vector3(fx, 0.26, 0.0)
+			_venue_variant_root.add_child(led_ring)
+
+			var spray := CPUParticles3D.new()
+			spray.name = "VIPFountainSpray"
+			spray.position = Vector3(fx, 0.58, 0.0)
+			spray.mesh = droplet_mesh
+			spray.amount = 42
+			spray.lifetime = 1.05
+			spray.preprocess = 0.8
+			spray.direction = Vector3(0.0, 1.0, 0.0)
+			spray.spread = 22.0
+			spray.initial_velocity_min = 3.2
+			spray.initial_velocity_max = 4.4
+			spray.gravity = Vector3(0.0, -7.8, 0.0)
+			spray.scale_amount_min = 0.65
+			spray.scale_amount_max = 1.35
+			spray.emitting = true
+			_venue_variant_root.add_child(spray)
+	else:
+		# Urban Concrete Galatama (Jakarta / Bekasi): stadium truss gantries along far perimeter
+		var steel_mat := StandardMaterial3D.new()
+		steel_mat.albedo_color = Color(0.24, 0.28, 0.34)
+		steel_mat.metallic = 0.55
+		steel_mat.roughness = 0.45
+		for ui in range(4):
+			var ux := -21.0 + float(ui) * 14.0
+			var gantry := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(0.35, 6.2, 0.35)
+			gantry.mesh = bm
+			gantry.material_override = steel_mat
+			gantry.position = Vector3(ux, 3.1, 21.5)
+			_venue_variant_root.add_child(gantry)
 
 
 func _build_motorbike_parking(origin: Vector3) -> void:
@@ -1050,11 +1366,17 @@ func _spawn_decorative_venue_staff(pos: Vector3, yaw: float, role_label: String)
 		caping_mi.visible = true
 
 	var anim := npc.get_node_or_null("AnimationPlayer") as AnimationPlayer
-	if anim != null and anim.has_animation("idle_standing"):
-		var a := anim.get_animation("idle_standing")
-		if a != null:
-			a.loop_mode = Animation.LOOP_LINEAR
-		anim.play("idle_standing")
+	if anim != null:
+		var is_warung := "Warung" in role_label
+		if is_warung:
+			anim.set_meta("is_warung", true)
+		var init_clip := "npc_warung_sip" if (is_warung and anim.has_animation("npc_warung_sip")) else "idle_standing"
+		if anim.has_animation(init_clip):
+			var a := anim.get_animation(init_clip)
+			if a != null:
+				a.loop_mode = Animation.LOOP_LINEAR
+			anim.play(init_clip)
+		_venue_staff_anims.append(anim)
 
 	var tag := Label3D.new()
 	tag.text = role_label

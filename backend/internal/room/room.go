@@ -121,6 +121,7 @@ type Config struct {
 	HallOfFame      *leaderboard.HallOfFame
 	BaitLookup      func(userID, baitID string) inventory.BaitPhysicsProfile
 	Tournament      *TournamentConfig
+	OnValidCatch    func(playerID string, weightKg float64)
 	OnPlayerEvicted func(roomID, playerID string)
 	OnRoomClosed    func(roomID string, peakPlayers int)
 }
@@ -193,6 +194,18 @@ type memberSlot struct {
 	lastCorrected bool
 }
 
+// RuntimeMetrics exposes lock-free per-room simulation health & gameplay telemetry.
+type RuntimeMetrics struct {
+	ActiveEncounters  int64   `json:"active_encounters"`
+	ValidCatches      uint64  `json:"valid_catches"`
+	FoulHooks         uint64  `json:"foul_hooks"`
+	EscapesOrSnaps    uint64  `json:"escapes_or_snaps"`
+	TickDelayAvgMs    float64 `json:"tick_delay_avg_ms"`
+	TickDelayMaxMs    float64 `json:"tick_delay_max_ms"`
+	MaxCmdQueueDepth  int64   `json:"max_cmd_queue_depth"`
+	DroppedCmds       uint64  `json:"dropped_cmds"`
+}
+
 // Room is an isolated single-goroutine authoritative actor managing up to 50 concurrent anglers.
 type Room struct {
 	cfg           Config
@@ -204,6 +217,17 @@ type Room struct {
 	atomicSummary atomic.Value // stores Summary
 	accessPtr     atomic.Value // stores *roomStateAccess (owned by actor loop)
 	onBroadcast   func(bytesSent int, msgsSent int)
+
+	// Lock-free telemetry counters
+	activeEncounters atomic.Int64
+	validCatches     atomic.Uint64
+	foulHooks        atomic.Uint64
+	escapesOrSnaps   atomic.Uint64
+	tickCount        atomic.Uint64
+	tickDelaySumUs   atomic.Uint64
+	tickDelayMaxUs   atomic.Uint64
+	maxQueueDepth    atomic.Int64
+	droppedCmds      atomic.Uint64
 }
 
 func NewRoom(cfg Config, logger *slog.Logger, auditor *security.Auditor, onBroadcast func(bytesSent, msgsSent int)) *Room {
@@ -263,6 +287,24 @@ func (r *Room) PasswordHash() string { return r.cfg.PasswordHash }
 
 func (r *Room) GetSummary() Summary {
 	return r.atomicSummary.Load().(Summary)
+}
+
+func (r *Room) GetRuntimeMetrics() RuntimeMetrics {
+	tc := r.tickCount.Load()
+	avgMs := 0.0
+	if tc > 0 {
+		avgMs = float64(r.tickDelaySumUs.Load()) / float64(tc) / 1000.0
+	}
+	return RuntimeMetrics{
+		ActiveEncounters: r.activeEncounters.Load(),
+		ValidCatches:     r.validCatches.Load(),
+		FoulHooks:        r.foulHooks.Load(),
+		EscapesOrSnaps:   r.escapesOrSnaps.Load(),
+		TickDelayAvgMs:   math.Round(avgMs*1000) / 1000,
+		TickDelayMaxMs:   math.Round((float64(r.tickDelayMaxUs.Load())/1000.0)*1000) / 1000,
+		MaxCmdQueueDepth: r.maxQueueDepth.Load(),
+		DroppedCmds:      r.droppedCmds.Load(),
+	}
 }
 
 func (r *Room) Close() {
@@ -589,22 +631,38 @@ func (r *Room) Run(ctx context.Context) {
 		}
 		if r.cfg.RoomType == TypeTournament && state == StateActive && remainingSec > 0 {
 			remainingSec--
+			participants := peakPlayers
+			if len(members) > participants {
+				participants = len(members)
+			}
+			tier := tournament.ResolvePrizeTier(participants)
 			if remainingSec%5 == 0 || remainingSec <= 10 {
 				broadcast("TOURNAMENT_STATE", map[string]any{
-					"state":         state,
-					"remaining_sec": remainingSec,
+					"state":             state,
+					"remaining_sec":     remainingSec,
+					"participant_count": tier.ParticipantCount,
+					"prize_tier":        tier.Tier,
+					"prize_tier_label":  tier.Label,
 				}, "")
 			}
 			if remainingSec == 0 && !tournamentPaidOut {
 				tournamentPaidOut = true
 				state = StateEnding
-				results := tournament.ComputeResultsAndPrizes(r.tournamentID(), board.Snapshot())
+				snap := board.Snapshot()
+				if len(snap) > participants {
+					participants = len(snap)
+				}
+				finalTier := tournament.ResolvePrizeTier(participants)
+				results := tournament.ComputeResultsAndPrizesForEntrants(r.tournamentID(), snap, participants)
 				r.distributeTournamentPrizes(ctx, results)
 				broadcast("TOURNAMENT_STATE", map[string]any{
-					"state":         state,
-					"remaining_sec": 0,
-					"results":       results,
-					"categories":    board.CategoriesSnapshot(),
+					"state":             state,
+					"remaining_sec":     0,
+					"participant_count": finalTier.ParticipantCount,
+					"prize_tier":        finalTier.Tier,
+					"prize_tier_label":  finalTier.Label,
+					"results":           results,
+					"categories":        board.CategoriesSnapshot(),
 				}, "")
 			}
 			updateSummary()
@@ -650,6 +708,8 @@ func (r *Room) runLoop(
 	acc *roomStateAccess,
 ) {
 	r.accessPtr.Store(acc)
+	tickInterval := time.Second / time.Duration(r.cfg.TickRateHz)
+	lastSimTick := time.Now()
 	for {
 		select {
 		case <-ctx.Done():
@@ -658,7 +718,22 @@ func (r *Room) runLoop(
 			return
 		case fn := <-r.cmdCh:
 			fn()
-		case <-simTicker.C:
+		case nowTick := <-simTicker.C:
+			delay := nowTick.Sub(lastSimTick) - tickInterval
+			lastSimTick = nowTick
+			if delay < 0 {
+				delay = 0
+			}
+			delayUs := uint64(delay.Microseconds())
+			r.tickCount.Add(1)
+			r.tickDelaySumUs.Add(delayUs)
+			for {
+				prevMax := r.tickDelayMaxUs.Load()
+				if delayUs <= prevMax || r.tickDelayMaxUs.CompareAndSwap(prevMax, delayUs) {
+					break
+				}
+			}
+			r.activeEncounters.Store(int64(len(acc.encounters)))
 			onSimTick()
 		case <-fishTicker.C:
 			onFishTick()
@@ -708,8 +783,16 @@ func (r *Room) enqueueAsync(fn func(acc *roomStateAccess)) {
 			fn(acc)
 		}
 	}:
+		qlen := int64(len(r.cmdCh))
+		for {
+			prev := r.maxQueueDepth.Load()
+			if qlen <= prev || r.maxQueueDepth.CompareAndSwap(prev, qlen) {
+				break
+			}
+		}
 	default:
 		// Drop non-critical frame under extreme queue saturation to preserve room stability
+		r.droppedCmds.Add(1)
 	}
 }
 

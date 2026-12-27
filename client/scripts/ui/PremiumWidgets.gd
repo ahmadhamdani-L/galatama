@@ -406,15 +406,53 @@ class IngredientArtIcon extends Control:
 	func _draw() -> void:
 		const IDS := ["ing_pelet_halus", "ing_tepung_pengikat", "ing_essen_lele", "ing_kroto_kristal", "ing_jagung_manis", "ing_vanili_wangi"]
 		var index := IDS.find(ing_id)
-		if index < 0:
-			if "pelet" in ing_id:
-				index = 0
-			elif "essen" in ing_id or "pandan" in ing_id or "tenggiri" in ing_id:
-				index = 2
-			else:
-				index = 0
-		var src := Rect2(index % 3 * 512, floori(index / 3.0) * 512, 512, 512)
-		draw_texture_rect_region(preload("res://assets/racikan.png"), Rect2(Vector2.ZERO, size), src)
+		if index >= 0:
+			var src := Rect2(index % 3 * 512, floori(index / 3.0) * 512, 512, 512)
+			draw_texture_rect_region(preload("res://assets/racikan.png"), Rect2(Vector2.ZERO, size), src)
+			return
+		var c := size * 0.5
+		var r := minf(size.x, size.y) * 0.44
+		draw_circle(c, r, Color(0.11, 0.16, 0.22, 0.92))
+		match ing_id:
+			"ing_cacing_kalung":
+				# Leaf bed + sculpted red worms / chicken liver chunks
+				draw_circle(c + Vector2(0, r * 0.12), r * 0.72, Color(0.16, 0.36, 0.18, 0.90))
+				for wi in range(3):
+					var wy := c.y - r * 0.24 + float(wi) * r * 0.26
+					var pts := PackedVector2Array([
+						Vector2(c.x - r * 0.48, wy),
+						Vector2(c.x - r * 0.14, wy - r * 0.12),
+						Vector2(c.x + r * 0.18, wy + r * 0.11),
+						Vector2(c.x + r * 0.46, wy - r * 0.04),
+					])
+					draw_polyline(pts, Color(0.88, 0.28, 0.24), 4.2, true)
+					draw_polyline(pts, Color(1.0, 0.56, 0.48), 1.6, true)
+			"ing_tuna_deho":
+				# Iconic Indonesian silver Deho tuna tin can with pink tuna flakes
+				var tin := Rect2(c.x - r * 0.56, c.y - r * 0.34, r * 1.12, r * 0.74)
+				draw_rect(tin, Color(0.76, 0.82, 0.88), true)
+				draw_rect(Rect2(tin.position.x, tin.position.y + r * 0.26, tin.size.x, r * 0.28), Color(0.14, 0.36, 0.66), true)
+				draw_circle(Vector2(c.x, c.y - r * 0.30), r * 0.44, Color(0.96, 0.62, 0.56))
+				draw_circle(Vector2(c.x - r * 0.12, c.y - r * 0.34), r * 0.16, Color(1.0, 0.78, 0.72))
+				draw_rect(tin, Color(0.95, 0.98, 1.0, 0.8), false, 1.6)
+			"ing_kacang_mede":
+				# Golden roasted cashews (Kacang Mede)
+				for ci in range(3):
+					var ang := float(ci) * 2.1 - 0.6
+					var cp := c + Vector2(cos(ang), sin(ang)) * r * 0.28
+					draw_arc(cp, r * 0.28, ang - 1.1, ang + 1.3, 14, Color(0.92, 0.70, 0.34), 7.5, true)
+					draw_arc(cp, r * 0.28, ang - 0.9, ang + 1.0, 10, Color(1.0, 0.88, 0.58), 2.5, true)
+			"ing_roti_santan":
+				# White bread slice dipped in creamy coconut milk (Roti Santan)
+				var bread := Rect2(c.x - r * 0.48, c.y - r * 0.46, r * 0.96, r * 0.86)
+				draw_rect(bread, Color(0.78, 0.54, 0.28), true)
+				draw_rect(bread.grow(-3.5), Color(0.98, 0.95, 0.86), true)
+				draw_circle(Vector2(c.x + r * 0.16, c.y + r * 0.22), r * 0.32, Color(0.95, 0.98, 1.0, 0.95))
+				draw_arc(Vector2(c.x + r * 0.16, c.y + r * 0.22), r * 0.32, 0.0, TAU, 16, Color(0.45, 0.82, 0.62), 2.0, true)
+			_:
+				var fallback_idx := 2 if ("essen" in ing_id or "pandan" in ing_id or "tenggiri" in ing_id) else 0
+				var src2 := Rect2(fallback_idx % 3 * 512, floori(fallback_idx / 3.0) * 512, 512, 512)
+				draw_texture_rect_region(preload("res://assets/racikan.png"), Rect2(Vector2.ZERO, size), src2)
 
 
 # ==============================================================================

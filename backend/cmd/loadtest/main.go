@@ -25,19 +25,29 @@ import (
 )
 
 type serverMetricsSnapshot struct {
-	ActiveRooms      int     `json:"active_rooms"`
-	ActivePlayers    int     `json:"active_players"`
-	ConnectedSockets int64   `json:"connected_sockets"`
-	MessagesIn       uint64  `json:"messages_in"`
-	MessagesOut      uint64  `json:"messages_out"`
-	BytesIn          uint64  `json:"bytes_in"`
-	BytesOut         uint64  `json:"bytes_out"`
-	ErrorsOut        uint64  `json:"errors_out"`
-	Goroutines       int     `json:"goroutines"`
-	HeapAllocBytes   uint64  `json:"heap_alloc_bytes"`
-	SysMemoryBytes   uint64  `json:"sys_memory_bytes"`
-	CPUUserMs        int64   `json:"cpu_user_ms"`
-	CPUSysMs         int64   `json:"cpu_sys_ms"`
+	ActiveRooms        int     `json:"active_rooms"`
+	ActivePlayers      int     `json:"active_players"`
+	ActiveEncounters   int64   `json:"active_encounters"`
+	ValidCatchesTotal  uint64  `json:"valid_catches_total"`
+	FoulHooksTotal     uint64  `json:"foul_hooks_total"`
+	EscapesOrSnaps     uint64  `json:"escapes_or_snaps_total"`
+	RoomTickDelayAvgMs float64 `json:"room_tick_delay_avg_ms"`
+	RoomTickDelayMaxMs float64 `json:"room_tick_delay_max_ms"`
+	RoomMaxQueueDepth  int64   `json:"room_max_queue_depth"`
+	RoomDroppedCmds    uint64  `json:"room_dropped_cmds"`
+	ConnectedSockets   int64   `json:"connected_sockets"`
+	MessagesIn         uint64  `json:"messages_in"`
+	MessagesOut        uint64  `json:"messages_out"`
+	BytesIn            uint64  `json:"bytes_in"`
+	BytesOut           uint64  `json:"bytes_out"`
+	ErrorsOut          uint64  `json:"errors_out"`
+	WSDroppedFrames    uint64  `json:"ws_dropped_frames"`
+	WSQueueHighWater   int64   `json:"ws_queue_high_water"`
+	Goroutines         int     `json:"goroutines"`
+	HeapAllocBytes     uint64  `json:"heap_alloc_bytes"`
+	SysMemoryBytes     uint64  `json:"sys_memory_bytes"`
+	CPUUserMs          int64   `json:"cpu_user_ms"`
+	CPUSysMs           int64   `json:"cpu_sys_ms"`
 }
 
 func main() {
@@ -46,6 +56,9 @@ func main() {
 	playersPerRoom := flag.Int("players", 50, "Number of real WebSocket players per room (max 50)")
 	durationSec := flag.Int("duration", 6, "Steady-state simulation duration in seconds")
 	reconnectRatio := flag.Float64("reconnect-ratio", 0.2, "Fraction of players tested for mid-session disconnect & resume_token reconnect")
+	roomType := flag.String("room-type", "public", "Room type: public | tournament")
+	chatEnabled := flag.Bool("chat", true, "Send periodic room chat messages during simulation")
+	invalidProbes := flag.Bool("invalid-probes", true, "Inject malformed/illegal WebSocket frames to verify server resilience")
 	flag.Parse()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -130,7 +143,7 @@ func main() {
 
 	for r := 0; r < *numRooms; r++ {
 		ownerToken := creds[r*(*playersPerRoom)].Token
-		rid, err := createRoom(httpClient, targetHTTP, ownerToken, "pond_subang", "public", *playersPerRoom)
+		rid, err := createRoom(httpClient, targetHTTP, ownerToken, "pond_subang", *roomType, *playersPerRoom)
 		if err != nil {
 			fmt.Printf("FATAL: create room %d failed: %v\n", r, err)
 			os.Exit(1)
@@ -145,6 +158,7 @@ func main() {
 		rttMu              sync.Mutex
 		pingRTTMs          = make([]float64, 0, totalPlayers*8)
 		joinSuccess        atomic.Int64
+		joinFailures       atomic.Int64
 		reconnectAttempted atomic.Int64
 		reconnectSucceeded atomic.Int64
 		castsAccepted      atomic.Int64
@@ -153,10 +167,11 @@ func main() {
 		clientMsgsSent     atomic.Uint64
 	)
 
-	simCtx, simCancel := context.WithTimeout(ctx, time.Duration(*durationSec)*time.Second)
+	simCtx, simCancel := context.WithTimeout(ctx, time.Duration(*durationSec+2)*time.Second)
 	defer simCancel()
 
 	var simWG sync.WaitGroup
+	dialSem := make(chan struct{}, 64) // Bounded handshake ramp to avoid overflowing OS TCP listen backlog on 1,000-client localhost bursts
 	reconnectMod := 0
 	if *reconnectRatio > 0 {
 		reconnectMod = int(math.Max(1, math.Round(1.0 / *reconnectRatio)))
@@ -165,16 +180,20 @@ func main() {
 	for i := 0; i < totalPlayers; i++ {
 		simWG.Add(1)
 		shouldReconnect := reconnectMod > 0 && (i%reconnectMod == 0)
-		go func(pc playerCreds, testReconnect bool) {
+		go func(pc playerCreds, testReconnect, sendChat, sendInvalid bool) {
 			defer simWG.Done()
 			runSimulatedAngler(
 				simCtx,
+				dialSem,
 				targetWS,
 				pc.Token,
 				pc.RoomID,
 				pc.SlotIdx,
 				testReconnect,
+				sendChat,
+				sendInvalid,
 				&joinSuccess,
+				&joinFailures,
 				&reconnectAttempted,
 				&reconnectSucceeded,
 				&castsAccepted,
@@ -187,7 +206,7 @@ func main() {
 					rttMu.Unlock()
 				},
 			)
-		}(creds[i], shouldReconnect)
+		}(creds[i], shouldReconnect, *chatEnabled && (i%10 == 0), *invalidProbes && (i%25 == 0))
 	}
 
 	// Sample peak metrics halfway through steady-state simulation
@@ -205,15 +224,22 @@ func main() {
 	deltaCPUms := (endMetrics.CPUUserMs + endMetrics.CPUSysMs) - (startMetrics.CPUUserMs + startMetrics.CPUSysMs)
 
 	fmt.Printf("\n--- MEASURED RESULTS ---\n")
-	fmt.Printf("Joined Players            : %d / %d (Peak Active Rooms: %d, Peak Active Sockets: %d)\n",
-		joinSuccess.Load(), totalPlayers, midMetrics.ActiveRooms, midMetrics.ConnectedSockets)
+	fmt.Printf("Joined Players            : %d / %d (Join Failures: %d | Peak Active Rooms: %d, Peak Active Sockets: %d)\n",
+		joinSuccess.Load(), totalPlayers, joinFailures.Load(), midMetrics.ActiveRooms, midMetrics.ConnectedSockets)
 	if reconnectAttempted.Load() > 0 {
 		rate := 100.0 * float64(reconnectSucceeded.Load()) / float64(reconnectAttempted.Load())
 		fmt.Printf("Reconnect Recovery        : %d / %d (%.1f%% success)\n",
 			reconnectSucceeded.Load(), reconnectAttempted.Load(), rate)
 	}
-	fmt.Printf("Realtime Fishing Activity : %d Casts Accepted | %d Fish Fought & Landed\n",
-		castsAccepted.Load(), catchesLanded.Load())
+	fmt.Printf("Realtime Fishing Activity : %d Casts Accepted | %d Valid Catches | %d Foul Hooks | %d Escapes/Snaps\n",
+		castsAccepted.Load(),
+		endMetrics.ValidCatchesTotal-startMetrics.ValidCatchesTotal,
+		endMetrics.FoulHooksTotal-startMetrics.FoulHooksTotal,
+		endMetrics.EscapesOrSnaps-startMetrics.EscapesOrSnaps)
+	fmt.Printf("Server Tick & Queue Health: TickDelay avg=%.3fms max=%.3fms | RoomMaxQueue=%d (dropped=%d) | WSMaxQueue=%d (dropped=%d)\n",
+		endMetrics.RoomTickDelayAvgMs, endMetrics.RoomTickDelayMaxMs,
+		endMetrics.RoomMaxQueueDepth, endMetrics.RoomDroppedCmds-startMetrics.RoomDroppedCmds,
+		endMetrics.WSQueueHighWater, endMetrics.WSDroppedFrames-startMetrics.WSDroppedFrames)
 	printPercentiles("HTTP Auth/DB Latency (ms) ", authLatenciesMs)
 	printPercentiles("WebSocket PING RTT (ms)   ", pingRTTMs)
 	fmt.Printf("Server Throughput In      : %.1f msg/s | %.2f KB/s total (%.2f KB/s per player)\n",
@@ -229,15 +255,19 @@ func main() {
 
 func runSimulatedAngler(
 	ctx context.Context,
+	dialSem chan struct{},
 	wsURL, token, roomID string,
 	slotIdx int,
-	testReconnect bool,
-	joinSuccess, reconnectAttempted, reconnectSucceeded, castsAccepted, catchesLanded *atomic.Int64,
+	testReconnect, sendChat, sendInvalid bool,
+	joinSuccess, joinFailures, reconnectAttempted, reconnectSucceeded, castsAccepted, catchesLanded *atomic.Int64,
 	msgsSent, msgsRecv *atomic.Uint64,
 	recordRTT func(float64),
 ) {
+	dialSem <- struct{}{}
 	conn, resumeToken, spawnX, spawnZ, ok := connectAndJoin(wsURL, token, roomID, "", msgsSent, msgsRecv)
+	<-dialSem
 	if !ok {
+		joinFailures.Add(1)
 		return
 	}
 	joinSuccess.Add(1)
@@ -317,6 +347,16 @@ func runSimulatedAngler(
 			"dir_z":    1.0,
 			"distance": 8.0,
 		}, msgsSent)
+	}
+	if sendChat {
+		_ = sendWS(conn, websocket.MsgChatMessage, 4, map[string]any{
+			"channel": "room",
+			"message": fmt.Sprintf("Salam strike dari lapak %d!", stationID),
+		}, msgsSent)
+	}
+	if sendInvalid {
+		// Deliberate illegal event probe to verify server rejects safely without destabilizing room
+		_ = sendWS(conn, "ILLEGAL_CHEAT_EVENT", 5, map[string]any{"weight_kg": 99.9}, msgsSent)
 	}
 
 	moveTicker := time.NewTicker(83 * time.Millisecond) // ~12 Hz controlled movement updates

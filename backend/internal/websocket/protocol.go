@@ -25,6 +25,7 @@ const (
 	MsgPlayerRotate   = "PLAYER_ROTATE"
 	MsgEquipState     = "EQUIP_STATE"
 	MsgAttachBait     = "ATTACH_BAIT"
+	MsgChumRequest    = "CHUM_REQUEST"
 	MsgPlayerEmote    = "PLAYER_EMOTE"
 	MsgCastRequest    = "CAST_REQUEST"
 	MsgCastCancel     = "CAST_CANCEL"
@@ -47,6 +48,7 @@ const (
 	MsgStationUpdated    = "STATION_UPDATED"
 	MsgPlayerEmoted      = "PLAYER_EMOTED"
 	MsgBaitAttached      = "BAIT_ATTACHED"
+	MsgChumAccepted      = "CHUM_ACCEPTED"
 	MsgCastAccepted      = "CAST_ACCEPTED"
 	MsgFeedingCue        = "FEEDING_CUE"
 	MsgBiteEvent         = "BITE_EVENT"
@@ -75,6 +77,7 @@ var allowedClientMessages = map[string]bool{
 	MsgPlayerRotate:   true,
 	MsgEquipState:     true,
 	MsgAttachBait:     true,
+	MsgChumRequest:    true,
 	MsgPlayerEmote:    true,
 	MsgCastRequest:    true,
 	MsgCastCancel:     true,
@@ -129,7 +132,7 @@ type JoinRoomPayload struct {
 }
 
 type StationActionPayload struct {
-	Action    string `json:"action"` // "sit" | "stand" | "draw" | "set_time"
+	Action    string `json:"action"` // "sit" | "stand" | "draw" | "set_time" | "rotate_lapaks"
 	StationID int    `json:"station_id"`
 	TimeOfDay string `json:"time_of_day,omitempty"` // "day" | "dusk" | "night"
 }
@@ -149,13 +152,22 @@ type PlayerRotatePayload struct {
 }
 
 type EquipStatePayload struct {
-	RodEquipped bool   `json:"rod_equipped"`
-	RodID       string `json:"rod_id,omitempty"`
+	RodEquipped       bool   `json:"rod_equipped"`
+	RodID             string `json:"rod_id,omitempty"`
+	CharacterSkin     string `json:"character_skin,omitempty"`
+	HatCosmetic       string `json:"hat_cosmetic,omitempty"`
+	StarlightCosmetic string `json:"starlight_cosmetic,omitempty"`
 }
 
 type AttachBaitPayload struct {
 	BaitID   string `json:"bait_id"`
 	BaitSize string `json:"bait_size,omitempty"` // "small" | "medium" | "large"
+}
+
+type ChumRequestPayload struct {
+	Power float64 `json:"power"`
+	DirX  float64 `json:"dir_x"`
+	DirZ  float64 `json:"dir_z"`
 }
 
 type PlayerEmotePayload struct {
@@ -181,6 +193,7 @@ type ReelActionPayload struct {
 	EncounterID string  `json:"encounter_id"`
 	ReelRate    float64 `json:"reel_rate"`
 	RodAngle    float64 `json:"rod_angle"`
+	RodSteer    float64 `json:"rod_steer,omitempty"` // -1.0 (left) .. +1.0 (right) counter-steer
 }
 
 type DragUpdatePayload struct {

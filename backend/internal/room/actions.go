@@ -479,6 +479,68 @@ func (r *Room) HandleStationAction(playerID, reqID, action string, stationID int
 	})
 }
 
+// HandleRotateLapaks performs authentic Galatama mid-tournament lapak rotation, fairly shuffling all seated anglers to fresh stations.
+func (r *Room) HandleRotateLapaks(requesterID, reqID string) {
+	r.enqueueAsync(func(acc *roomStateAccess) {
+		slot, ok := acc.members[requesterID]
+		if !ok || !slot.data.Connected {
+			return
+		}
+		if r.cfg.OwnerPlayerID != "" && requesterID != r.cfg.OwnerPlayerID && r.cfg.RoomType == TypePrivate {
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_FORBIDDEN",
+				"message": "hanya pemilik kolam yang dapat mengocok ulang seluruh lapak",
+			})
+			return
+		}
+		seated := make([]*memberSlot, 0, len(acc.members))
+		for _, m := range acc.members {
+			if m.data.StationID > 0 {
+				seated = append(seated, m)
+			}
+		}
+		if len(seated) == 0 {
+			return
+		}
+		// Clear old occupancy and active lines cleanly
+		for s := 1; s <= player.MaxStationsPerPond; s++ {
+			acc.stations[s] = ""
+		}
+		pool := make([]int, player.MaxStationsPerPond)
+		for i := 0; i < player.MaxStationsPerPond; i++ {
+			pool[i] = i + 1
+		}
+		acc.rng.Shuffle(len(pool), func(i, j int) { pool[i], pool[j] = pool[j], pool[i] })
+
+		for idx, m := range seated {
+			if enc, active := acc.encounters[m.data.PlayerID]; active {
+				delete(acc.encounters, m.data.PlayerID)
+				m.data.HasActiveBobber = false
+				enc.ResultState = "no_bite"
+				r.persistFailedAttempt(enc)
+			}
+			newStation := pool[idx]
+			stTf, _ := player.StationTransform(newStation)
+			acc.stations[newStation] = m.data.PlayerID
+			m.data.StationID = newStation
+			m.data.Transform = stTf
+			m.data.AnimState = player.AnimSit
+			m.data.FishingState = player.FishingSeated
+			m.data.LastMoveAt = time.Now()
+			acc.broadcast("STATION_UPDATED", map[string]any{
+				"player_id":      m.data.PlayerID,
+				"station_id":     newStation,
+				"action":         "rotate",
+				"drawn_randomly": true,
+				"x":              stTf.X,
+				"y":              stTf.Y,
+				"z":              stTf.Z,
+				"yaw":            stTf.Yaw,
+			}, "")
+		}
+	})
+}
+
 // HandleSetTimeOfDay switches or cycles the pond's time-of-day ("day", "dusk", "night") and broadcasts POND_ATMOSPHERE.
 func (r *Room) HandleSetTimeOfDay(playerID, reqID, requested string) {
 	r.enqueueAsync(func(acc *roomStateAccess) {
@@ -518,12 +580,67 @@ func (r *Room) HandleSetTimeOfDay(playerID, reqID, requested string) {
 	})
 }
 
+var allowedSkins = map[string]bool{
+	"angler_jacket_blue":    true,
+	"angler_batik_gold":     true,
+	"angler_emerald_subang": true,
+	"angler_navy_pro":       true,
+	"jersey_merah_putih":    true,
+	"hoodie_malam_neon":     true,
+	"kemeja_jawara_sunda":   true,
+}
+
+var allowedHats = map[string]bool{
+	"cap_galatama":  true,
+	"caping_sunda":  true,
+	"bucket_empang": true,
+	"kacamata_pro":  true,
+	"peci_jawara":   true,
+}
+
+var allowedStarlights = map[string]bool{
+	"starlight_green": true,
+	"starlight_cyan":  true,
+	"starlight_gold":  true,
+}
+
 // HandleEquipState toggles equipped rod appearance and synchronizes it to room peers.
 func (r *Room) HandleEquipState(playerID string, rodEquipped bool, rodID string) {
+	r.HandleEquipStateFull(playerID, rodEquipped, rodID, "", "")
+}
+
+// HandleEquipStateFull synchronizes rod equip toggle and whitelisted jersey/hat/starlight cosmetic updates to all room peers.
+func (r *Room) HandleEquipStateFull(playerID string, rodEquipped bool, rodID, skinID, hatID string) {
+	r.HandleEquipStateWithStarlight(playerID, rodEquipped, rodID, skinID, hatID, "")
+}
+
+func (r *Room) HandleEquipStateWithStarlight(playerID string, rodEquipped bool, rodID, skinID, hatID, starlightID string) {
 	r.enqueueAsync(func(acc *roomStateAccess) {
 		slot, ok := acc.members[playerID]
 		if !ok || !slot.data.Connected {
 			return
+		}
+		appearanceChanged := false
+		if skinID != "" && allowedSkins[skinID] && slot.data.Appearance.CharacterSkin != skinID {
+			slot.data.Appearance.CharacterSkin = skinID
+			appearanceChanged = true
+		}
+		if hatID != "" && allowedHats[hatID] && slot.data.Appearance.HatCosmetic != hatID {
+			slot.data.Appearance.HatCosmetic = hatID
+			appearanceChanged = true
+		}
+		if starlightID != "" && allowedStarlights[starlightID] && slot.data.Appearance.StarlightCosmetic != starlightID {
+			slot.data.Appearance.StarlightCosmetic = starlightID
+			appearanceChanged = true
+		}
+		if appearanceChanged {
+			acc.broadcast("PLAYER_JOINED", map[string]any{
+				"player":          slot.data.Snapshot(),
+				"profile_updated": true,
+			}, "")
+			if rodID == "" {
+				return
+			}
 		}
 		slot.data.RodEquipped = rodEquipped
 		if rodID != "" {

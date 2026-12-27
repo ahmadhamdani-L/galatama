@@ -905,6 +905,85 @@ def _author_humanoid_animations(arm_obj):
     _key_pose(arm_obj, 20, p_cc1)
     _push_action_to_nla(arm_obj, "catch_celebration", 20)
 
+    # 18-23. 6 Dedicated Skeletal Emote Clips (wave, cheer, sigh, trophy, laugh, thumbs)
+    _new_action(arm_obj, "emote_wave")
+    w1 = {"Spine": (-2, 0, -4), "Head": (-4, 0, 8), "UpperArm.L": (122, 0, -28), "ForeArm.L": (54, 0, -22), "Hand.L": (0, 0, -18)}
+    w2 = {"Spine": (-2, 0, 2), "Head": (-2, 0, 4), "UpperArm.L": (126, 0, -14), "ForeArm.L": (34, 0, 16), "Hand.L": (0, 0, 22)}
+    _key_pose(arm_obj, 1, w1)
+    _key_pose(arm_obj, 8, w2)
+    _key_pose(arm_obj, 16, w1)
+    _key_pose(arm_obj, 24, w2)
+    _push_action_to_nla(arm_obj, "emote_wave", 24)
+
+    _new_action(arm_obj, "emote_cheer")
+    _key_pose(arm_obj, 1, p_cc1)
+    _key_pose(arm_obj, 9, p_cc2, (0, 0, 0.05))
+    _key_pose(arm_obj, 18, p_cc1)
+    _push_action_to_nla(arm_obj, "emote_cheer", 18)
+
+    _new_action(arm_obj, "emote_sigh")
+    sg1 = {"Spine": (10, 0, 0), "Chest": (8, 0, 0), "Head": (18, 0, -8), "UpperArm.L": (34, 0, -18), "ForeArm.L": (64, 0, -12), "UpperArm.R": (22, 0, 10), "ForeArm.R": (28, 0, 6)}
+    sg2 = {"Spine": (14, 0, 0), "Chest": (10, 0, 0), "Head": (22, 0, 10), "UpperArm.L": (28, 0, -12), "ForeArm.L": (42, 0, -8), "UpperArm.R": (16, 0, 8), "ForeArm.R": (20, 0, 4)}
+    _key_pose(arm_obj, 1, sg1)
+    _key_pose(arm_obj, 14, sg2)
+    _key_pose(arm_obj, 26, sg1)
+    _push_action_to_nla(arm_obj, "emote_sigh", 26)
+
+    _new_action(arm_obj, "emote_trophy")
+    tr1 = {"Spine": (-8, 0, 0), "Chest": (-10, 0, 0), "Head": (-10, 0, 0), "UpperArm.R": (148, 0, 16), "ForeArm.R": (18, 0, 10), "UpperArm.L": (148, 0, -16), "ForeArm.L": (18, 0, -10)}
+    tr2 = {"Spine": (-6, 0, 4), "Chest": (-8, 0, 4), "Head": (-8, 0, -4), "UpperArm.R": (154, 0, 12), "ForeArm.R": (14, 0, 8), "UpperArm.L": (154, 0, -12), "ForeArm.L": (14, 0, -8)}
+    _key_pose(arm_obj, 1, tr1)
+    _key_pose(arm_obj, 12, tr2, (0, 0, 0.03))
+    _key_pose(arm_obj, 24, tr1)
+    _push_action_to_nla(arm_obj, "emote_trophy", 24)
+
+    _new_action(arm_obj, "emote_laugh")
+    lg1 = {"Spine": (-8, 0, 0), "Chest": (-10, 0, 0), "Head": (-14, 0, 6), "UpperArm.L": (42, 0, -18), "ForeArm.L": (78, 0, -24), "UpperArm.R": (36, 0, 16), "ForeArm.R": (72, 0, 22)}
+    lg2 = {"Spine": (4, 0, 0), "Chest": (6, 0, 0), "Head": (-4, 0, -6), "UpperArm.L": (48, 0, -14), "ForeArm.L": (86, 0, -20), "UpperArm.R": (42, 0, 14), "ForeArm.R": (80, 0, 18)}
+    _key_pose(arm_obj, 1, lg1)
+    _key_pose(arm_obj, 6, lg2)
+    _key_pose(arm_obj, 12, lg1)
+    _key_pose(arm_obj, 18, lg2)
+    _push_action_to_nla(arm_obj, "emote_laugh", 18)
+
+    _new_action(arm_obj, "emote_thumbs")
+    th1 = {"Spine": (-2, 0, -6), "Head": (-2, 0, 6), "UpperArm.L": (72, 0, -12), "ForeArm.L": (64, 0, 10), "Hand.L": (-14, 0, 0)}
+    th2 = {"Spine": (-4, 0, -4), "Head": (4, 0, 4), "UpperArm.L": (82, 0, -8), "ForeArm.L": (56, 0, 8), "Hand.L": (-20, 0, 0)}
+    _key_pose(arm_obj, 1, th1)
+    _key_pose(arm_obj, 10, th2)
+    _key_pose(arm_obj, 20, th1)
+    _push_action_to_nla(arm_obj, "emote_thumbs", 20)
+
+    # 24. judge_inspect_weigh (Panitia Judge leaning in to inspect hook location & nodding official weight)
+    _new_action(arm_obj, "judge_inspect_weigh")
+    jg1 = {"Spine": (10, 0, 8), "Chest": (10, 0, 6), "Head": (12, 0, -4), "UpperArm.R": (66, 0, -14), "ForeArm.R": (54, 0, 10), "UpperArm.L": (46, 0, -20), "ForeArm.L": (76, 0, -16)}
+    jg2 = {"Spine": (14, 0, 12), "Chest": (12, 0, 8), "Head": (18, 0, -8), "UpperArm.R": (78, 0, -22), "ForeArm.R": (36, 0, 14), "UpperArm.L": (48, 0, -18), "ForeArm.L": (82, 0, -14)}
+    jg3 = {"Spine": (4, 0, 2), "Chest": (2, 0, 0), "Head": (-4, 0, 0), "UpperArm.R": (56, 0, -6), "ForeArm.R": (74, 0, 18), "UpperArm.L": (50, 0, -16), "ForeArm.L": (84, 0, -12)}
+    _key_pose(arm_obj, 1, jg1)
+    _key_pose(arm_obj, 14, jg2)
+    _key_pose(arm_obj, 26, jg3)
+    _key_pose(arm_obj, 38, jg1)
+    _push_action_to_nla(arm_obj, "judge_inspect_weigh", 38)
+
+    # 25-26. Living Venue NPC Clips (Warung Kopi sipping & Spectator clapping on Babon catch)
+    _new_action(arm_obj, "npc_warung_sip")
+    sp1 = {"Spine": (2, 0, 0), "Head": (4, 0, 6), "UpperArm.R": (44, 0, 12), "ForeArm.R": (74, 0, 18), "UpperArm.L": (18, 0, -10), "ForeArm.L": (34, 0, -6)}
+    sp2 = {"Spine": (-2, 0, 0), "Head": (-8, 0, 2), "UpperArm.R": (78, 0, -8), "ForeArm.R": (102, 0, 22), "UpperArm.L": (18, 0, -10), "ForeArm.L": (34, 0, -6)}
+    _key_pose(arm_obj, 1, sp1)
+    _key_pose(arm_obj, 18, sp2)
+    _key_pose(arm_obj, 30, sp2)
+    _key_pose(arm_obj, 46, sp1)
+    _push_action_to_nla(arm_obj, "npc_warung_sip", 46)
+
+    _new_action(arm_obj, "npc_spectator_clap")
+    cl1 = {"Spine": (-3, 0, 0), "Head": (-4, 0, 4), "UpperArm.R": (62, 0, -24), "ForeArm.R": (78, 0, 32), "UpperArm.L": (62, 0, 24), "ForeArm.L": (78, 0, -32)}
+    cl2 = {"Spine": (-1, 0, 0), "Head": (-2, 0, -4), "UpperArm.R": (56, 0, -8), "ForeArm.R": (66, 0, 14), "UpperArm.L": (56, 0, 8), "ForeArm.L": (66, 0, -14)}
+    _key_pose(arm_obj, 1, cl1)
+    _key_pose(arm_obj, 6, cl2)
+    _key_pose(arm_obj, 12, cl1)
+    _key_pose(arm_obj, 18, cl2)
+    _push_action_to_nla(arm_obj, "npc_spectator_clap", 18)
+
 
 # ==============================================================================
 # 2. FLEXIBLE 5-BONE SPINNING ROD + ANIMATED MECHANICAL REEL (CRANK, ROTOR, SPOOL) + CERAMIC GUIDES
@@ -951,6 +1030,12 @@ def build_fishing_rod_spinning():
     rotor.tail = Vector((0.0, -0.078, -0.070))
     rotor.parent = eb["RodBase"]
 
+    # Dedicated hinged Bail Wire bone (flips open during cast, snaps shut on retrieve!)
+    bail = eb.new("ReelBail")
+    bail.head = Vector((0.0, -0.090, -0.069))
+    bail.tail = Vector((0.0, -0.098, -0.032))
+    bail.parent = eb["ReelRotor"]
+
     spool = eb.new("ReelSpool")
     spool.head = Vector((0.0, -0.044, -0.072))
     spool.tail = Vector((0.0, -0.106, -0.068))
@@ -991,7 +1076,7 @@ def build_fishing_rod_spinning():
         (0.034,  -0.090, -0.069),
     ]
     for bi in range(len(bail_pts) - 1):
-        rec("ReelRotor", add_part_Limb(bm, bail_pts[bi], bail_pts[bi + 1], 0.0024, 0.0024, segments=8, mat_idx=3))
+        rec("ReelBail", add_part_Limb(bm, bail_pts[bi], bail_pts[bi + 1], 0.0024, 0.0024, segments=8, mat_idx=3))
 
     # Individually Animated Ported Spool + Braided Line Core + Chrome Lip + Front Drag Knob (on ReelSpool)
     rec("ReelSpool", add_part_Limb(bm, (0, -0.038, -0.072), (0, -0.048, -0.0715), 0.029, 0.028, segments=18, mat_idx=2))
@@ -1302,7 +1387,7 @@ def build_indonesian_venue_props():
     finalize_mesh("TorenAirTower", bm, [m_st, m_or])
     export_glb("toren_air.glb")
 
-    # 5F. Floating Pond Paddlewheel Aerator (Kincir Air Empang)
+    # 5F. Floating Pond Paddlewheel Aerator (Kincir Air Empang) with independently spinning L/R PaddleWheels!
     reset_scene()
     m_flt = make_mat("Mat_FloatBlue", (0.10, 0.38, 0.72), roughness=0.48)
     m_whl = make_mat("Mat_PaddleYellow", (0.94, 0.78, 0.12), roughness=0.50)
@@ -1312,9 +1397,19 @@ def build_indonesian_venue_props():
         add_part_Limb(bm, (fx, -0.85, 0.06), (fx, 0.85, 0.06), 0.12, 0.12, segments=10, mat_idx=0)
     add_part_box(bm, (0, 0, 0.16), (1.45, 0.14, 0.06), mat_idx=0)
     add_part_sphere(bm, (0, 0, 0.30), (0.24, 0.32, 0.22), segments=12, ring_count=8, mat_idx=2)
-    for wx in (-0.42, 0.42):
-        add_part_Limb(bm, (wx - 0.14, 0, 0.18), (wx + 0.14, 0, 0.18), 0.32, 0.32, segments=12, mat_idx=1)
-    finalize_mesh("AeratorKincir", bm, [m_flt, m_whl, m_mtr])
+    finalize_mesh("AeratorFrame", bm, [m_flt, m_whl, m_mtr])
+
+    # Twin 6-blade PaddleWheel objects pivoted at axle height (z=0.18) so Godot spins them smoothly!
+    for wname, wx in (("PaddleWheelL", -0.42), ("PaddleWheelR", 0.42)):
+        bm_w = bmesh.new()
+        add_part_Limb(bm_w, (-0.15, 0, 0), (0.15, 0, 0), 0.14, 0.14, segments=12, mat_idx=1)
+        for bi in range(6):
+            ang = (bi / 6.0) * math.tau
+            by = math.cos(ang) * 0.24
+            bz = math.sin(ang) * 0.24
+            add_part_box(bm_w, (0.0, by, bz), (0.28, 0.16, 0.028), rot_euler=(ang, 0.0, 0.0), mat_idx=1)
+        wobj = finalize_mesh(wname, bm_w, [m_flt, m_whl, m_mtr])
+        wobj.location = (wx, 0.0, 0.18)
     export_glb("aerator_kincir.glb")
 
     # 5G. Trackside Galatama Tournament Spanduk Banner
@@ -2318,7 +2413,52 @@ def build_bait_prep_and_venue_extras():
         bm_extra.to_mesh(hand.data)
         bm_extra.free()
 
-    export_glb("bait_prep_station.glb")
+        # 3) Lightweight 3-bone articulated finger rig (HandPalm -> HandThumb & HandIndex) for realistic dough kneading & hook pinching!
+        h_arm_data = bpy.data.armatures.new(hname + "Armature")
+        h_arm_obj = bpy.data.objects.new(hname + "Rig", h_arm_data)
+        bpy.context.collection.objects.link(h_arm_obj)
+        bpy.context.view_layer.objects.active = h_arm_obj
+        bpy.ops.object.mode_set(mode="EDIT")
+        heb = h_arm_data.edit_bones
+        b_palm = heb.new("HandPalm")
+        b_palm.head = wrist
+        b_palm.tail = palm
+        b_thumb = heb.new("HandThumb")
+        b_thumb.head = th0
+        b_thumb.tail = th2
+        b_thumb.parent = b_palm
+        idx_kn = palm + Vector((-sgn * 0.023, 0.029, 0.020))
+        idx_tip = (hc + Vector((-0.006, 0.010, 0.050))) if sgn < 0 else (hc + Vector((0.021, 0.011, 0.008)))
+        b_index = heb.new("HandIndex")
+        b_index.head = idx_kn
+        b_index.tail = idx_tip
+        b_index.parent = b_palm
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+        vg_palm = hand.vertex_groups.new(name="HandPalm")
+        vg_thumb = hand.vertex_groups.new(name="HandThumb")
+        vg_index = hand.vertex_groups.new(name="HandIndex")
+        for v in hand.data.vertices:
+            co = v.co
+            d_th = (co - th2).length
+            d_ix = (co - idx_tip).length
+            if d_th < 0.042 and d_th <= d_ix:
+                w = max(0.25, 1.0 - d_th / 0.045)
+                vg_thumb.add([v.index], w, "REPLACE")
+                if w < 1.0:
+                    vg_palm.add([v.index], 1.0 - w, "REPLACE")
+            elif d_ix < 0.044:
+                w = max(0.25, 1.0 - d_ix / 0.048)
+                vg_index.add([v.index], w, "REPLACE")
+                if w < 1.0:
+                    vg_palm.add([v.index], 1.0 - w, "REPLACE")
+            else:
+                vg_palm.add([v.index], 1.0, "REPLACE")
+        hand.parent = h_arm_obj
+        hmod = hand.modifiers.new(name="Armature", type="ARMATURE")
+        hmod.object = h_arm_obj
+
+    export_glb("bait_prep_station.glb", animations=False)
 
     # 7B. Lush Broadleaf Indonesian Shade Tree (Trembesi / Mangga Kolam) matching reference skyline!
     reset_scene()
@@ -2341,19 +2481,37 @@ def build_bait_prep_and_venue_extras():
     finalize_mesh("TropicalShadeTree", bm_tr, [m_bark, m_can1, m_can2])
     export_glb("tropical_shade_tree.glb")
 
-    # 7C. Indonesian Red-and-White Flagpole (Bendera Merah Putih) waving above the pond!
+    # 7C. Indonesian Red-and-White Flagpole (Bendera Merah Putih) with subdivided FlagCloth for real-time wind waving!
     reset_scene()
     m_fpole = make_mat("Mat_FlagPoleWhite", (0.90, 0.92, 0.94), roughness=0.35, metallic=0.45)
     m_fred = make_mat("Mat_FlagMerah", (0.84, 0.10, 0.10), roughness=0.62)
     m_fwht = make_mat("Mat_FlagPutih", (0.96, 0.96, 0.96), roughness=0.62)
-    bm_fl = bmesh.new()
-    add_part_Limb(bm_fl, (0, 0, 0.0), (0, 0, 6.4), 0.045, 0.028, segments=10, mat_idx=0)
-    # Gently rippled two-segment Merah (top) & Putih (bottom) cloth panels
-    add_part_box(bm_fl, (0.45, 0.03, 6.08), (0.86, 0.025, 0.30), rot_euler=(0, 0, 0.06), mat_idx=1)
-    add_part_box(bm_fl, (1.22, -0.02, 6.05), (0.74, 0.025, 0.30), rot_euler=(0, 0.04, -0.10), mat_idx=1)
-    add_part_box(bm_fl, (0.45, 0.03, 5.78), (0.86, 0.025, 0.30), rot_euler=(0, 0, 0.06), mat_idx=2)
-    add_part_box(bm_fl, (1.22, -0.02, 5.75), (0.74, 0.025, 0.30), rot_euler=(0, 0.04, -0.10), mat_idx=2)
-    finalize_mesh("BenderaMerahPutih", bm_fl, [m_fpole, m_fred, m_fwht])
+    bm_p = bmesh.new()
+    add_part_Limb(bm_p, (0, 0, 0.0), (0, 0, 6.45), 0.045, 0.028, segments=10, mat_idx=0)
+    add_part_sphere(bm_p, (0, 0, 6.48), (0.055, 0.055, 0.055), segments=10, ring_count=8, mat_idx=0)
+    finalize_mesh("FlagPole", bm_p, [m_fpole])
+
+    bm_c = bmesh.new()
+    seg_x = 12
+    seg_z = 4
+    span_x = 1.56
+    z_bot = 5.62
+    z_top = 6.26
+    grid = []
+    for iz in range(seg_z + 1):
+        row = []
+        vz = z_bot + (z_top - z_bot) * (iz / float(seg_z))
+        for ix in range(seg_x + 1):
+            vx = 0.03 + span_x * (ix / float(seg_x))
+            row.append(bm_c.verts.new((vx, 0.0, vz)))
+        grid.append(row)
+    for iz in range(seg_z):
+        mat_i = 1 if iz >= seg_z // 2 else 2  # Top half Merah (1), bottom half Putih (2)
+        for ix in range(seg_x):
+            f = bm_c.faces.new((grid[iz][ix], grid[iz][ix + 1], grid[iz + 1][ix + 1], grid[iz + 1][ix]))
+            f.smooth = True
+            f.material_index = mat_i
+    finalize_mesh("FlagCloth", bm_c, [m_fpole, m_fred, m_fwht])
     export_glb("bendera_merah_putih.glb")
 
     # 7D. Sculpted Indonesian Automatic Scooter (Motor Matic Parkir Pemancing) — replaces primitive box placeholder!

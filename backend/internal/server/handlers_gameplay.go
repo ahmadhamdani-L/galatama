@@ -1,7 +1,10 @@
 package server
 
 import (
+	"context"
+	"crypto/subtle"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -11,6 +14,7 @@ import (
 	"galatama/backend/internal/database"
 	"galatama/backend/internal/inventory"
 	"galatama/backend/internal/rules"
+	"galatama/backend/internal/security"
 	"galatama/backend/internal/shop"
 	"galatama/backend/internal/websocket"
 )
@@ -40,7 +44,8 @@ func (inst *Instance) handleGetMyCatches(w http.ResponseWriter, r *http.Request)
 	claims, _ := auth.ClaimsFromContext(r.Context())
 	catches, err := inst.Store.ListRecentCatches(r.Context(), claims.Subject, 25)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "ERR_DB", err.Error())
+		inst.Logger.Error("list_recent_catches_failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "ERR_DB", "failed to load catch history")
 		return
 	}
 	achs, _ := inst.Store.ListAchievements(r.Context(), claims.Subject)
@@ -64,7 +69,8 @@ func (inst *Instance) handleGetInventory(w http.ResponseWriter, r *http.Request)
 	claims, _ := auth.ClaimsFromContext(r.Context())
 	view, err := inst.Inventory.GetPlayerInventoryView(r.Context(), claims.Subject)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "ERR_INVENTORY", err.Error())
+		inst.Logger.Error("get_inventory_failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "ERR_INVENTORY", "failed to load inventory")
 		return
 	}
 	prof, curr, _ := inst.Store.GetProfileAndCurrencies(r.Context(), claims.Subject)
@@ -125,7 +131,8 @@ func (inst *Instance) handleTestBaitRecipe(w http.ResponseWriter, r *http.Reques
 	}
 	catalog, err := inst.Store.ListBaitIngredients(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "ERR_CATALOG", err.Error())
+		inst.Logger.Error("list_bait_ingredients_failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "ERR_CATALOG", "failed to load ingredient catalog")
 		return
 	}
 	prof, err := inventory.EvaluateBaitRecipe(catalog, req.Ingredients, req.LiquidRatio, req.KneadLevel, req.BaitSize)
@@ -176,6 +183,9 @@ func (inst *Instance) handleCraftBait(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "ERR_CRAFT_BAIT", err.Error())
 		return
+	}
+	if inst.Retention != nil {
+		inst.Retention.RecordBaitCrafted(claims.Subject)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"crafted_bait":    stack,
@@ -229,6 +239,32 @@ func (inst *Instance) handleBuyEquipment(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"currencies": curr})
+}
+
+func (inst *Instance) handleRepairEquipment(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	var req struct {
+		EquipmentID    string `json:"equipment_id"`
+		IdempotencyKey string `json:"idempotency_key"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "ERR_BAD_JSON", err.Error())
+		return
+	}
+	repaired, curr, cost, err := inst.Shop.RepairEquipment(r.Context(), claims.Subject, req.EquipmentID, req.IdempotencyKey)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, database.ErrInsufficientFunds) {
+			status = http.StatusPaymentRequired
+		}
+		writeError(w, status, "ERR_REPAIR_EQUIPMENT", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"equipment":  repaired,
+		"cost_gold":  cost,
+		"currencies": curr,
+	})
 }
 
 func (inst *Instance) handleBuyIngredient(w http.ResponseWriter, r *http.Request) {
@@ -307,7 +343,8 @@ func (inst *Instance) handleListFriends(w http.ResponseWriter, r *http.Request) 
 		inst.Matchmaking.ResumableRoomForPlayer,
 	)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "ERR_FRIENDS", err.Error())
+		inst.Logger.Error("list_friends_failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "ERR_FRIENDS", "failed to load friends list")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"friends": list})
@@ -407,7 +444,8 @@ func (inst *Instance) handleFriendRoomInvite(w http.ResponseWriter, r *http.Requ
 func (inst *Instance) handleListClans(w http.ResponseWriter, r *http.Request) {
 	list, err := inst.Clan.List(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "ERR_CLANS", err.Error())
+		inst.Logger.Error("list_clans_failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "ERR_CLANS", "failed to load clans")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"clans": list})
@@ -533,17 +571,325 @@ func (inst *Instance) handleAdMobSSV(w http.ResponseWriter, r *http.Request) {
 	}
 	pur, curr, err := inst.Monetization.VerifyAndFulfillAdMobSSVWithQuery(r.Context(), req.UserID, req.TransactionID, req.RewardType, req.Signature, r.URL.RawQuery)
 	if err != nil {
-		writeError(w, http.StatusUnauthorized, "ERR_ADMOB_SSV", err.Error())
+		status := http.StatusUnauthorized
+		code := "ERR_ADMOB_SSV"
+		if errors.Is(err, shop.ErrAdDailyCapReached) {
+			status = http.StatusTooManyRequests
+			code = "ERR_AD_DAILY_CAP"
+		}
+		writeError(w, status, code, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"purchase":   pur,
 		"currencies": curr,
+	}
+	if req.RewardType == "ticket_progress" {
+		adSt := inst.Monetization.GetAdTicketStatus(req.UserID)
+		adSt.TicketGrantedNow = (adSt.AdsWatchedTowardNext == 0 && adSt.TicketsEarnedToday > 0)
+		resp["ad_ticket_status"] = adSt
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (inst *Instance) handleGetAdTicketStatus(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ad_ticket_status": inst.Monetization.GetAdTicketStatus(claims.Subject),
 	})
 }
 
-func (inst *Instance) handleSecurityAuditEvents(w http.ResponseWriter, _ *http.Request) {
+func (inst *Instance) handleGetRetentionStatus(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
-		"events": inst.Auditor.RecentEvents(),
+		"retention":        inst.Retention.GetStatus(claims.Subject),
+		"ad_ticket_status": inst.Monetization.GetAdTicketStatus(claims.Subject),
+	})
+}
+
+func (inst *Instance) handleDailyCheckIn(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	tier, curr, status, err := inst.Retention.ClaimDailyCheckIn(r.Context(), claims.Subject)
+	if err != nil {
+		writeError(w, http.StatusConflict, "ERR_DAILY_CHECKIN", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"claimed_tier": tier,
+		"currencies":   curr,
+		"retention":    status,
+	})
+}
+
+func (inst *Instance) handleClaimDailyQuest(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	var req struct {
+		QuestID string `json:"quest_id"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "ERR_BAD_JSON", err.Error())
+		return
+	}
+	q, curr, status, err := inst.Retention.ClaimQuest(r.Context(), claims.Subject, strings.TrimSpace(req.QuestID))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "ERR_CLAIM_QUEST", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"claimed_quest": q,
+		"currencies":    curr,
+		"retention":     status,
+	})
+}
+
+func (inst *Instance) handleUpdateMyProfile(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	var req struct {
+		DisplayName string `json:"display_name"`
+		AvatarID    string `json:"avatar_id"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "ERR_BAD_JSON", err.Error())
+		return
+	}
+	cleanName := strings.TrimSpace(req.DisplayName)
+	if cleanName != "" && (len(cleanName) < 3 || len(cleanName) > 24) {
+		writeError(w, http.StatusBadRequest, "ERR_INVALID_NAME", "display_name must be 3-24 characters")
+		return
+	}
+	cleanAv := strings.TrimSpace(req.AvatarID)
+	if cleanAv != "" && len(cleanAv) > 48 {
+		writeError(w, http.StatusBadRequest, "ERR_INVALID_AVATAR", "invalid avatar_id")
+		return
+	}
+	prof, err := inst.Store.UpdatePlayerProfileDisplay(r.Context(), claims.Subject, cleanName, cleanAv)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "ERR_PROFILE_UPDATE", err.Error())
+		return
+	}
+	inst.Matchmaking.SyncPlayerProfileInRoom(claims.Subject, prof)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"profile": prof,
+	})
+}
+
+func (inst *Instance) handleGetGlobalLeaderboard(w http.ResponseWriter, r *http.Request) {
+	entries, err := inst.Store.ListGlobalLeaderboard(r.Context(), 50)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "ERR_GLOBAL_LB", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"season":  "Musim Nusantara 1",
+		"entries": entries,
+	})
+}
+
+const currentSeasonPassID = "season_1_nusantara"
+
+type seasonPassTierDef struct {
+	Tier        int    `json:"tier"`
+	RequiredXP  int64  `json:"required_xp"`
+	FreeGold    int64  `json:"free_gold"`
+	FreeTickets int    `json:"free_tickets"`
+	FreeLabel   string `json:"free_label"`
+	VIPGold     int64  `json:"vip_gold"`
+	VIPDiamonds int64  `json:"vip_diamonds"`
+	VIPTickets  int    `json:"vip_tickets"`
+	VIPLabel    string `json:"vip_label"`
+	FreeClaimed bool   `json:"free_claimed"`
+	VIPClaimed  bool   `json:"vip_claimed"`
+	Unlocked    bool   `json:"unlocked"`
+}
+
+func defaultSeasonPassTiers() []seasonPassTierDef {
+	return []seasonPassTierDef{
+		{Tier: 1, RequiredXP: 0, FreeGold: 150, FreeLabel: "+150 Gold", VIPTickets: 1, VIPLabel: "+1 Tiket"},
+		{Tier: 2, RequiredXP: 250, FreeGold: 220, FreeLabel: "+220 Gold", VIPDiamonds: 8, VIPLabel: "+8 Berlian"},
+		{Tier: 3, RequiredXP: 550, FreeTickets: 1, FreeLabel: "+1 Tiket", VIPGold: 450, VIPLabel: "+450 Gold"},
+		{Tier: 4, RequiredXP: 900, FreeGold: 320, FreeLabel: "+320 Gold", VIPDiamonds: 12, VIPLabel: "+12 Berlian"},
+		{Tier: 5, RequiredXP: 1300, FreeTickets: 1, FreeLabel: "+1 Tiket", VIPTickets: 2, VIPLabel: "+2 Tiket"},
+		{Tier: 6, RequiredXP: 1750, FreeGold: 450, FreeLabel: "+450 Gold", VIPDiamonds: 16, VIPLabel: "+16 Berlian"},
+		{Tier: 7, RequiredXP: 2250, FreeGold: 550, FreeLabel: "+550 Gold", VIPGold: 800, VIPLabel: "+800 Gold"},
+		{Tier: 8, RequiredXP: 2800, FreeTickets: 2, FreeLabel: "+2 Tiket", VIPDiamonds: 22, VIPLabel: "+22 Berlian"},
+		{Tier: 9, RequiredXP: 3400, FreeGold: 750, FreeLabel: "+750 Gold", VIPTickets: 3, VIPLabel: "+3 Tiket"},
+		{Tier: 10, RequiredXP: 4100, FreeGold: 1200, FreeTickets: 2, FreeLabel: "+1200G & 2 Tiket", VIPDiamonds: 45, VIPLabel: "+45 Berlian"},
+	}
+}
+
+func (inst *Instance) buildSeasonPassView(ctx context.Context, userID string) (map[string]any, error) {
+	prof, _, err := inst.Store.GetProfileAndCurrencies(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	claims, err := inst.Store.ListSeasonPassClaims(ctx, userID, currentSeasonPassID)
+	if err != nil {
+		return nil, err
+	}
+	claimed := make(map[string]bool, len(claims))
+	for _, c := range claims {
+		claimed[fmt.Sprintf("%d:%s", c.Tier, c.Track)] = true
+	}
+	tiers := defaultSeasonPassTiers()
+	currentTier := 1
+	for i := range tiers {
+		if prof.XP >= tiers[i].RequiredXP {
+			tiers[i].Unlocked = true
+			currentTier = tiers[i].Tier
+		}
+		tiers[i].FreeClaimed = claimed[fmt.Sprintf("%d:free", tiers[i].Tier)]
+		tiers[i].VIPClaimed = claimed[fmt.Sprintf("%d:vip", tiers[i].Tier)]
+	}
+	return map[string]any{
+		"season_id":    currentSeasonPassID,
+		"season_name":  "Galatama Pass: Musim Nusantara 1",
+		"player_xp":    prof.XP,
+		"current_tier": currentTier,
+		"is_vip":       prof.VIPTier > 0,
+		"tiers":        tiers,
+	}, nil
+}
+
+func (inst *Instance) handleGetSeasonPassStatus(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	view, err := inst.buildSeasonPassView(r.Context(), claims.Subject)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "ERR_SEASON_PASS", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"season_pass": view})
+}
+
+func (inst *Instance) handleClaimSeasonPassReward(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	var req struct {
+		Tier  int    `json:"tier"`
+		Track string `json:"track"` // free | vip
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "ERR_BAD_JSON", err.Error())
+		return
+	}
+	track := strings.ToLower(strings.TrimSpace(req.Track))
+	if track == "" {
+		track = "free"
+	}
+	if req.Tier < 1 || req.Tier > 10 || (track != "free" && track != "vip") {
+		writeError(w, http.StatusBadRequest, "ERR_INVALID_TIER", "tier must be 1..10 and track free|vip")
+		return
+	}
+	prof, _, err := inst.Store.GetProfileAndCurrencies(r.Context(), claims.Subject)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "ERR_PROFILE", err.Error())
+		return
+	}
+	def := defaultSeasonPassTiers()[req.Tier-1]
+	if prof.XP < def.RequiredXP {
+		writeError(w, http.StatusBadRequest, "ERR_TIER_LOCKED", "season pass tier not yet unlocked")
+		return
+	}
+	if track == "vip" && prof.VIPTier <= 0 {
+		writeError(w, http.StatusForbidden, "ERR_VIP_REQUIRED", "VIP status required for VIP Season Pass track")
+		return
+	}
+	inserted, err := inst.Store.RecordSeasonPassClaim(r.Context(), claims.Subject, currentSeasonPassID, req.Tier, track)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "ERR_SEASON_PASS_CLAIM", err.Error())
+		return
+	}
+	if !inserted {
+		writeError(w, http.StatusConflict, "ERR_ALREADY_CLAIMED", "season pass tier reward already claimed")
+		return
+	}
+
+	var gDelta, dDelta int64
+	var tDelta int
+	if track == "free" {
+		gDelta, tDelta = def.FreeGold, def.FreeTickets
+	} else {
+		gDelta, dDelta, tDelta = def.VIPGold, def.VIPDiamonds, def.VIPTickets
+	}
+	var curr *database.Currencies
+	applySP := func(cType database.CurrencyType, delta int64, suffix string) error {
+		if delta <= 0 {
+			return nil
+		}
+		_, c, errM := inst.Store.ApplyCurrencyMutation(r.Context(), database.CurrencyMutation{
+			UserID:         claims.Subject,
+			IdempotencyKey: fmt.Sprintf("sp:%s:%s:%d:%s:%s", currentSeasonPassID, claims.Subject, req.Tier, track, suffix),
+			Currency:       cType,
+			Delta:          delta,
+			Reason:         "season_pass_claim",
+			ReferenceType:  "season_pass",
+			ReferenceID:    fmt.Sprintf("%s_t%d_%s", currentSeasonPassID, req.Tier, track),
+		})
+		if errM == nil && c != nil {
+			curr = c
+		}
+		return errM
+	}
+	if err := applySP(database.CurrencyGold, gDelta, "g"); err != nil {
+		writeError(w, http.StatusInternalServerError, "ERR_SEASON_PASS_REWARD", err.Error())
+		return
+	}
+	if err := applySP(database.CurrencyDiamond, dDelta, "d"); err != nil {
+		writeError(w, http.StatusInternalServerError, "ERR_SEASON_PASS_REWARD", err.Error())
+		return
+	}
+	if err := applySP(database.CurrencyTicket, int64(tDelta), "t"); err != nil {
+		writeError(w, http.StatusInternalServerError, "ERR_SEASON_PASS_REWARD", err.Error())
+		return
+	}
+	if curr == nil {
+		_, curr, _ = inst.Store.GetProfileAndCurrencies(r.Context(), claims.Subject)
+	}
+	view, _ := inst.buildSeasonPassView(r.Context(), claims.Subject)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"currencies":  curr,
+		"season_pass": view,
+	})
+}
+
+func (inst *Instance) handleGetClanWarStandings(w http.ResponseWriter, r *http.Request) {
+	entries, err := inst.Store.ListClanWarStandings(r.Context(), 25)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "ERR_CLAN_WAR", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"season":  "Perang Klan Nusantara 1",
+		"entries": entries,
+	})
+}
+
+func (inst *Instance) handleSecurityAuditEvents(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	allEvents := inst.Auditor.RecentEvents()
+
+	// Only admin API key callers may view all players' security audit events.
+	// Regular authenticated clients only see their own events (prevents cross-player information disclosure).
+	isAdmin := false
+	if inst.AdminAPIKey != "" {
+		hdrKey := strings.TrimSpace(r.Header.Get("X-Admin-Key"))
+		if len(hdrKey) == len(inst.AdminAPIKey) && subtle.ConstantTimeCompare([]byte(hdrKey), []byte(inst.AdminAPIKey)) == 1 {
+			isAdmin = true
+		}
+	}
+	if isAdmin {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"scope":  "all",
+			"events": allEvents,
+		})
+		return
+	}
+	scoped := make([]security.SecurityEvent, 0, len(allEvents))
+	for _, ev := range allEvents {
+		if claims != nil && ev.PlayerID == claims.Subject {
+			scoped = append(scoped, ev)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"scope":  "self",
+		"events": scoped,
 	})
 }

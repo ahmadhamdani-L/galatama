@@ -149,23 +149,26 @@ func TestFullFishingLifecycleAntiCheatLeaderboardAndTournament(t *testing.T) {
 		t.Fatalf("expected premature distant landing attempt to be logged in security auditor")
 	}
 
-	// 6. Fight fish cleanly until can_land == true (adjust drag safely so heavy Babon doesn't snap starter line)
-	writeWSEnv(t, cA, 1, websocket.MsgDragUpdate, 7, map[string]any{"encounter_id": castData.EncounterID, "drag": 0.42})
-	writeWSEnv(t, cA, 1, websocket.MsgReelAction, 8, map[string]any{"encounter_id": castData.EncounterID, "reel_rate": 0.72, "rod_angle": 50.0})
+	// 6. Fight fish cleanly until can_land == true (play realistically: slack on surges, lift on mud dives)
+	writeWSEnv(t, cA, 1, websocket.MsgDragUpdate, 7, map[string]any{"encounter_id": castData.EncounterID, "drag": 0.36})
+	writeWSEnv(t, cA, 1, websocket.MsgReelAction, 8, map[string]any{"encounter_id": castData.EncounterID, "reel_rate": 0.65, "rod_angle": 56.0})
 
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(18 * time.Second)
 	canLand := false
 	for time.Now().Before(deadline) {
 		fsRaw := readUntilType(t, cA, websocket.MsgFightState, 2*time.Second)
 		var fs struct {
-			Tension float64 `json:"tension"`
-			CanLand bool    `json:"can_land"`
+			Tension    float64 `json:"tension"`
+			FightPhase string  `json:"fight_phase"`
+			CanLand    bool    `json:"can_land"`
 		}
 		_ = json.Unmarshal(fsRaw, &fs)
-		if fs.Tension > 0.75 {
-			writeWSEnv(t, cA, 1, websocket.MsgReelAction, 9, map[string]any{"encounter_id": castData.EncounterID, "reel_rate": 0.20, "rod_angle": 48.0})
+		if fs.Tension > 0.58 || fs.FightPhase == "initial_strike" || fs.FightPhase == "strong_pull" || fs.FightPhase == "recovery_burst" {
+			writeWSEnv(t, cA, 1, websocket.MsgDragUpdate, 9, map[string]any{"encounter_id": castData.EncounterID, "drag": 0.28})
+			writeWSEnv(t, cA, 1, websocket.MsgReelAction, 9, map[string]any{"encounter_id": castData.EncounterID, "reel_rate": 0.0, "rod_angle": 62.0})
 		} else {
-			writeWSEnv(t, cA, 1, websocket.MsgReelAction, 10, map[string]any{"encounter_id": castData.EncounterID, "reel_rate": 0.85, "rod_angle": 52.0})
+			writeWSEnv(t, cA, 1, websocket.MsgDragUpdate, 10, map[string]any{"encounter_id": castData.EncounterID, "drag": 0.42})
+			writeWSEnv(t, cA, 1, websocket.MsgReelAction, 10, map[string]any{"encounter_id": castData.EncounterID, "reel_rate": 0.80, "rod_angle": 58.0})
 		}
 		if fs.CanLand {
 			canLand = true

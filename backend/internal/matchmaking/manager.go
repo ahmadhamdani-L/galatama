@@ -64,6 +64,7 @@ type Manager struct {
 	biteDelayScale float64
 	hallOfFame     *leaderboard.HallOfFame
 	baitLookup     func(userID, baitID string) inventory.BaitPhysicsProfile
+	onValidCatch   func(playerID string, weightKg float64)
 	onBroadcast    func(bytesSent, msgsSent int)
 }
 
@@ -83,6 +84,16 @@ func NewManager(
 	if reconnectGrace <= 0 {
 		reconnectGrace = 60 * time.Second
 	}
+	hof := leaderboard.NewHallOfFame()
+	if store != nil {
+		hydCtx, cancel := context.WithTimeout(rootCtx, 3*time.Second)
+		if rows, err := store.ListPondBestCatches(hydCtx); err == nil {
+			for _, row := range rows {
+				hof.ObserveValidCatch(row.PondID, row.HolderName, row.SpeciesName, row.WeightKg, row.StationID)
+			}
+		}
+		cancel()
+	}
 	return &Manager{
 		rootCtx:        rootCtx,
 		store:          store,
@@ -95,7 +106,7 @@ func NewManager(
 		tickRateHz:     tickRateHz,
 		reconnectGrace: reconnectGrace,
 		biteDelayScale: 1.0,
-		hallOfFame:     leaderboard.NewHallOfFame(),
+		hallOfFame:     hof,
 		onBroadcast:    onBroadcast,
 	}
 }
@@ -108,6 +119,10 @@ func (m *Manager) SetBiteDelayScale(scale float64) {
 
 func (m *Manager) SetBaitProfileLookup(fn func(userID, baitID string) inventory.BaitPhysicsProfile) {
 	m.baitLookup = fn
+}
+
+func (m *Manager) SetValidCatchHook(fn func(playerID string, weightKg float64)) {
+	m.onValidCatch = fn
 }
 
 func (m *Manager) HallOfFame() *leaderboard.HallOfFame {
@@ -128,6 +143,48 @@ func (m *Manager) ActivePlayerCount() int {
 		total += rm.GetSummary().CurrentPlayers
 	}
 	return total
+}
+
+// AggregateRoomMetrics sums live simulation metrics across all active rooms.
+func (m *Manager) AggregateRoomMetrics() room.RuntimeMetrics {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var agg room.RuntimeMetrics
+	var sumAvg float64
+	var counted int
+	for _, rm := range m.rooms {
+		rmm := rm.GetRuntimeMetrics()
+		agg.ActiveEncounters += rmm.ActiveEncounters
+		agg.ValidCatches += rmm.ValidCatches
+		agg.FoulHooks += rmm.FoulHooks
+		agg.EscapesOrSnaps += rmm.EscapesOrSnaps
+		agg.DroppedCmds += rmm.DroppedCmds
+		if rmm.TickDelayMaxMs > agg.TickDelayMaxMs {
+			agg.TickDelayMaxMs = rmm.TickDelayMaxMs
+		}
+		if rmm.MaxCmdQueueDepth > agg.MaxCmdQueueDepth {
+			agg.MaxCmdQueueDepth = rmm.MaxCmdQueueDepth
+		}
+		sumAvg += rmm.TickDelayAvgMs
+		counted++
+	}
+	if counted > 0 {
+		agg.TickDelayAvgMs = float64(int((sumAvg/float64(counted))*1000)) / 1000.0
+	}
+	return agg
+}
+
+// ShutdownAllRooms signals every running room actor to close cleanly and flush room_history.
+func (m *Manager) ShutdownAllRooms() {
+	m.mu.RLock()
+	rooms := make([]*room.Room, 0, len(m.rooms))
+	for _, rm := range m.rooms {
+		rooms = append(rooms, rm)
+	}
+	m.mu.RUnlock()
+	for _, rm := range rooms {
+		rm.Close()
+	}
 }
 
 func (m *Manager) ResumableRoomForPlayer(playerID string) string {
@@ -263,6 +320,7 @@ func (m *Manager) CreateRoom(ctx context.Context, spec CreateRoomSpec) (*room.Ro
 		HallOfFame:     m.hallOfFame,
 		BaitLookup:     m.baitLookup,
 		Tournament:     tournCfg,
+		OnValidCatch:   m.onValidCatch,
 		OnPlayerEvicted: func(rID, pID string) {
 			m.clearPlayerMapping(pID, rID)
 		},
@@ -339,6 +397,73 @@ func (m *Manager) AllocateQuickPlayRoom(ctx context.Context, pondID string, room
 	})
 }
 
+// FindBusiestPublicRoomSummary returns the summary of the non-full free (public/casual) active room
+// across ALL ponds that currently has the highest number of real players online (> 0).
+func (m *Manager) FindBusiestPublicRoomSummary() *room.Summary {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	var best *room.Summary
+	for _, rm := range m.rooms {
+		sum := rm.GetSummary()
+		if sum.RoomType != room.TypePublic && sum.RoomType != room.TypeCasual {
+			continue
+		}
+		if sum.HasPassword || sum.CurrentPlayers <= 0 || sum.CurrentPlayers >= sum.MaxPlayers {
+			continue
+		}
+		if sum.State != room.StateWaiting && sum.State != room.StateActive {
+			continue
+		}
+		if best == nil ||
+			sum.CurrentPlayers > best.CurrentPlayers ||
+			(sum.CurrentPlayers == best.CurrentPlayers && sum.RoomType == room.TypePublic && best.RoomType != room.TypePublic) ||
+			(sum.CurrentPlayers == best.CurrentPlayers && sum.RoomType == best.RoomType && sum.RoomID < best.RoomID) {
+			cp := sum
+			best = &cp
+		}
+	}
+	return best
+}
+
+// AllocateBusiestPublicRoom routes players into whichever non-full free (public/casual) room
+// across ALL ponds currently has the most real players, preventing cold-start fragmentation
+// when only a few players are online. Falls back to creating/joining a public room at fallbackPondID.
+func (m *Manager) AllocateBusiestPublicRoom(ctx context.Context, fallbackPondID string) (*room.Room, error) {
+	if _, ok := SupportedPonds[fallbackPondID]; !ok {
+		fallbackPondID = "pond_jakarta_lele"
+	}
+
+	m.mu.RLock()
+	var best *room.Room
+	var bestSum room.Summary
+	for _, rm := range m.rooms {
+		sum := rm.GetSummary()
+		if sum.RoomType != room.TypePublic && sum.RoomType != room.TypeCasual {
+			continue
+		}
+		if sum.HasPassword || sum.CurrentPlayers <= 0 || sum.CurrentPlayers >= sum.MaxPlayers {
+			continue
+		}
+		if sum.State != room.StateWaiting && sum.State != room.StateActive {
+			continue
+		}
+		if best == nil ||
+			sum.CurrentPlayers > bestSum.CurrentPlayers ||
+			(sum.CurrentPlayers == bestSum.CurrentPlayers && sum.RoomType == room.TypePublic && bestSum.RoomType != room.TypePublic) ||
+			(sum.CurrentPlayers == bestSum.CurrentPlayers && sum.RoomType == bestSum.RoomType && sum.RoomID < bestSum.RoomID) {
+			best = rm
+			bestSum = sum
+		}
+	}
+	m.mu.RUnlock()
+
+	if best != nil {
+		return best, nil
+	}
+	return m.AllocateQuickPlayRoom(ctx, fallbackPondID, room.TypePublic)
+}
+
 // JoinTarget resolves QuickPlay, direct room_id, invite_code, or reconnect resume, preventing duplicate occupancy across rooms.
 func (m *Manager) JoinPlayerToRoom(
 	ctx context.Context,
@@ -369,6 +494,20 @@ func (m *Manager) JoinPlayerToRoom(
 		m.mu.RUnlock()
 		if target == nil {
 			return nil, nil, ErrRoomNotFound
+		}
+	case "busiest":
+		if req.ResumeToken != "" {
+			if prevID := m.ResumableRoomForPlayer(req.PlayerID); prevID != "" {
+				if prevRm, ok := m.GetRoom(prevID); ok {
+					target = prevRm
+				}
+			}
+		}
+		if target == nil {
+			target, err = m.AllocateBusiestPublicRoom(ctx, pondID)
+			if err != nil {
+				return nil, nil, err
+			}
 		}
 	default: // "quickplay" or empty
 		// If player already has a resumable room and provided resume_token, route there first

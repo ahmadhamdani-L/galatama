@@ -1,12 +1,16 @@
 extends Node
-## Manages Android Low / Medium / High graphics presets, dynamic shadow budgets, MSAA, shader quality tiers,
-## and LOD visibility culling distances. Target: 30+ FPS on budget Android, 60 FPS on mid-range & flagship devices.
+## Manages Android Low / Medium / High graphics presets with persistent player settings,
+## dynamic shadow budgets, OmniLight3D floodlight culling for low-end devices, MSAA,
+## shader quality tiers, and LOD visibility culling distances.
+## Target: 30+ FPS on budget Android, 45-60 FPS on mid-range, 60 FPS on flagship devices.
 
 enum Preset {
 	LOW = 0,
 	MEDIUM = 1,
 	HIGH = 2,
 }
+
+const SAVE_PATH := "user://galatama_graphics.cfg"
 
 signal preset_changed(new_preset: int)
 
@@ -17,15 +21,35 @@ var _water_mat: ShaderMaterial = null
 var _detail_props_group: Node3D = null
 
 
+func _ready() -> void:
+	_load_saved_preset()
+
+
+func _load_saved_preset() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(SAVE_PATH) == OK:
+		current_preset = clampi(int(cfg.get_value("graphics", "preset", Preset.MEDIUM)), Preset.LOW, Preset.HIGH)
+		return
+	# Safe conservative default for Android mobile devices when no saved preference exists
+	if OS.get_name() == "Android":
+		current_preset = Preset.MEDIUM
+
+
+func _save_preset() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("graphics", "preset", current_preset)
+	cfg.save(SAVE_PATH)
+
+
 func register_scene_targets(sun: DirectionalLight3D, wenv: WorldEnvironment, water_mat: ShaderMaterial, detail_props: Node3D) -> void:
 	_sun_light = sun
 	_world_env = wenv
 	_water_mat = water_mat
 	_detail_props_group = detail_props
-	apply_preset(current_preset)
+	apply_preset(current_preset, false)
 
 
-func apply_preset(preset_idx: int) -> void:
+func apply_preset(preset_idx: int, persist: bool = true) -> void:
 	current_preset = clampi(preset_idx, Preset.LOW, Preset.HIGH)
 	var vp := get_viewport()
 
@@ -40,8 +64,9 @@ func apply_preset(preset_idx: int) -> void:
 				_world_env.environment.glow_enabled = false
 			if _water_mat != null:
 				_water_mat.set_shader_parameter("quality_tier", 0)
-			_set_detail_lod_scale(0.65)
+			_set_detail_lod_scale(0.62)
 			_scale_particles(0.45)
+			_configure_point_lights(4, 0.72)
 
 		Preset.MEDIUM:
 			if vp != null:
@@ -56,6 +81,7 @@ func apply_preset(preset_idx: int) -> void:
 				_water_mat.set_shader_parameter("quality_tier", 1)
 			_set_detail_lod_scale(1.0)
 			_scale_particles(0.78)
+			_configure_point_lights(8, 0.88)
 
 		Preset.HIGH:
 			if vp != null:
@@ -71,8 +97,35 @@ func apply_preset(preset_idx: int) -> void:
 				_water_mat.set_shader_parameter("quality_tier", 2)
 			_set_detail_lod_scale(1.4)
 			_scale_particles(1.0)
+			_configure_point_lights(32, 1.0)
 
+	if persist:
+		_save_preset()
 	preset_changed.emit(current_preset)
+
+
+func _configure_point_lights(max_active_lights: int, range_mult: float) -> void:
+	if _detail_props_group == null or _detail_props_group.get_parent() == null:
+		return
+	var arena_root := _detail_props_group.get_parent()
+	var seen: int = 0
+	for node in arena_root.find_children("*", "OmniLight3D", true, false):
+		var ol := node as OmniLight3D
+		if ol == null:
+			continue
+		# Never disable dynamic shadows globally on point lights — always force static/no-shadow on mobile OmniLight3D
+		ol.shadow_enabled = false
+		if not ol.has_meta("base_omni_range"):
+			ol.set_meta("base_omni_range", ol.omni_range)
+		var base_r: float = float(ol.get_meta("base_omni_range", ol.omni_range))
+		ol.omni_range = base_r * range_mult
+		# Preserve weigh-station key/rim lights while throttling wide venue floodlight count on low-end Android
+		var in_weigh_rig := ol.get_parent() != null and ol.get_parent().name == ""
+		if not in_weigh_rig and ol.omni_range >= 8.0:
+			seen += 1
+			if seen > max_active_lights:
+				ol.light_energy = 0.0
+				ol.visible = false
 
 
 func _scale_particles(ratio: float) -> void:

@@ -50,6 +50,8 @@ type BaitPhysicsProfile struct {
 	HookExposure      float64            `json:"hook_exposure"`
 	RejectionChance   float64            `json:"rejection_chance"`
 	BaitWeightRatio   float64            `json:"bait_weight_ratio"`
+	DislikedSpecies   []string           `json:"disliked_species,omitempty"`
+	RecipeAdvice      string             `json:"recipe_advice,omitempty"`
 	IngredientIDs     []string           `json:"ingredient_ids"`
 	SpeciesAffinity   map[string]float64 `json:"species_affinity"`
 }
@@ -142,9 +144,13 @@ func EvaluateBaitRecipe(catalog []database.BaitIngredient, ingredients map[strin
 		byID[ing.ID] = ing
 	}
 
-	var pelletU, binderU, essenceU, grainU, proteinU, sweetU, totalU int
+	var pelletU, binderU, essenceU, grainU, proteinU, sweetU, meatU, fishProtU, nutU, creamyU, totalU int
 	ingIDs := make([]string, 0, len(ingredients))
-	blendedAffinity := make(map[string]float64)
+	allSpecies := []string{"lele_master", "ikan_mas", "ikan_mas_babon", "bawal", "patin"}
+	blendedAffinity := make(map[string]float64, len(allSpecies))
+	for _, sp := range allSpecies {
+		blendedAffinity[sp] = 1.0
+	}
 
 	for ingID, qty := range ingredients {
 		if qty < 0 {
@@ -175,6 +181,18 @@ func EvaluateBaitRecipe(catalog []database.BaitIngredient, ingredients map[strin
 		case "protein_booster":
 			proteinU += qty
 			grainU += qty
+		case "meat_protein":
+			meatU += qty
+			proteinU += qty
+		case "fish_protein":
+			fishProtU += qty
+			proteinU += qty
+		case "nut_aroma":
+			nutU += qty
+			grainU += qty
+		case "creamy_base":
+			creamyU += qty
+			sweetU += qty
 		}
 
 		for sp, mult := range def.SpeciesAffinity {
@@ -182,8 +200,14 @@ func EvaluateBaitRecipe(catalog []database.BaitIngredient, ingredients map[strin
 			if cur == 0 {
 				cur = 1.0
 			}
-			bonus := (mult - 1.0) * (0.58 * float64(qty))
-			blendedAffinity[sp] = math.Min(1.58, math.Round((cur+bonus)*100)/100)
+			// Positive affinity boosts attraction; values < 1.0 realistically deter incompatible species!
+			if mult >= 1.0 {
+				bonus := (mult - 1.0) * (0.52 * float64(qty))
+				blendedAffinity[sp] = math.Min(1.68, round2(cur+bonus))
+			} else {
+				penalty := (1.0 - mult) * (0.48 * float64(qty))
+				blendedAffinity[sp] = math.Max(0.20, round2(cur-penalty))
+			}
 		}
 	}
 	sort.Strings(ingIDs)
@@ -192,13 +216,13 @@ func EvaluateBaitRecipe(catalog []database.BaitIngredient, ingredients map[strin
 		return BaitPhysicsProfile{}, ErrEmptyRecipe
 	}
 
-	baseSolid := pelletU + binderU + grainU
-	binderRatio := float64(binderU) / float64(totalU)
+	baseSolid := pelletU + binderU + grainU + meatU + fishProtU + creamyU
+	binderRatio := float64(binderU+creamyU) / float64(totalU)
 	pelletRatio := float64(pelletU) / float64(totalU)
 	grainRatio := float64(grainU) / float64(totalU)
 
-	// Physical Stickiness & Firmness from flour binder, water balance, and hand-kneading
-	stickiness := clampF(0.26+binderRatio*0.85+liquidRatio*0.32-grainRatio*0.18, 0.12, 0.98)
+	// Physical Stickiness & Firmness from flour/creamy binder, water balance, and hand-kneading
+	stickiness := clampF(0.26+binderRatio*0.82+liquidRatio*0.32-grainRatio*0.18, 0.12, 0.98)
 	waterDev := math.Abs(liquidRatio - 0.48)
 	firmness := clampF(0.32+kneadLevel*0.42+binderRatio*0.34-(liquidRatio-0.48)*0.48, 0.12, 0.96)
 
@@ -206,7 +230,7 @@ func EvaluateBaitRecipe(catalog []database.BaitIngredient, ingredients map[strin
 	texClass := "soft_dough"
 	texLabel := "Lembut"
 	switch {
-	case liquidRatio < 0.26 || baseSolid == 0 || (binderU == 0 && liquidRatio < 0.36):
+	case liquidRatio < 0.26 || baseSolid == 0 || (binderU == 0 && creamyU == 0 && meatU == 0 && liquidRatio < 0.36):
 		texClass = "crumbly_bait"
 		texLabel = "Remah Mudah Hancur"
 		firmness = math.Min(firmness, 0.28)
@@ -228,28 +252,63 @@ func EvaluateBaitRecipe(catalog []database.BaitIngredient, ingredients map[strin
 		texLabel = "Lembut"
 	}
 
-	// Aroma Profile & Chemical Overdose Check
+	// Aroma Profile & Chemical Overdose / Flavor Conflict Check
 	aromaLabel := "Gurih Standar"
 	overdosed := essenceU >= 4 || (baseSolid == 0 && essenceU >= 2)
+	plainFlourOnly := binderU == totalU
+	amisPower := meatU + fishProtU + essenceU
 	switch {
 	case overdosed:
 		aromaLabel = "Overdosis Essen (Terlalu Menyengat)"
+	case plainFlourOnly:
+		aromaLabel = "Hambar Tepung Polos"
+	case nutU > 0 && amisPower == 0:
+		aromaLabel = "Gurih Kacang Mede"
+	case creamyU > 0 && sweetU > 0 && meatU == 0:
+		aromaLabel = "Santan Wangi Lembut"
+	case meatU > 0 && sweetU == 0:
+		aromaLabel = "Amis Daging Tajam"
+	case fishProtU > 0 && (sweetU > 0 || pelletU > 0):
+		aromaLabel = "Gurih Deho Wangi"
 	case (pelletU > 0 || essenceU > 0) && sweetU > 0:
 		aromaLabel = "Gurih Manis"
 	case essenceU > 0 && sweetU == 0:
 		aromaLabel = "Amis Gurih Tajam"
-	case sweetU > 0 && essenceU == 0 && pelletU == 0:
+	case sweetU > 0 && essenceU == 0 && pelletU == 0 && fishProtU == 0 && meatU == 0:
 		aromaLabel = "Manis Wangi"
-	case pelletU > 0 && essenceU == 0 && sweetU == 0:
+	case pelletU > 0 && essenceU == 0 && sweetU == 0 && meatU == 0 && fishProtU == 0 && nutU == 0 && creamyU == 0:
 		aromaLabel = "Hambar Pelet Polos"
+	}
+
+	// Authentic Galatama Cross-Species Flavor Chemistry:
+	// - Pure sweet/creamy bait without meat/amis: Lele Sangkuriang strongly dislikes it!
+	if sweetU > 0 && meatU == 0 && essenceU == 0 && fishProtU == 0 {
+		blendedAffinity["lele_master"] = math.Max(0.22, round2(blendedAffinity["lele_master"]*0.48))
+	}
+	// - Heavy raw meat/amis without sweet/deho balance: Ikan Mas is wary and avoids it!
+	if meatU > 0 && fishProtU == 0 && sweetU == 0 {
+		blendedAffinity["ikan_mas"] = math.Max(0.24, round2(blendedAffinity["ikan_mas"]*0.55))
+		blendedAffinity["ikan_mas_babon"] = math.Max(0.26, round2(blendedAffinity["ikan_mas_babon"]*0.58))
+	}
+	// - Nutty bait shines for Bawal; creamy+sweet shines for Patin!
+	if nutU > 0 && !overdosed {
+		blendedAffinity["bawal"] = math.Min(1.72, round2(blendedAffinity["bawal"]*1.16))
+	}
+	if creamyU > 0 && !overdosed {
+		blendedAffinity["patin"] = math.Min(1.72, round2(blendedAffinity["patin"]*1.15))
+	}
+	if plainFlourOnly {
+		for k := range blendedAffinity {
+			blendedAffinity[k] = 0.28
+		}
 	}
 
 	// Water Stability (seconds on hook before dissolving)
 	waterStab := 24.0 + stickiness*36.0 + firmness*28.0 - waterDev*26.0
 	if texClass == "crumbly_bait" {
-		waterStab = 15.0
+		waterStab = 14.0
 	}
-	waterStab = clampF(waterStab, 14.0, 92.0)
+	waterStab = clampF(waterStab, 12.0, 92.0)
 
 	// Hook Tip Exposure based on bait size & dough stiffness
 	hookExp := 0.68
@@ -271,25 +330,41 @@ func EvaluateBaitRecipe(catalog []database.BaitIngredient, ingredients map[strin
 	quality := "average"
 	rejection := 0.24
 	attractionLabel := "Sedang"
+	recipeAdvice := "Resep standar — cocok untuk pemanasan, tambahkan bahan spesialis untuk menarik Babon."
 
-	if overdosed || texClass == "crumbly_bait" || baseSolid == 0 {
+	if overdosed || texClass == "crumbly_bait" || baseSolid == 0 || plainFlourOnly {
 		quality = "poor"
-		rejection = 0.58
-		attractionLabel = "Rendah"
-		// Penalize affinity on ruined/overdosed batches
-		for k, v := range blendedAffinity {
-			blendedAffinity[k] = math.Max(0.75, round2(v*0.72))
+		rejection = 0.84
+		attractionLabel = "Sangat Rendah (Ditolak Ikan)"
+		if overdosed {
+			recipeAdvice = "AWAS OVERDOSIS ESSEN! Aroma terlalu menyengat — ikan akan menjauh & menolak makan."
+		} else if plainFlourOnly {
+			recipeAdvice = "Adonan tepung polos tanpa aroma/protein — ikan tidak tertarik sama sekali."
+		} else {
+			recipeAdvice = "Adonan terlalu kering/rapuh — umpan hancur di air sebelum dimakan ikan!"
 		}
-	} else if baseSolid >= 1 && (essenceU >= 1 || sweetU >= 1) && waterDev <= 0.20 {
-		if (binderU >= 1 || proteinU >= 1) && len(ingIDs) >= 3 && essenceU <= 2 {
+		// Severely penalize affinity on ruined/overdosed batches so fish truly refuse it!
+		for k, v := range blendedAffinity {
+			blendedAffinity[k] = math.Max(0.20, round2(v*0.32))
+		}
+	} else if baseSolid >= 1 && (essenceU >= 1 || sweetU >= 1 || meatU >= 1 || fishProtU >= 1 || nutU >= 1 || creamyU >= 1) && waterDev <= 0.20 {
+		hasSpecialist := meatU >= 1 || fishProtU >= 1 || nutU >= 1 || creamyU >= 1 || proteinU >= 1
+		if (binderU >= 1 || hasSpecialist) && len(ingIDs) >= 3 && essenceU <= 2 {
 			quality = "specialized"
-			rejection = 0.06
+			rejection = 0.05
 			attractionLabel = "Tinggi (Spesialis)"
+			recipeAdvice = "Racikan seimbang & tepat takaran — sangat disukai target spesies dan menarik Babon!"
 		} else {
 			quality = "good"
 			rejection = 0.12
 			attractionLabel = "Tinggi"
+			recipeAdvice = "Racikan bagus! Sesuaikan dengan target spesies kolam agar sambaran makin cepat."
 		}
+	}
+
+	disliked := collectDislikedSpecies(blendedAffinity)
+	if len(disliked) > 0 && quality != "poor" {
+		recipeAdvice = "Kurang disukai: " + strings.Join(disliked, ", ") + ". Cocok untuk target utama."
 	}
 
 	bindingLabel := "Baik"
@@ -316,6 +391,8 @@ func EvaluateBaitRecipe(catalog []database.BaitIngredient, ingredients map[strin
 		HookExposure:      round2(hookExp),
 		RejectionChance:   round2(rejection),
 		BaitWeightRatio:   round2(weightRatio),
+		DislikedSpecies:   disliked,
+		RecipeAdvice:      recipeAdvice,
 		IngredientIDs:     ingIDs,
 		SpeciesAffinity:   blendedAffinity,
 	}, nil
@@ -498,6 +575,24 @@ func (s *Service) CraftOplosanWithParams(
 		saved = nil
 	}
 	return craftedStack, saved, profile, nil
+}
+
+func collectDislikedSpecies(aff map[string]float64) []string {
+	labels := map[string]string{
+		"lele_master":    "Lele",
+		"bawal":          "Bawal",
+		"ikan_mas":       "Ikan Mas",
+		"ikan_mas_babon": "Mas Babon",
+		"patin":          "Patin",
+	}
+	out := make([]string, 0, len(labels))
+	for k, lbl := range labels {
+		if v, ok := aff[k]; ok && v <= 0.72 {
+			out = append(out, lbl)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func summarizeTargetSpecies(aff map[string]float64) string {

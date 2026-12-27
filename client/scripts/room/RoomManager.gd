@@ -46,6 +46,9 @@ var pond_conditions: Dictionary = {
 var pond_surface_clues: Array = []
 var pond_records: Array = []
 var room_aroma_saturation: float = 0.0
+var total_online_players: int = 0
+var busiest_room: Dictionary = {}
+var scheduled_event: Dictionary = {}
 
 var _http_list: HTTPRequest
 var _http_create: HTTPRequest
@@ -94,7 +97,7 @@ func start_singleplayer_practice() -> void:
 	station_owners.clear()
 	_spawn_local_player(Vector3(0.0, 0.0, -15.5), 0.0, "Pemancing (Latihan Offline)")
 	request_sit_station(13)
-	room_status_message.emit("Latihan • Racik umpan sesuai aturan kolam untuk mulai memancing")
+	room_status_message.emit(LocalizationManager.t("ctrl_practice_ready") if LocalizationManager != null else "Latihan • Racik umpan sesuai aturan kolam untuk mulai memancing")
 
 
 static func get_offline_pond_rules(pond_id: String) -> Dictionary:
@@ -108,6 +111,8 @@ static func get_offline_pond_rules(pond_id: String) -> Dictionary:
 			"babon_threshold_kg": 5.5,
 			"jackpot_threshold_kg": 8.2,
 			"jackpot_bonus_gold": 350,
+			"allow_chumming_boman": true,
+			"max_chum_per_session": 3,
 			"prohibited_ingredients": ["ing_kroto_kristal"],
 			"weighing_procedure": "Timbangan Digital Panitia & Cek Posisi Kail",
 			"summary_bullets": [
@@ -126,6 +131,8 @@ static func get_offline_pond_rules(pond_id: String) -> Dictionary:
 			"babon_threshold_kg": 4.5,
 			"jackpot_threshold_kg": 6.8,
 			"jackpot_bonus_gold": 300,
+			"allow_chumming_boman": true,
+			"max_chum_per_session": 5,
 			"prohibited_ingredients": [],
 			"weighing_procedure": "Timbangan Digital Panitia & Cek Posisi Kail",
 			"summary_bullets": [
@@ -140,6 +147,15 @@ static func get_offline_pond_rules(pond_id: String) -> Dictionary:
 	var fallback: Dictionary = presets["pond_jakarta_lele"].duplicate(true)
 	fallback["pond_id"] = pond_id
 	fallback["prohibited_ingredients"] = []
+	if pond_id == "pond_bogor_vip":
+		fallback["allow_chumming_boman"] = false
+		fallback["max_chum_per_session"] = 0
+	elif pond_id == "pond_bekasi":
+		fallback["allow_chumming_boman"] = true
+		fallback["max_chum_per_session"] = 2
+	else:
+		fallback["allow_chumming_boman"] = true
+		fallback["max_chum_per_session"] = 5
 	return fallback
 
 
@@ -182,12 +198,23 @@ func create_room_rest(pond_id: String, room_type: String, password: String = "",
 
 func join_quickplay(pond_id: String = "pond_subang", room_type: String = "public") -> void:
 	if not NetworkManager.is_socket_authenticated():
-		room_status_message.emit("Menunggu autentikasi WebSocket...")
+		room_status_message.emit(LocalizationManager.t("ctrl_wait_ws_auth") if LocalizationManager != null else "Menunggu autentikasi WebSocket...")
 		return
 	NetworkManager.send_message("JOIN_ROOM", {
 		"mode": "quickplay",
 		"pond_id": pond_id,
 		"room_type": room_type,
+	})
+
+
+func join_busiest_room(fallback_pond_id: String = "pond_jakarta_lele") -> void:
+	if not NetworkManager.is_socket_authenticated():
+		room_status_message.emit(LocalizationManager.t("ctrl_wait_ws_auth") if LocalizationManager != null else "Menunggu autentikasi WebSocket...")
+		return
+	NetworkManager.send_message("JOIN_ROOM", {
+		"mode": "busiest",
+		"pond_id": fallback_pond_id,
+		"room_type": "public",
 	})
 
 
@@ -231,6 +258,8 @@ func request_sit_station(station_id: int) -> void:
 		return
 	if current_mode != GameMode.ONLINE_MULTIPLAYER:
 		return
+	if _local_player != null:
+		_local_player._suppress_move_until_msec = Time.get_ticks_msec() + 900
 	NetworkManager.send_message("STATION_ACTION", {
 		"action": "sit",
 		"station_id": station_id,
@@ -334,13 +363,13 @@ func _on_socket_authenticated(payload: Dictionary) -> void:
 	var resumable := String(payload.get("resumable_room_id", ""))
 	var saved_resume := NetworkManager.get_resume_token()
 	if not resumable.is_empty() and not saved_resume.is_empty():
-		room_status_message.emit("Memulihkan sesi kolam aktif (%s)..." % resumable)
+		room_status_message.emit(LocalizationManager.t("ctrl_resuming_room", [resumable]) if LocalizationManager != null else ("Memulihkan sesi kolam aktif (%s)..." % resumable))
 		join_direct_room(resumable, "", saved_resume)
 
 
 func _on_socket_disconnected(reason: String) -> void:
 	if current_mode == GameMode.ONLINE_MULTIPLAYER:
-		room_status_message.emit("Koneksi terputus (%s) — mencoba reconnect otomatis..." % reason)
+		room_status_message.emit(LocalizationManager.t("ctrl_reconnecting", [reason]) if LocalizationManager != null else ("Koneksi terputus (%s) — mencoba reconnect otomatis..." % reason))
 
 
 func _on_ws_message(msg_type: String, payload: Dictionary, _envelope: Dictionary) -> void:
@@ -363,6 +392,12 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _envelope: Dictionary
 			var angler := String(payload.get("player_id", ""))
 			if _remote_players.has(angler):
 				_remote_players[angler].show_bait_change()
+		"CHUM_ACCEPTED":
+			var chum_pid := String(payload.get("player_id", ""))
+			var chum_pos := Vector3(float(payload.get("x", 0.0)), 0.0, float(payload.get("z", 0.0)))
+			AudioManager.play_chum_splash(chum_pid != AuthenticationManager.player_id)
+			if _arena_node != null and _arena_node.has_method("register_water_splash"):
+				_arena_node.register_water_splash(chum_pos, 1.32)
 		"CAST_ACCEPTED":
 			_handle_cast_accepted(payload)
 		"BITE_EVENT":
@@ -399,6 +434,13 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _envelope: Dictionary
 			_handle_pond_atmosphere(payload)
 		"LANDING_RESULT":
 			_handle_landing_result(payload)
+		"CHUM_ACCEPTED":
+			var c_pid := String(payload.get("player_id", ""))
+			var is_remote_chum := (c_pid != AuthenticationManager.player_id)
+			var cpos := Vector3(float(payload.get("x", 0.0)), 0.0, float(payload.get("z", 0.0)))
+			AudioManager.play_chum_splash(is_remote_chum)
+			if _arena_node != null and _arena_node.has_method("register_water_splash"):
+				_arena_node.register_water_splash(cpos, 1.35)
 
 
 func _handle_room_joined(payload: Dictionary) -> void:
@@ -561,7 +603,7 @@ func _handle_fight_event(payload: Dictionary) -> void:
 	var pid := String(payload.get("player_id", ""))
 	var ev := String(payload.get("event", ""))
 	if pid == AuthenticationManager.player_id and _local_player != null:
-		if ev in ["bite_missed", "line_snapped", "fish_escaped", "line_retrieved"]:
+		if ev in ["bite_missed", "line_snapped", "rod_snapped", "fish_escaped", "line_retrieved"]:
 			_local_player.on_line_cleared(ev)
 			if _arena_node != null and _arena_node.get("fish_visuals") != null:
 				_arena_node.fish_visuals.hide_active_fight_fish()
@@ -705,6 +747,15 @@ func _on_rooms_listed(_result: int, code: int, _headers: PackedStringArray, body
 	var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
 	if typeof(parsed) == TYPE_DICTIONARY:
 		var d: Dictionary = parsed
+		total_online_players = int(d.get("total_online_players", 0))
+		if typeof(d.get("busiest_room")) == TYPE_DICTIONARY:
+			busiest_room = d["busiest_room"]
+		else:
+			busiest_room = {}
+		if typeof(d.get("scheduled_event")) == TYPE_DICTIONARY:
+			scheduled_event = d["scheduled_event"]
+		else:
+			scheduled_event = {}
 		if typeof(d.get("pond_rules")) == TYPE_DICTIONARY:
 			all_pond_rules = d["pond_rules"]
 			if all_pond_rules.has(current_pond_id):

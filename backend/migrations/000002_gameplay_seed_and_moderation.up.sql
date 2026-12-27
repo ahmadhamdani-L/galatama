@@ -49,6 +49,16 @@ ON CONFLICT (id) DO UPDATE SET
     drag_smoothness = EXCLUDED.drag_smoothness,
     stats_json = EXCLUDED.stats_json;
 
+-- Expand ingredient_type check constraint for authentic Indonesian Galatama bait categories
+ALTER TABLE bait_ingredients DROP CONSTRAINT IF EXISTS bait_ingredients_ingredient_type_check;
+ALTER TABLE bait_ingredients ADD CONSTRAINT bait_ingredients_ingredient_type_check CHECK (
+    ingredient_type IN (
+        'base_pellet', 'essence_aroma', 'protein_booster', 'secret_attractant',
+        'binder_flour', 'grain_sweet', 'sweet_aroma', 'meat_protein',
+        'fish_protein', 'nut_aroma', 'creamy_base'
+    )
+);
+
 -- Authentic Indonesian Galatama Bait Ingredients
 INSERT INTO bait_ingredients (id, name, ingredient_type, gold_price, aroma_profile, species_affinity)
 VALUES

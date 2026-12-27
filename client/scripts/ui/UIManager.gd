@@ -14,6 +14,7 @@ var _results: Control
 const Widgets := preload("res://scripts/ui/PremiumWidgets.gd")
 const FishingHUDPanelScript := preload("res://scripts/ui/FishingHUDPanel.gd")
 const RacikUmpanOverlayScript := preload("res://scripts/ui/RacikUmpanOverlay.gd")
+const TutorialOverlayScript := preload("res://scripts/ui/TutorialOverlay.gd")
 const SocialShopModalScript := preload("res://scripts/ui/SocialShopModal.gd")
 
 var _auth_panel: PanelContainer
@@ -22,6 +23,38 @@ var _ingame_hud_root: Control
 var _racik_overlay: Control
 var _fishing_panel: Control
 var _drawer_modal: PanelContainer
+var _tutorial_overlay: PanelContainer
+var _lang_btn_auth: Button
+var _lang_btn_lobby: Button
+var _auth_guest_btn: Button
+var _auth_practice_btn: Button
+var _auth_subtitle_lbl: Label
+var _auth_more_btn: Button
+var _lobby_heading_lbl: Label
+var _lobby_bag_btn: Button
+var _lobby_rec_btn: Button
+var _lobby_quest_btn: Button
+var _lobby_guide_btn: Button
+var _hud_chat_badge_pill: PanelContainer
+var _hud_chat_badge_lbl: Label
+var _unread_chat_count: int = 0
+var _settings_gfx_btn: Button
+var _settings_sfx_btn: Button
+var _settings_vib_btn: Button
+var _settings_shop_btn: Button
+var _settings_guide_btn: Button
+var _settings_soc_btn: Button
+var _vol_labels: Dictionary = {}
+var _lobby_enter_btn: Button
+var _lobby_draw_btn: Button
+var _lobby_create_btn: Button
+var _lobby_browse_btn: Button
+var _lobby_refresh_btn: Button
+var _lobby_join_code_btn: Button
+var _settings_title_lbl: Label
+var _settings_lang_btn: Button
+var _settings_leave_btn: Button
+var _settings_close_btn: Button
 var _rules_modal: PanelContainer
 var _rules_modal_lbl: Label
 
@@ -55,6 +88,7 @@ var _session_clock_sec: float = 6332.0 # 01:45:32 authentic Galatama round clock
 
 # Left Floating Live Leaderboard
 var _live_lb_card: PanelContainer
+var _live_lb_hdr_btn: Button
 var _live_lb_rows: VBoxContainer
 
 # Bottom-Left Virtual Joystick & Location Pill
@@ -63,8 +97,21 @@ var _loc_pond_lbl: Label
 var _sit_tap: Button
 var _loc_lapak_lbl: Label
 
-# Emote quick popup
+# Emote quick popup & Reconnect status banner
 var _emote_popup: PanelContainer
+var _emote_buttons: Dictionary = {}
+var _acc_inv_btn: Button
+var _dis_inv_btn: Button
+var _reconnect_banner: PanelContainer
+var _reconnect_lbl: Label
+var _was_disconnected_in_room: bool = false
+var _spectate_banner: PanelContainer
+var _spectate_lbl: Label
+var _spectate_back_btn: Button
+var _spectate_cam: Camera3D
+var _spectate_target_pid: String = ""
+var _spectate_angle: float = 0.0
+var _event_reminded_key: String = ""
 
 # Auth & Lobby inputs
 var _server_input: LineEdit
@@ -83,6 +130,14 @@ var _password_input: LineEdit
 var _room_list_box: VBoxContainer
 var _lobby_rules_lbl: Label
 var _lobby_info_lbl: Label
+var _busiest_btn: Button
+var _event_banner: PanelContainer
+var _event_banner_lbl: Label
+var _event_join_btn: Button
+var _event_countdown_sec: float = 0.0
+var _event_is_live: bool = false
+var _event_pond_id: String = "pond_jakarta_lele"
+var _event_title_str: String = ""
 
 # CLI Automated Multi-Client Playtest Flags
 var _auto_online: bool = false
@@ -125,9 +180,38 @@ const ROOM_TYPES := [
 
 func _ready() -> void:
 	_build_ui()
+	_apply_mobile_safe_area()
+	if get_viewport() != null:
+		get_viewport().size_changed.connect(_apply_mobile_safe_area)
 	call_deferred("_wire_scene_controllers")
 	_connect_signals()
 	_parse_demo_cli_args()
+	AudioManager.set_pond_ambience_active(false)
+	AudioManager.set_lobby_bgm_active(true)
+
+
+func _apply_mobile_safe_area() -> void:
+	# Protect HUD from camera punch-holes / notches on 19.5:9 & 20:9 Android screens and tablets (#20)
+	var win_sz: Vector2i = DisplayServer.window_get_size()
+	var safe: Rect2i = DisplayServer.get_display_safe_area()
+	var pad_l: float = 0.0
+	var pad_r: float = 0.0
+	var pad_t: float = 0.0
+	var pad_b: float = 0.0
+	if win_sz.x > 0 and win_sz.y > 0 and safe.size.x > 0 and safe.size.y > 0 and get_viewport() != null:
+		var vp_sz: Vector2 = get_viewport().get_visible_rect().size
+		var sx: float = vp_sz.x / float(win_sz.x)
+		var sy: float = vp_sz.y / float(win_sz.y)
+		pad_l = clampf(float(safe.position.x) * sx, 0.0, 64.0)
+		pad_t = clampf(float(safe.position.y) * sy, 0.0, 40.0)
+		pad_r = clampf(float(win_sz.x - (safe.position.x + safe.size.x)) * sx, 0.0, 64.0)
+		pad_b = clampf(float(win_sz.y - (safe.position.y + safe.size.y)) * sy, 0.0, 32.0)
+	for ctrl in [_ingame_hud_root, _fishing_panel]:
+		if ctrl != null:
+			ctrl.offset_left = pad_l
+			ctrl.offset_top = pad_t
+			ctrl.offset_right = -pad_r
+			ctrl.offset_bottom = -pad_b
 
 
 func _wire_scene_controllers() -> void:
@@ -155,6 +239,8 @@ func _wire_scene_controllers() -> void:
 	)
 
 	_drawer_modal.setup(chat_ctrl, _lb_ctrl_ref, _tourney_ctrl_ref, style, _fishing_ctrl_ref)
+	if _tutorial_overlay != null:
+		_tutorial_overlay.bind_controllers(_fishing_ctrl_ref)
 
 	if _fishing_ctrl_ref != null:
 		if not _auto_rig_type.is_empty():
@@ -178,11 +264,13 @@ func _wire_scene_controllers() -> void:
 		_tourney_ctrl_ref.tournament_state_changed.connect(_on_tourney_timer_updated)
 	if chat_ctrl != null:
 		chat_ctrl.room_invitation_received.connect(_on_room_invitation)
+		chat_ctrl.chat_message_received.connect(_on_hud_chat_received)
+	InventoryController.retention_updated.connect(func(_r, _a): _refresh_quest_badge())
 
 
 func _open_racik_umpan_scene() -> void:
 	if RoomManager.local_station_id <= 0:
-		_show_trophy_toast("Duduk di salah satu Lapak terlebih dahulu sebelum meracik umpan!")
+		_show_trophy_toast(LocalizationManager.t("ui_sit_before_bait") if LocalizationManager != null else "Duduk di salah satu Lapak terlebih dahulu sebelum meracik umpan!")
 		return
 	if RoomManager._local_player != null:
 		RoomManager._local_player.cancel_cast_windup()
@@ -241,6 +329,19 @@ func _process(delta: float) -> void:
 	if _ingame_hud_root.visible and (_tourney_ctrl_ref == null or _tourney_ctrl_ref.remaining_seconds <= 0):
 		_session_clock_sec = maxf(0.0, _session_clock_sec - delta)
 		_round_clock_lbl.text = _format_hms(int(_session_clock_sec))
+
+	if _lobby_panel != null and _lobby_panel.visible and _event_countdown_sec > 0.0:
+		var prev_sec := int(_event_countdown_sec)
+		_event_countdown_sec = maxf(0.0, _event_countdown_sec - delta)
+		if int(_event_countdown_sec) != prev_sec:
+			_render_event_banner_text()
+			if not _event_is_live and int(_event_countdown_sec) <= 300 and _event_reminded_key != ("soon:" + _event_title_str):
+				_event_reminded_key = "soon:" + _event_title_str
+				AudioManager.play_toa_announcement()
+				_show_trophy_toast(LocalizationManager.t("event_reminder_soon", [_event_title_str]) if LocalizationManager != null else ("⏰ PENGINGAT TURNAMEN: %s dimulai < 5 menit!" % _event_title_str))
+
+	if not _spectate_target_pid.is_empty():
+		_update_spectator_camera(delta)
 
 	if not _auto_online:
 		return
@@ -335,7 +436,11 @@ static func _format_hms(total_sec: int) -> String:
 func _connect_signals() -> void:
 	AuthenticationManager.auth_succeeded.connect(_on_auth_succeeded)
 	AuthenticationManager.auth_failed.connect(_on_auth_failed)
+	AuthenticationManager.profile_updated.connect(func(_p: Dictionary):
+		_refresh_telemetry_bar()
+	)
 	NetworkManager.socket_authenticated.connect(_on_ws_authenticated)
+	NetworkManager.socket_disconnected.connect(_on_ws_disconnected)
 	NetworkManager.protocol_error.connect(_on_protocol_error)
 	NetworkManager.latency_updated.connect(_on_latency_updated)
 	RoomManager.room_list_updated.connect(_on_room_list_updated)
@@ -374,18 +479,28 @@ func _build_ui() -> void:
 	add_child(_fishing_panel)
 
 	_racik_overlay = RacikUmpanOverlayScript.new()
+	_racik_overlay.visibility_changed.connect(func():
+		if _racik_overlay.visible:
+			_ingame_hud_root.visible = false
+			_fishing_panel.visible = false
+			if _trophy_banner != null:
+				_trophy_banner.visible = false
+		elif RoomManager.current_mode != RoomManager.GameMode.NONE:
+			_ingame_hud_root.visible = true
+			_fishing_panel.visible = (RoomManager.local_station_id > 0)
+	)
 	add_child(_racik_overlay)
 
-	# Trophy / Babon Catch Toast Banner (centered cleanly at top sky Y=74..112 so it NEVER clips or overlaps top-right waiting pill!)
+	# Trophy / Babon Catch Toast Banner (strictly below top profile/currency bar Y=76..114 so it NEVER covers Gold/Tickets!)
 	_trophy_banner = PanelContainer.new()
 	_trophy_banner.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.16, 0.12, 0.04, 0.94), 18, Color(1.0, 0.82, 0.25, 0.9), 2))
-	_trophy_banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_trophy_banner.offset_left = -355
-	_trophy_banner.offset_top = 74
-	_trophy_banner.offset_right = 355
-	_trophy_banner.offset_bottom = 112
 	_trophy_banner.visible = false
 	add_child(_trophy_banner)
+	_trophy_banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_trophy_banner.offset_left = -340
+	_trophy_banner.offset_top = 76
+	_trophy_banner.offset_right = 340
+	_trophy_banner.offset_bottom = 114
 	_trophy_lbl = Label.new()
 	_trophy_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_trophy_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -412,13 +527,56 @@ func _build_ui() -> void:
 	var inv_btns := HBoxContainer.new()
 	inv_v.add_child(inv_btns)
 	var acc_inv := Button.new()
-	acc_inv.text = "Masuk Undangan"
+	acc_inv.text = LocalizationManager.t("ui_accept_inv") if LocalizationManager != null else "Masuk Undangan"
 	acc_inv.pressed.connect(_accept_room_invite)
 	inv_btns.add_child(acc_inv)
+	_acc_inv_btn = acc_inv
 	var dis_inv := Button.new()
-	dis_inv.text = "Abaikan"
+	dis_inv.text = LocalizationManager.t("ui_dismiss_inv") if LocalizationManager != null else "Abaikan"
 	dis_inv.pressed.connect(func(): _invite_banner.visible = false)
 	inv_btns.add_child(dis_inv)
+	_dis_inv_btn = dis_inv
+
+	# Persistent Auto-Reconnect Status Banner (stays visible until socket recovers!)
+	_reconnect_banner = PanelContainer.new()
+	_reconnect_banner.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.32, 0.11, 0.09, 0.96), 16, Color(1.0, 0.45, 0.25, 0.92), 2))
+	_reconnect_banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_reconnect_banner.offset_left = -310
+	_reconnect_banner.offset_top = 12
+	_reconnect_banner.offset_right = 310
+	_reconnect_banner.offset_bottom = 52
+	_reconnect_banner.visible = false
+	add_child(_reconnect_banner)
+	_reconnect_lbl = Label.new()
+	_reconnect_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_reconnect_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_reconnect_lbl.add_theme_font_size_override("font_size", 13)
+	_reconnect_lbl.modulate = Color(1.0, 0.92, 0.72)
+	_reconnect_lbl.text = LocalizationManager.t("ui_reconnecting_banner") if LocalizationManager != null else "⚠ Koneksi terputus — menyambung ulang otomatis..."
+	_reconnect_banner.add_child(_reconnect_lbl)
+
+	# Spectator Camera Banner (Watch another real angler fight a Babon live!)
+	_spectate_banner = PanelContainer.new()
+	_spectate_banner.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.07, 0.15, 0.22, 0.94), 16, Color(0.42, 0.88, 1.0, 0.78), 2))
+	_spectate_banner.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_spectate_banner.offset_left = -250
+	_spectate_banner.offset_top = -126
+	_spectate_banner.offset_right = 250
+	_spectate_banner.offset_bottom = -80
+	_spectate_banner.visible = false
+	add_child(_spectate_banner)
+	var sp_row := HBoxContainer.new()
+	sp_row.add_theme_constant_override("separation", 10)
+	_spectate_banner.add_child(sp_row)
+	_spectate_lbl = Label.new()
+	_spectate_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_spectate_lbl.add_theme_font_size_override("font_size", 13)
+	_spectate_lbl.modulate = Color(0.84, 0.96, 1.0)
+	sp_row.add_child(_spectate_lbl)
+	_spectate_back_btn = Button.new()
+	_spectate_back_btn.text = LocalizationManager.t("spec_back_btn") if LocalizationManager != null else "← Kembali ke Lapakku"
+	_spectate_back_btn.pressed.connect(_stop_spectating)
+	sp_row.add_child(_spectate_back_btn)
 
 	# Drawer Modal & Pond Rules Modal
 	_drawer_modal = SocialShopModalScript.new()
@@ -434,8 +592,14 @@ func _build_ui() -> void:
 	)
 	add_child(_drawer_modal)
 
+	_tutorial_overlay = TutorialOverlayScript.new()
+	_ingame_hud_root.add_child(_tutorial_overlay)
+
 	_build_pond_rules_settings_modal()
 	_build_auth_and_lobby_panels()
+	if LocalizationManager != null:
+		LocalizationManager.language_changed.connect(func(_l): _apply_localized_ui_texts())
+		_apply_localized_ui_texts()
 
 
 func _build_top_left_profile_and_currencies() -> void:
@@ -657,7 +821,8 @@ func _build_left_floating_live_leaderboard() -> void:
 	var h_btn := Button.new()
 	h_btn.flat = true
 	h_btn.add_theme_font_size_override("font_size", 13)
-	h_btn.text = "Klasemen sementara"
+	h_btn.text = LocalizationManager.t("hud_standings_hdr") if LocalizationManager != null else "Klasemen sementara"
+	_live_lb_hdr_btn = h_btn
 	h_btn.pressed.connect(func(): _drawer_modal.open_tab(0))
 	h_row.add_child(h_btn)
 
@@ -680,7 +845,7 @@ func _populate_live_lb_rows(entries: Array) -> void:
 		var empty_l := Label.new()
 		empty_l.add_theme_font_size_override("font_size", 11)
 		empty_l.modulate = Color(0.74, 0.82, 0.90)
-		empty_l.text = "Belum ada tangkapan sah"
+		empty_l.text = LocalizationManager.t("hud_no_catches") if LocalizationManager != null else "Belum ada tangkapan sah"
 		_live_lb_rows.add_child(empty_l)
 		return
 
@@ -712,7 +877,7 @@ func _populate_live_lb_rows(entries: Array) -> void:
 		var w_val: float = float(e.get("best_fish_kg", 0.0))
 		if _lb_ctrl_ref != null and _lb_ctrl_ref.ranking_mode == "total_weight":
 			w_val = float(e.get("total_weight_kg", w_val))
-		kg.text = "%.1f kg" % w_val
+		kg.text = LocalizationManager.format_weight_kg(w_val, false) if LocalizationManager != null else ("%.2f kg" % w_val).replace(".", ",")
 		r.add_child(kg)
 
 
@@ -795,8 +960,28 @@ func _build_right_edge_social_buttons() -> void:
 	chat_b.offset_top = -62
 	chat_b.offset_right = -16
 	chat_b.offset_bottom = -10
-	chat_b.pressed.connect(func(): _drawer_modal.open_tab(1))
+	chat_b.pressed.connect(func():
+		_unread_chat_count = 0
+		_refresh_chat_badge()
+		_drawer_modal.open_tab(1)
+	)
 	_ingame_hud_root.add_child(chat_b)
+
+	_hud_chat_badge_pill = PanelContainer.new()
+	_hud_chat_badge_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_chat_badge_pill.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.92, 0.18, 0.18, 0.96), 10, Color(1.0, 0.82, 0.82, 0.8), 1))
+	_hud_chat_badge_pill.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+	_hud_chat_badge_pill.offset_left = -30
+	_hud_chat_badge_pill.offset_top = -66
+	_hud_chat_badge_pill.offset_right = -10
+	_hud_chat_badge_pill.offset_bottom = -46
+	_hud_chat_badge_pill.visible = false
+	_ingame_hud_root.add_child(_hud_chat_badge_pill)
+	_hud_chat_badge_lbl = Label.new()
+	_hud_chat_badge_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hud_chat_badge_lbl.add_theme_font_size_override("font_size", 10)
+	_hud_chat_badge_lbl.text = "1"
+	_hud_chat_badge_pill.add_child(_hud_chat_badge_lbl)
 
 	var emo_b := Widgets.CircularActionButton.new("emote", "", Vector2(52, 52), false)
 	emo_b.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
@@ -806,6 +991,18 @@ func _build_right_edge_social_buttons() -> void:
 	emo_b.offset_bottom = 56
 	emo_b.pressed.connect(func(): _emote_popup.visible = not _emote_popup.visible)
 	_ingame_hud_root.add_child(emo_b)
+
+	var spec_b := Button.new()
+	spec_b.text = "👁"
+	spec_b.add_theme_font_size_override("font_size", 20)
+	spec_b.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.08, 0.14, 0.20, 0.90), 26, Color(0.45, 0.88, 1.0, 0.65), 2))
+	spec_b.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+	spec_b.offset_left = -68
+	spec_b.offset_top = 66
+	spec_b.offset_right = -16
+	spec_b.offset_bottom = 118
+	spec_b.pressed.connect(_cycle_spectator_target)
+	_ingame_hud_root.add_child(spec_b)
 
 	_emote_popup = PanelContainer.new()
 	_emote_popup.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.07, 0.11, 0.15, 0.94), 14))
@@ -822,9 +1019,10 @@ func _build_right_edge_social_buttons() -> void:
 	eg.add_theme_constant_override("h_separation", 6)
 	eg.add_theme_constant_override("v_separation", 6)
 	_emote_popup.add_child(eg)
-	for pair in [["Sapa 👋", "wave"], ["Sorak 🙌", "cheer"], ["Juara 🏆", "trophy"], ["Tawa 😄", "laugh"]]:
+	for pair in [["emo_wave", "wave"], ["emo_cheer", "cheer"], ["emo_trophy", "trophy"], ["emo_laugh", "laugh"]]:
 		var eb := Button.new()
-		eb.text = pair[0]
+		var ekey: String = pair[0]
+		eb.text = LocalizationManager.t(ekey) if LocalizationManager != null else ekey
 		eb.add_theme_font_size_override("font_size", 12)
 		var eid: String = pair[1]
 		eb.pressed.connect(func():
@@ -833,16 +1031,17 @@ func _build_right_edge_social_buttons() -> void:
 				RoomManager._local_player.trigger_emote(eid)
 		)
 		eg.add_child(eb)
+		_emote_buttons[ekey] = eb
 
 
 func _build_pond_rules_settings_modal() -> void:
 	_rules_modal = PanelContainer.new()
 	_rules_modal.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.06, 0.10, 0.14, 0.96), 18, Color(0.95, 0.80, 0.25, 0.65), 2))
 	_rules_modal.set_anchors_preset(Control.PRESET_CENTER)
-	_rules_modal.offset_left = -320
-	_rules_modal.offset_top = -205
-	_rules_modal.offset_right = 320
-	_rules_modal.offset_bottom = 205
+	_rules_modal.offset_left = -360
+	_rules_modal.offset_top = -255
+	_rules_modal.offset_right = 360
+	_rules_modal.offset_bottom = 255
 	_rules_modal.visible = false
 	add_child(_rules_modal)
 
@@ -855,80 +1054,136 @@ func _build_pond_rules_settings_modal() -> void:
 	title.add_theme_font_size_override("font_size", 17)
 	title.text = "ATURAN RESMI KOLAM & PENGATURAN"
 	rv.add_child(title)
+	_settings_title_lbl = title
 	rv.add_child(HSeparator.new())
 
 	_rules_modal_lbl = Label.new()
 	_rules_modal_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_rules_modal_lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_rules_modal_lbl.add_theme_font_size_override("font_size", 13)
+	_rules_modal_lbl.add_theme_font_size_override("font_size", 12)
 	rv.add_child(_rules_modal_lbl)
 
-	var btn_row := HBoxContainer.new()
-	btn_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	btn_row.add_theme_constant_override("separation", 8)
+	# Separate Audio Volume Sliders (Music BGM, Sound FX, Pond Ambience)
+	var vol_box := VBoxContainer.new()
+	vol_box.add_theme_constant_override("separation", 4)
+	rv.add_child(vol_box)
+	for vspec in [
+		["audio_music", AudioManager.music_volume, func(v: float): AudioManager.set_music_volume(v)],
+		["audio_sfx", AudioManager.sfx_volume, func(v: float): AudioManager.set_sfx_volume(v)],
+		["audio_ambience", AudioManager.ambience_volume, func(v: float): AudioManager.set_ambience_volume(v)],
+	]:
+		var vr := HBoxContainer.new()
+		vr.add_theme_constant_override("separation", 8)
+		vol_box.add_child(vr)
+		var vl := Label.new()
+		vl.custom_minimum_size = Vector2(118, 0)
+		vl.add_theme_font_size_override("font_size", 12)
+		vl.text = LocalizationManager.t(String(vspec[0])) if LocalizationManager != null else String(vspec[0])
+		vr.add_child(vl)
+		_vol_labels[String(vspec[0])] = vl
+		var sl := HSlider.new()
+		sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sl.min_value = 0.0
+		sl.max_value = 1.0
+		sl.step = 0.05
+		sl.value = float(vspec[1])
+		vr.add_child(sl)
+		var vp := Label.new()
+		vp.custom_minimum_size = Vector2(40, 0)
+		vp.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		vp.add_theme_font_size_override("font_size", 11)
+		vp.text = "%d%%" % int(round(sl.value * 100.0))
+		vr.add_child(vp)
+		var cb: Callable = vspec[2]
+		sl.value_changed.connect(func(nv: float):
+			vp.text = "%d%%" % int(round(nv * 100.0))
+			cb.call(nv)
+		)
+
+	var btn_row := HFlowContainer.new()
+	btn_row.alignment = FlowContainer.ALIGNMENT_CENTER
+	btn_row.add_theme_constant_override("h_separation", 8)
+	btn_row.add_theme_constant_override("v_separation", 6)
 	rv.add_child(btn_row)
 
 	var gfx_b := Button.new()
-	gfx_b.text = "Grafis: %s" % GraphicsSettingsManager.preset_name()
 	gfx_b.pressed.connect(func():
 		AudioManager.play_ui_tap()
 		var next_p := (GraphicsSettingsManager.current_preset + 1) % 3
 		GraphicsSettingsManager.apply_preset(next_p)
-		gfx_b.text = "Grafis: %s" % GraphicsSettingsManager.preset_name()
+		_refresh_settings_button_texts()
 	)
 	btn_row.add_child(gfx_b)
+	_settings_gfx_btn = gfx_b
 
 	var sfx_b := Button.new()
-	sfx_b.text = "Suara: Bisu" if AudioManager.master_muted else "Suara: Aktif"
 	sfx_b.pressed.connect(func():
 		var muted := AudioManager.toggle_mute()
-		sfx_b.text = "Suara: Bisu" if muted else "Suara: Aktif"
+		_refresh_settings_button_texts()
 		if not muted:
 			AudioManager.play_ui_tap()
 	)
 	btn_row.add_child(sfx_b)
+	_settings_sfx_btn = sfx_b
 
 	var vib_b := Button.new()
-	vib_b.text = "Getar: Aktif" if HapticManager.haptics_enabled else "Getar: Mati"
 	vib_b.pressed.connect(func():
 		var next_h := not HapticManager.haptics_enabled
 		HapticManager.set_haptics_enabled(next_h)
-		vib_b.text = "Getar: Aktif" if next_h else "Getar: Mati"
+		_refresh_settings_button_texts()
 		if next_h:
 			HapticManager.play_nibble()
 	)
 	btn_row.add_child(vib_b)
+	_settings_vib_btn = vib_b
 
 	var shop_b := Button.new()
 	shop_b.text = "Toko Peralatan"
 	shop_b.pressed.connect(func(): _rules_modal.visible = false; _drawer_modal.open_tab(2))
 	btn_row.add_child(shop_b)
+	_settings_shop_btn = shop_b
 
 	var guide_b := Button.new()
-	guide_b.text = "Panduan Pemula"
+	guide_b.text = "Ulangi Tutorial"
 	guide_b.pressed.connect(func():
 		AudioManager.play_ui_tap()
 		_rules_modal.visible = false
+		if _tutorial_overlay != null:
+			_tutorial_overlay.start_tutorial()
 		if _fishing_panel != null and _fishing_panel.has_method("set_onboarding_enabled"):
 			_fishing_panel.set_onboarding_enabled(true)
 	)
 	btn_row.add_child(guide_b)
+	_settings_guide_btn = guide_b
+
+	_settings_lang_btn = Button.new()
+	_settings_lang_btn.text = LocalizationManager.get_current_badge() if LocalizationManager != null else "ID"
+	_settings_lang_btn.pressed.connect(func():
+		AudioManager.play_ui_tap()
+		if LocalizationManager != null:
+			LocalizationManager.cycle_language()
+	)
+	btn_row.add_child(_settings_lang_btn)
 
 	var soc_b := Button.new()
 	soc_b.text = "Teman & Klan"
 	soc_b.pressed.connect(func(): _rules_modal.visible = false; _drawer_modal.open_tab(3))
 	btn_row.add_child(soc_b)
+	_settings_soc_btn = soc_b
 
 	var leave_b := Button.new()
 	leave_b.text = "Keluar Kolam"
 	leave_b.modulate = Color(1.0, 0.55, 0.55)
 	leave_b.pressed.connect(func(): _rules_modal.visible = false; _on_leave_pressed())
 	btn_row.add_child(leave_b)
+	_settings_leave_btn = leave_b
 
 	var cls_b := Button.new()
 	cls_b.text = "Tutup"
 	cls_b.pressed.connect(func(): _rules_modal.visible = false)
 	btn_row.add_child(cls_b)
+	_settings_close_btn = cls_b
+	_refresh_settings_button_texts()
 
 
 func _open_rules_and_settings_modal() -> void:
@@ -941,54 +1196,76 @@ func _on_pond_atmosphere_updated(conds: Dictionary, _clues: Array, aroma_sat: fl
 		return
 	var w: String = String(conds.get("weather", "clear"))
 	var temp_c: int = int(round(float(conds.get("temperature_c", 30.0))))
-	var sat_tag: String = " · Essen Jenuh" if aroma_sat > 0.58 else ""
+	var sat_tag: String = (LocalizationManager.t("weather_sat") if LocalizationManager != null else " · Essen Jenuh") if aroma_sat > 0.58 else ""
 	match w:
 		"light_rain":
 			_weather_icon.icon_kind = "weather_rain"
-			_weather_lbl.text = "Hujan %d°C%s" % [temp_c, sat_tag]
+			var w_r := LocalizationManager.t("weather_rain") if LocalizationManager != null else "Hujan"
+			_weather_lbl.text = "%s %d°C%s" % [w_r, temp_c, sat_tag]
 		"overcast":
 			_weather_icon.icon_kind = "weather_cloud"
-			_weather_lbl.text = "Mendung %d°C%s" % [temp_c, sat_tag]
+			var w_c := LocalizationManager.t("weather_cloud") if LocalizationManager != null else "Mendung"
+			_weather_lbl.text = "%s %d°C%s" % [w_c, temp_c, sat_tag]
 		_:
 			_weather_icon.icon_kind = "weather_sun"
-			_weather_lbl.text = "Cerah %d°C%s" % [temp_c, sat_tag]
+			var w_s := LocalizationManager.t("weather_clear") if LocalizationManager != null else "Cerah"
+			_weather_lbl.text = "%s %d°C%s" % [w_s, temp_c, sat_tag]
 	_weather_icon.queue_redraw()
 	var tod: String = String(conds.get("time_of_day", "day"))
 	if _time_btn != null and _time_icon != null:
 		if tod == "night":
 			_time_icon.icon_kind = "moon"
-			_time_btn.text = "Malam Starlight"
+			_time_btn.text = LocalizationManager.t("tod_night") if LocalizationManager != null else "Malam Starlight"
 		elif tod == "dusk":
 			_time_icon.icon_kind = "dusk"
-			_time_btn.text = "Sore Senja"
+			_time_btn.text = LocalizationManager.t("tod_dusk") if LocalizationManager != null else "Sore Senja"
 		else:
 			_time_icon.icon_kind = "weather_sun"
-			_time_btn.text = "Siang"
+			_time_btn.text = LocalizationManager.t("tod_day") if LocalizationManager != null else "Siang"
 		_time_icon.queue_redraw()
 
 
 static func _format_pond_rules_text(r: Dictionary) -> String:
+	var non_id: bool = (LocalizationManager != null and LocalizationManager.current_lang != "id")
+	if non_id and LocalizationManager.has_method("translate_pond_rules_summary"):
+		var tr_sum: String = LocalizationManager.translate_pond_rules_summary(r)
+		if not tr_sum.is_empty():
+			return tr_sum
 	if r.is_empty():
+		if non_id:
+			return "OFFICIAL GALATAMA POND RULES\n\n• 1 active rod & barbless single hook required.\n• ONLY valid mouth-hooked fish count (foul-hook = 0 pts).\n• Mandatory Catch & Release after official digital weigh-in."
 		return "ATURAN KOLAM\n\n• Gunakan satu joran dan kail tanpa kait balik.\n• Hanya kail di mulut ikan yang dihitung.\n• Lepaskan ikan setelah ditimbang."
 	var lines: PackedStringArray = []
-	lines.append("Lokasi: %s" % String(r.get("venue_name", "Kolam Galatama")))
+	var vname := String(r.get("venue_name", "Kolam Galatama"))
 	var tech_raw: String = String(r.get("rig_technique", "Pelampung / Glosor"))
+	var max_h: int = int(r.get("max_hooks_per_rig", 1))
+	var max_t: float = float(r.get("max_line_tension_kg", 16.0))
+	var babon_kg: float = float(r.get("babon_threshold_kg", 5.5))
+	var jp_kg: float = float(r.get("jackpot_threshold_kg", 8.2))
+	var jp_gold: int = int(r.get("jackpot_bonus_gold", 350))
+	if non_id:
+		var tech_en: String = String({"float_and_glosor": "Float / Bottom", "glosor_bottom_only": "Bottom Ledger Only", "float_pelampung_only": "Float Rig Only"}.get(tech_raw, "Float / Bottom"))
+		lines.append("Venue: %s" % vname)
+		lines.append("Rig: %s | Max Hooks: %d | Max Line: %.1f kg" % [tech_en, max_h, max_t])
+		lines.append("Trophy Babon: >= %.1f kg | Jackpot: >= %.1f kg (+%d Gold)" % [babon_kg, jp_kg, jp_gold])
+		lines.append("Weigh-In: Official Judge Digital Scale & Hook Location Check")
+		lines.append("")
+		lines.append("• 1 active rod & barbless hook only (no treble/barbed hooks).")
+		var banned: Array = r.get("prohibited_ingredients", [])
+		if not banned.is_empty():
+			lines.append("• Prohibited bait ingredients at this venue: %s." % ", ".join(banned).replace("ing_", ""))
+		lines.append("• MANDATORY MOUTH-HOOKED VALIDATION — Body/tail/fin foul-hooks score 0 pts.")
+		lines.append("• Mandatory Catch & Release alive after weighing.")
+		return "\n".join(lines)
+	lines.append("Lokasi: %s" % vname)
 	var tech_map := {
 		"float_and_glosor": "Pelampung / Glosor",
 		"glosor_bottom_only": "Khusus Glosor (Dasaran)",
 		"float_pelampung_only": "Khusus Pelampung",
 	}
 	var tech_lbl: String = String(tech_map.get(tech_raw, tech_raw))
-	lines.append("Teknik: %s | Maks Kail: %d | Batas Senar: %.1f kg" % [
-		tech_lbl,
-		int(r.get("max_hooks_per_rig", 1)),
-		float(r.get("max_line_tension_kg", 16.0)),
-	])
-	lines.append("Syarat Indukan Babon: >= %.1f kg | Jackpot: >= %.1f kg (+%d Gold)" % [
-		float(r.get("babon_threshold_kg", 5.5)),
-		float(r.get("jackpot_threshold_kg", 8.2)),
-		int(r.get("jackpot_bonus_gold", 350)),
-	])
+	lines.append("Teknik: %s | Maks Kail: %d | Batas Senar: %.1f kg" % [tech_lbl, max_h, max_t])
+	lines.append("Syarat Indukan Babon: >= %.1f kg | Jackpot: >= %.1f kg (+%d Gold)" % [babon_kg, jp_kg, jp_gold])
 	lines.append("Prosedur Timbang: %s" % String(r.get("weighing_procedure", "Timbangan Digital Panitia")))
 	lines.append("")
 	var bullets: Array = r.get("summary_bullets", [])
@@ -1035,7 +1312,7 @@ func _build_auth_and_lobby_panels() -> void:
 		bar.color = tone
 		bar.custom_minimum_size = Vector2(66, 4)
 		stripe.add_child(bar)
-	Art.heading(auth_vbox, "Pilih lapakmu. Buru babon!", 17, Color("#cde3d9"))
+	_auth_subtitle_lbl = Art.heading(auth_vbox, "Pilih lapakmu. Buru babon!", 17, Color("#cde3d9"))
 
 	_server_input = LineEdit.new()
 	_server_input.text = NetworkManager.http_base_url
@@ -1053,6 +1330,7 @@ func _build_auth_and_lobby_panels() -> void:
 	guest_btn.pressed.connect(_on_guest_login_pressed)
 	Art.primary(guest_btn)
 	auth_vbox.add_child(guest_btn)
+	_auth_guest_btn = guest_btn
 
 	var g_hbox := HBoxContainer.new()
 	g_hbox.visible = false
@@ -1069,6 +1347,16 @@ func _build_auth_and_lobby_panels() -> void:
 	practice_btn.text = "Latihan tanpa internet"
 	practice_btn.pressed.connect(_on_offline_practice_pressed)
 	auth_vbox.add_child(practice_btn)
+	_auth_practice_btn = practice_btn
+
+	_lang_btn_auth = Button.new()
+	_lang_btn_auth.text = "🌐 " + (LocalizationManager.get_current_badge() if LocalizationManager != null else "🇮🇩 ID")
+	_lang_btn_auth.pressed.connect(func():
+		AudioManager.play_ui_tap()
+		if LocalizationManager != null:
+			LocalizationManager.cycle_language()
+	)
+	auth_vbox.add_child(_lang_btn_auth)
 	var more := Button.new()
 	more.text = "Google dan pengaturan server"
 	more.flat = true
@@ -1078,6 +1366,7 @@ func _build_auth_and_lobby_panels() -> void:
 		_server_input.visible = open
 	)
 	auth_vbox.add_child(more)
+	_auth_more_btn = more
 	auth_vbox.add_child(_server_input)
 	auth_vbox.add_child(g_hbox)
 	_google_token_input.secret = true
@@ -1176,8 +1465,8 @@ func _build_venue_browser() -> void:
 	lt_row.add_child(_lobby_tix_lbl)
 
 	var lob_bag_btn := Button.new()
-	lob_bag_btn.text = "🎒 Tas & Toko Alat"
-	lob_bag_btn.custom_minimum_size = Vector2(142, 34)
+	lob_bag_btn.text = "Tas & Toko Alat"
+	lob_bag_btn.custom_minimum_size = Vector2(128, 34)
 	lob_bag_btn.add_theme_font_size_override("font_size", 12)
 	Art.primary(lob_bag_btn)
 	lob_bag_btn.pressed.connect(func():
@@ -1185,10 +1474,11 @@ func _build_venue_browser() -> void:
 		_drawer_modal.open_tab(2)
 	)
 	lt_row.add_child(lob_bag_btn)
+	_lobby_bag_btn = lob_bag_btn
 
 	var lob_rec_btn := Button.new()
-	lob_rec_btn.text = "🏛 Rekor & Fishdex"
-	lob_rec_btn.custom_minimum_size = Vector2(138, 34)
+	lob_rec_btn.text = "Rekor & Fishdex"
+	lob_rec_btn.custom_minimum_size = Vector2(124, 34)
 	lob_rec_btn.add_theme_font_size_override("font_size", 12)
 	lob_rec_btn.pressed.connect(func():
 		AudioManager.play_ui_tap()
@@ -1196,6 +1486,40 @@ func _build_venue_browser() -> void:
 		_drawer_modal.open_tab(0)
 	)
 	lt_row.add_child(lob_rec_btn)
+	_lobby_rec_btn = lob_rec_btn
+
+	var lob_quest_btn := Button.new()
+	lob_quest_btn.text = "Misi"
+	lob_quest_btn.custom_minimum_size = Vector2(74, 34)
+	lob_quest_btn.add_theme_font_size_override("font_size", 12)
+	lob_quest_btn.pressed.connect(func():
+		AudioManager.play_ui_tap()
+		_drawer_modal.open_tab(4)
+	)
+	lt_row.add_child(lob_quest_btn)
+	_lobby_quest_btn = lob_quest_btn
+
+	var lob_guide_btn := Button.new()
+	lob_guide_btn.text = "Panduan"
+	lob_guide_btn.custom_minimum_size = Vector2(82, 34)
+	lob_guide_btn.add_theme_font_size_override("font_size", 12)
+	lob_guide_btn.pressed.connect(func():
+		AudioManager.play_ui_tap()
+		_drawer_modal.open_tab(5)
+	)
+	lt_row.add_child(lob_guide_btn)
+	_lobby_guide_btn = lob_guide_btn
+
+	_lang_btn_lobby = Button.new()
+	_lang_btn_lobby.custom_minimum_size = Vector2(96, 34)
+	_lang_btn_lobby.add_theme_font_size_override("font_size", 12)
+	_lang_btn_lobby.text = LocalizationManager.get_current_badge() if LocalizationManager != null else "ID"
+	_lang_btn_lobby.pressed.connect(func():
+		AudioManager.play_ui_tap()
+		if LocalizationManager != null:
+			LocalizationManager.cycle_language()
+	)
+	lt_row.add_child(_lang_btn_lobby)
 
 	var lob_v := VBoxContainer.new()
 	_lobby_panel.add_child(lob_v)
@@ -1205,7 +1529,7 @@ func _build_venue_browser() -> void:
 	lob_v.offset_top = 24
 	lob_v.offset_bottom = 528
 	lob_v.add_theme_constant_override("separation", 10)
-	Art.heading(lob_v, "Pilih Sesi & Kolam", 30, Color.WHITE)
+	_lobby_heading_lbl = Art.heading(lob_v, "Pilih Sesi & Kolam", 30, Color.WHITE)
 
 	# Sleek Segmented Mode Pills (replaces raw native OptionButton!)
 	var mode_pills_row := HBoxContainer.new()
@@ -1235,6 +1559,40 @@ func _build_venue_browser() -> void:
 	_lobby_rules_lbl.text = "Memuat peraturan resmi kolam..."
 	rules_preview_card.add_child(_lobby_rules_lbl)
 
+	_event_banner = PanelContainer.new()
+	_event_banner.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.20, 0.14, 0.05, 0.94), 14, Color(0.98, 0.80, 0.28, 0.85), 2))
+	_event_banner.visible = false
+	lob_v.add_child(_event_banner)
+	var ev_row := HBoxContainer.new()
+	ev_row.add_theme_constant_override("separation", 8)
+	_event_banner.add_child(ev_row)
+	_event_banner_lbl = Label.new()
+	_event_banner_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_event_banner_lbl.add_theme_font_size_override("font_size", 11)
+	_event_banner_lbl.modulate = Color(1.0, 0.92, 0.56)
+	_event_banner_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ev_row.add_child(_event_banner_lbl)
+	_event_join_btn = Button.new()
+	_event_join_btn.custom_minimum_size = Vector2(112, 34)
+	_event_join_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_event_join_btn.add_theme_font_size_override("font_size", 12)
+	_event_join_btn.text = LocalizationManager.t("event_join_btn") if LocalizationManager != null else "Gabung Event"
+	Art.primary(_event_join_btn)
+	_event_join_btn.pressed.connect(func():
+		AudioManager.play_ui_tap()
+		_auto_draw_on_join = true
+		RoomManager.join_quickplay(_event_pond_id, "tournament")
+	)
+	ev_row.add_child(_event_join_btn)
+
+	_busiest_btn = Button.new()
+	_busiest_btn.custom_minimum_size = Vector2(0, 38)
+	_busiest_btn.add_theme_font_size_override("font_size", 13)
+	_busiest_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.11, 0.30, 0.24, 0.96), 14, Color(0.32, 0.92, 0.62, 0.85), 2))
+	_busiest_btn.text = "🔥 Gabung Kolam Teramai · Cek Pemain Online..."
+	_busiest_btn.pressed.connect(_on_join_busiest_pressed)
+	lob_v.add_child(_busiest_btn)
+
 	var cta_row := HBoxContainer.new()
 	cta_row.add_theme_constant_override("separation", 8)
 	lob_v.add_child(cta_row)
@@ -1249,6 +1607,7 @@ func _build_venue_browser() -> void:
 	)
 	Art.primary(qp_btn)
 	cta_row.add_child(qp_btn)
+	_lobby_enter_btn = qp_btn
 
 	var qp_kocok_btn := Button.new()
 	qp_kocok_btn.custom_minimum_size = Vector2(158, 40)
@@ -1260,6 +1619,7 @@ func _build_venue_browser() -> void:
 		_on_quickplay_pressed()
 	)
 	cta_row.add_child(qp_kocok_btn)
+	_lobby_draw_btn = qp_kocok_btn
 
 	var action_row := HBoxContainer.new()
 	action_row.add_theme_constant_override("separation", 8)
@@ -1269,16 +1629,19 @@ func _build_venue_browser() -> void:
 	create_btn.text = "Buat Ruangan Baru"
 	create_btn.pressed.connect(_on_create_room_pressed)
 	action_row.add_child(create_btn)
+	_lobby_create_btn = create_btn
 
 	var refresh_btn := Button.new()
 	refresh_btn.text = "Segarkan Daftar"
 	refresh_btn.pressed.connect(func(): RoomManager.fetch_public_rooms())
+	_lobby_refresh_btn = refresh_btn
 	var browse := Button.new()
 	browse.text = "Daftar Ruangan Aktif"
 	browse.toggle_mode = true
 	browse.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	create_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	action_row.add_child(browse)
+	_lobby_browse_btn = browse
 	var extra := VBoxContainer.new()
 	extra.add_theme_constant_override("separation", 8)
 	lob_v.add_child(extra)
@@ -1305,10 +1668,14 @@ func _build_venue_browser() -> void:
 	_style_lobby_mode_pills("public")
 
 	browse.toggled.connect(func(open):
-		browse.text = "← Kembali ke Aturan" if open else "Daftar Ruangan Aktif"
+		browse.text = (LocalizationManager.t("ui_browse_back") if open else LocalizationManager.t("lobby_browse_btn")) if LocalizationManager != null else ("← Kembali ke Aturan" if open else "Daftar Ruangan Aktif")
 		extra.visible = open
 		details.visible = not open
 		cta_row.visible = not open
+		if _busiest_btn != null:
+			_busiest_btn.visible = not open
+		if _event_banner != null and not _event_title_str.is_empty():
+			_event_banner.visible = not open
 		if open:
 			RoomManager.fetch_public_rooms()
 	)
@@ -1332,6 +1699,7 @@ func _build_venue_browser() -> void:
 	join_code_btn.text = "Gabung Kode"
 	join_code_btn.pressed.connect(_on_join_code_pressed)
 	priv_row.add_child(join_code_btn)
+	_lobby_join_code_btn = join_code_btn
 
 	extra.add_child(refresh_btn)
 	var scroll := ScrollContainer.new()
@@ -1388,14 +1756,14 @@ func _on_pond_rules_updated(_active: Dictionary, _all: Dictionary) -> void:
 
 func _on_guest_login_pressed() -> void:
 	NetworkManager.configure_server_url(_server_input.text)
-	_auth_status_lbl.text = "Menghubungkan ke kolam…"
+	_auth_status_lbl.text = LocalizationManager.t("ui_connecting") if LocalizationManager != null else "Menghubungkan ke kolam…"
 	AuthenticationManager.login_as_guest(_name_input.text)
 
 
 func _on_google_login_pressed() -> void:
 	NetworkManager.configure_server_url(_server_input.text)
 	if _google_token_input.text.strip_edges().is_empty():
-		_auth_status_lbl.text = "Masukkan Google ID Token dari SDK Google Sign-In."
+		_auth_status_lbl.text = LocalizationManager.t("ui_enter_gtoken") if LocalizationManager != null else "Masukkan Google ID Token dari SDK Google Sign-In."
 		return
 	AuthenticationManager.login_with_google(_google_token_input.text.strip_edges(), _name_input.text)
 
@@ -1404,23 +1772,130 @@ func _on_offline_practice_pressed() -> void:
 	_auth_panel.visible = false
 	_lobby_panel.visible = false
 	_ingame_hud_root.visible = true
+	AudioManager.set_lobby_bgm_active(false)
+	AudioManager.set_pond_ambience_active(true)
 	RoomManager.start_singleplayer_practice()
 	_refresh_telemetry_bar()
+	if _tutorial_overlay != null:
+		_tutorial_overlay.maybe_start_for_new_player()
+
+
+func _apply_localized_ui_texts() -> void:
+	if LocalizationManager == null:
+		return
+	var badge := LocalizationManager.get_current_badge()
+	if _lang_btn_auth != null:
+		_lang_btn_auth.text = badge
+	if _lang_btn_lobby != null:
+		_lang_btn_lobby.text = badge
+	if _settings_lang_btn != null:
+		_settings_lang_btn.text = LocalizationManager.t("settings_lang") + ": " + badge
+	if _auth_subtitle_lbl != null:
+		_auth_subtitle_lbl.text = LocalizationManager.t("auth_subtitle")
+	if _name_input != null:
+		_name_input.placeholder_text = LocalizationManager.t("auth_name_ph")
+	if _auth_guest_btn != null:
+		_auth_guest_btn.text = LocalizationManager.t("auth_guest_btn")
+	if _auth_practice_btn != null:
+		_auth_practice_btn.text = LocalizationManager.t("auth_offline_btn")
+	if _auth_more_btn != null:
+		_auth_more_btn.text = LocalizationManager.t("auth_more_btn")
+	if _lobby_heading_lbl != null:
+		_lobby_heading_lbl.text = LocalizationManager.t("lobby_heading")
+	if _lobby_bag_btn != null:
+		_lobby_bag_btn.text = LocalizationManager.t("lobby_bag_btn")
+	if _lobby_rec_btn != null:
+		_lobby_rec_btn.text = LocalizationManager.t("lobby_rec_btn")
+	if _lobby_quest_btn != null:
+		_lobby_quest_btn.text = LocalizationManager.t("lobby_quest_btn")
+	if _lobby_guide_btn != null:
+		_lobby_guide_btn.text = LocalizationManager.t("lobby_guide_btn")
+	if _lobby_enter_btn != null:
+		_lobby_enter_btn.text = LocalizationManager.t("lobby_enter_btn")
+	if _lobby_draw_btn != null:
+		_lobby_draw_btn.text = LocalizationManager.t("lobby_draw_btn")
+	if _lobby_create_btn != null:
+		_lobby_create_btn.text = LocalizationManager.t("lobby_create_btn")
+	if _lobby_browse_btn != null:
+		_lobby_browse_btn.text = LocalizationManager.t("lobby_back_rules") if _lobby_browse_btn.button_pressed else LocalizationManager.t("lobby_browse_btn")
+	if _lobby_refresh_btn != null:
+		_lobby_refresh_btn.text = LocalizationManager.t("lobby_refresh_btn")
+	if _lobby_join_code_btn != null:
+		_lobby_join_code_btn.text = LocalizationManager.t("lobby_join_code_btn")
+	if _invite_code_input != null:
+		_invite_code_input.placeholder_text = LocalizationManager.t("lobby_code_ph")
+	if _password_input != null:
+		_password_input.placeholder_text = LocalizationManager.t("lobby_pw_ph")
+	if _settings_title_lbl != null:
+		_settings_title_lbl.text = LocalizationManager.t("settings_title")
+	if _settings_leave_btn != null:
+		_settings_leave_btn.text = LocalizationManager.t("settings_leave")
+	if _settings_close_btn != null:
+		_settings_close_btn.text = LocalizationManager.t("settings_close")
+	_refresh_settings_button_texts()
+	_refresh_quest_badge()
+	var mkeys := {"public": "mode_public", "tournament": "mode_tournament", "night_public": "mode_night", "casual": "mode_casual", "private": "mode_private"}
+	for mk in mkeys.keys():
+		if _mode_pill_buttons.has(mk):
+			(_mode_pill_buttons[mk] as Button).text = LocalizationManager.t(mkeys[mk])
+	if _live_lb_hdr_btn != null:
+		_live_lb_hdr_btn.text = LocalizationManager.t("hud_standings_hdr")
+	if _kocok_btn != null:
+		_kocok_btn.text = LocalizationManager.t("hud_draw_short")
+	if _event_join_btn != null:
+		_event_join_btn.text = LocalizationManager.t("event_join_btn")
+	if _acc_inv_btn != null:
+		_acc_inv_btn.text = LocalizationManager.t("ui_accept_inv")
+	if _dis_inv_btn != null:
+		_dis_inv_btn.text = LocalizationManager.t("ui_dismiss_inv")
+	if _reconnect_lbl != null:
+		_reconnect_lbl.text = LocalizationManager.t("ui_reconnecting_banner")
+	if _spectate_back_btn != null:
+		_spectate_back_btn.text = LocalizationManager.t("spec_back_btn")
+	for ek in _emote_buttons.keys():
+		var ebtn: Button = _emote_buttons[ek]
+		if is_instance_valid(ebtn):
+			ebtn.text = LocalizationManager.t(String(ek))
+	_render_event_banner_text()
+	_refresh_lobby_pond_rules_preview()
+	_refresh_telemetry_bar()
+	_on_pond_atmosphere_updated(RoomManager.pond_conditions, RoomManager.pond_surface_clues, RoomManager.room_aroma_saturation)
+	if _lb_ctrl_ref != null:
+		_populate_live_lb_rows(_lb_ctrl_ref.entries)
+	else:
+		_populate_live_lb_rows([])
+	_refresh_busiest_cta({})
 
 
 func _on_auth_succeeded(profile: Dictionary) -> void:
 	InventoryController.apply_profile_loadout(profile)
 	InventoryController.fetch_shop_catalog()
 	InventoryController.fetch_inventory()
-	_auth_status_lbl.text = "Login berhasil (%s). Menyiapkan daftar kolam…" % String(profile.get("display_name", ""))
+	InventoryController.fetch_season_pass()
+	InventoryController.fetch_clan_war()
+	_auth_status_lbl.text = LocalizationManager.t("ui_login_ok_fmt", [String(profile.get("display_name", ""))]) if LocalizationManager != null else ("Login berhasil (%s). Menyiapkan daftar kolam…" % String(profile.get("display_name", "")))
 	NetworkManager.connect_with_token(AuthenticationManager.access_token, NetworkManager.get_resume_token())
 
 
 func _on_auth_failed(err: String) -> void:
-	_auth_status_lbl.text = "Gagal autentikasi: " + err
+	_auth_status_lbl.text = LocalizationManager.t("ui_auth_fail_fmt", [err]) if LocalizationManager != null else ("Gagal autentikasi: " + err)
+
+
+func _on_ws_disconnected(_reason: String) -> void:
+	if RoomManager.current_mode == RoomManager.GameMode.ONLINE_MULTIPLAYER and _ingame_hud_root.visible:
+		_was_disconnected_in_room = true
+		if _reconnect_banner != null:
+			_reconnect_lbl.text = LocalizationManager.t("ui_reconnecting_banner") if LocalizationManager != null else "⚠ Koneksi terputus — menyambung ulang otomatis..."
+			_reconnect_banner.visible = true
 
 
 func _on_ws_authenticated(_payload: Dictionary) -> void:
+	if _reconnect_banner != null:
+		_reconnect_banner.visible = false
+	if _was_disconnected_in_room:
+		_was_disconnected_in_room = false
+		_show_trophy_toast(LocalizationManager.t("ui_reconnected_ok") if LocalizationManager != null else "✓ Tersambung kembali ke server kolam!")
+		return
 	_auth_panel.visible = false
 	_lobby_panel.visible = true
 	_refresh_telemetry_bar()
@@ -1431,18 +1906,43 @@ func _on_ws_authenticated(_payload: Dictionary) -> void:
 
 
 func _on_quickplay_pressed() -> void:
-	_lobby_info_lbl.text = "Mencari kolam aktif dengan slot tersedia..."
+	_lobby_info_lbl.text = LocalizationManager.t("ui_searching_room") if LocalizationManager != null else "Mencari kolam aktif dengan slot tersedia..."
 	RoomManager.join_quickplay(_selected_pond_id(), _selected_room_type())
 
 
+func _on_join_busiest_pressed() -> void:
+	AudioManager.play_ui_tap()
+	_auto_draw_on_join = false
+	_lobby_info_lbl.text = LocalizationManager.t("ui_searching_busiest") if LocalizationManager != null else "Mencari kolam dengan pemancing asli terbanyak..."
+	RoomManager.join_busiest_room(_selected_pond_id())
+
+
+func _refresh_busiest_cta(ponds: Dictionary) -> void:
+	if _busiest_btn == null:
+		return
+	var br: Dictionary = RoomManager.busiest_room
+	var cur_p: int = int(br.get("current_players", 0))
+	var max_p: int = maxi(1, int(br.get("max_players", 50)))
+	if not br.is_empty() and cur_p > 0:
+		var pid: String = String(br.get("pond_id", ""))
+		var pname: String = String(ponds.get(pid, pid))
+		for pd in PONDS:
+			if String(pd[0]) == pid:
+				pname = String(pd[1])
+				break
+		_busiest_btn.text = LocalizationManager.t("lobby_busiest_fmt", [cur_p, max_p, pname]) if LocalizationManager != null else ("🔥 Gabung Kolam Teramai · %d/%d Online (%s)" % [cur_p, max_p, pname])
+	else:
+		_busiest_btn.text = LocalizationManager.t("lobby_busiest_empty_fmt", [RoomManager.total_online_players]) if LocalizationManager != null else ("🔥 Gabung Kolam Utama · Jadi Pemancing Pertama (%d Online)" % RoomManager.total_online_players)
+
+
 func _on_create_room_pressed() -> void:
-	_lobby_info_lbl.text = "Membuat ruangan kolam baru di server..."
+	_lobby_info_lbl.text = LocalizationManager.t("ui_creating_room") if LocalizationManager != null else "Membuat ruangan kolam baru di server..."
 	RoomManager.create_room_rest(_selected_pond_id(), _selected_room_type(), _password_input.text, 50)
 
 
 func _on_join_code_pressed() -> void:
 	if _invite_code_input.text.strip_edges().is_empty():
-		_lobby_info_lbl.text = "Masukkan 6 karakter kode undangan ruangan private."
+		_lobby_info_lbl.text = LocalizationManager.t("ui_enter_code_6") if LocalizationManager != null else "Masukkan 6 karakter kode undangan ruangan private."
 		return
 	RoomManager.join_by_invite_code(_invite_code_input.text, _password_input.text)
 
@@ -1453,8 +1953,51 @@ func _on_room_created(summary: Dictionary) -> void:
 		RoomManager.join_direct_room(rid, _password_input.text)
 
 
+func _refresh_scheduled_event_banner() -> void:
+	if _event_banner == null:
+		return
+	var se: Dictionary = RoomManager.scheduled_event
+	if se.is_empty():
+		_event_banner.visible = false
+		return
+	var act: Variant = se.get("active_event", null)
+	var nxt: Variant = se.get("next_event", null)
+	if typeof(act) == TYPE_DICTIONARY and not (act as Dictionary).is_empty():
+		var ad: Dictionary = act
+		_event_is_live = true
+		_event_title_str = String(ad.get("title", "Galatama Akbar"))
+		_event_pond_id = String(ad.get("pond_id", "pond_jakarta_lele"))
+		_event_countdown_sec = float(maxi(0, int(se.get("ends_in_sec", 0))))
+	elif typeof(nxt) == TYPE_DICTIONARY and not (nxt as Dictionary).is_empty():
+		var nd: Dictionary = nxt
+		_event_is_live = false
+		_event_title_str = String(nd.get("title", "Galatama Akbar"))
+		_event_pond_id = String(nd.get("pond_id", "pond_jakarta_lele"))
+		_event_countdown_sec = float(maxi(0, int(se.get("starts_in_sec", 0))))
+	else:
+		_event_banner.visible = false
+		return
+	_event_banner.visible = not (_lobby_browse_btn != null and _lobby_browse_btn.button_pressed)
+	_render_event_banner_text()
+	if _event_is_live and _event_reminded_key != ("live:" + _event_title_str):
+		_event_reminded_key = "live:" + _event_title_str
+		_show_trophy_toast(LocalizationManager.t("event_reminder_live", [_event_title_str]) if LocalizationManager != null else ("🏆 TURNAMEN AKBAR DIMULAI: %s LIVE!" % _event_title_str))
+
+
+func _render_event_banner_text() -> void:
+	if _event_banner_lbl == null or _event_title_str.is_empty():
+		return
+	var clock_str := _format_hms(int(_event_countdown_sec))
+	if _event_is_live:
+		_event_banner_lbl.text = LocalizationManager.t("event_live_fmt", [_event_title_str, clock_str]) if LocalizationManager != null else ("🏆 LIVE: %s · Sisa %s" % [_event_title_str, clock_str])
+	else:
+		_event_banner_lbl.text = LocalizationManager.t("event_next_fmt", [_event_title_str, clock_str]) if LocalizationManager != null else ("⏰ Event Akbar: %s · Mulai %s" % [_event_title_str, clock_str])
+
+
 func _on_room_list_updated(rooms: Array, ponds: Dictionary) -> void:
 	_refresh_lobby_pond_rules_preview()
+	_refresh_busiest_cta(ponds)
+	_refresh_scheduled_event_banner()
 	for child in _room_list_box.get_children():
 		child.queue_free()
 	if rooms.is_empty():
@@ -1464,7 +2007,7 @@ func _on_room_list_updated(rooms: Array, ponds: Dictionary) -> void:
 		var empty_lbl := Label.new()
 		empty_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		empty_lbl.modulate = Color(0.80, 0.88, 0.94)
-		empty_lbl.text = "Belum ada ruangan publik aktif. Klik [Setuju Aturan & Masuk] atau [Buat Ruangan Baru]."
+		empty_lbl.text = LocalizationManager.t("ui_no_rooms") if LocalizationManager != null else "Belum ada ruangan publik aktif. Klik [Setuju Aturan & Masuk] atau [Buat Ruangan Baru]."
 		empty_card.add_child(empty_lbl)
 		return
 	for item in rooms:
@@ -1517,11 +2060,11 @@ func _on_room_list_updated(rooms: Array, ponds: Dictionary) -> void:
 		var occ_l := Label.new()
 		occ_l.add_theme_font_size_override("font_size", 11)
 		occ_l.modulate = Color(0.76, 0.88, 0.94)
-		occ_l.text = "%d / %d Lapak Terisi" % [cur_p, max_p]
+		occ_l.text = LocalizationManager.t("ui_occ_fmt", [cur_p, max_p]) if LocalizationManager != null else ("%d / %d Lapak Terisi" % [cur_p, max_p])
 		occ_row.add_child(occ_l)
 
 		var jbtn := Button.new()
-		jbtn.text = "Masuk"
+		jbtn.text = LocalizationManager.t("ui_enter_btn") if LocalizationManager != null else "Masuk"
 		jbtn.custom_minimum_size = Vector2(74, 34)
 		Art.primary(jbtn)
 		var target_id: String = String(r.get("room_id", ""))
@@ -1530,10 +2073,15 @@ func _on_room_list_updated(rooms: Array, ponds: Dictionary) -> void:
 
 
 func _on_room_joined(_info: Dictionary) -> void:
+	_was_disconnected_in_room = false
+	if _reconnect_banner != null:
+		_reconnect_banner.visible = false
 	_auth_panel.visible = false
 	_lobby_panel.visible = false
 	_drawer_modal.visible = false
 	_ingame_hud_root.visible = true
+	AudioManager.set_lobby_bgm_active(false)
+	AudioManager.set_pond_ambience_active(true)
 	_refresh_telemetry_bar()
 	if _prefer_night_session:
 		_prefer_night_session = false
@@ -1544,6 +2092,10 @@ func _on_room_joined(_info: Dictionary) -> void:
 
 
 func _on_room_left(_reason: String) -> void:
+	_stop_spectating()
+	_was_disconnected_in_room = false
+	if _reconnect_banner != null:
+		_reconnect_banner.visible = false
 	if is_instance_valid(_results):
 		_results.queue_free()
 	_racik_overlay.close_racik_mode()
@@ -1553,6 +2105,8 @@ func _on_room_left(_reason: String) -> void:
 	_rules_modal.visible = false
 	_lobby_panel.visible = NetworkManager.is_socket_authenticated()
 	_auth_panel.visible = not _lobby_panel.visible
+	AudioManager.set_pond_ambience_active(false)
+	AudioManager.set_lobby_bgm_active(true)
 	if _lobby_panel.visible:
 		RoomManager.fetch_public_rooms()
 
@@ -1583,36 +2137,100 @@ func _show_trophy_toast(msg: String) -> void:
 	_trophy_timer = 4.5
 
 
+func _refresh_settings_button_texts() -> void:
+	var gfx_keys := ["gfx_low", "gfx_medium", "gfx_high"]
+	var gidx := clampi(GraphicsSettingsManager.current_preset, 0, 2)
+	var gfx_nm := LocalizationManager.t(gfx_keys[gidx]) if LocalizationManager != null else GraphicsSettingsManager.preset_name()
+	if _settings_gfx_btn != null:
+		_settings_gfx_btn.text = LocalizationManager.t("settings_gfx_fmt", [gfx_nm]) if LocalizationManager != null else ("Grafis: %s" % gfx_nm)
+	if _settings_sfx_btn != null:
+		_settings_sfx_btn.text = (LocalizationManager.t("settings_sfx_off") if AudioManager.master_muted else LocalizationManager.t("settings_sfx_on")) if LocalizationManager != null else ("Suara: Bisu" if AudioManager.master_muted else "Suara: Aktif")
+	if _settings_vib_btn != null:
+		_settings_vib_btn.text = (LocalizationManager.t("settings_vib_on") if HapticManager.haptics_enabled else LocalizationManager.t("settings_vib_off")) if LocalizationManager != null else ("Getar: Aktif" if HapticManager.haptics_enabled else "Getar: Mati")
+	if _settings_shop_btn != null and LocalizationManager != null:
+		_settings_shop_btn.text = LocalizationManager.t("settings_shop")
+	if _settings_guide_btn != null and LocalizationManager != null:
+		_settings_guide_btn.text = LocalizationManager.t("settings_tutorial")
+	if _settings_soc_btn != null and LocalizationManager != null:
+		_settings_soc_btn.text = LocalizationManager.t("settings_social")
+	for vk in _vol_labels.keys():
+		var lbl: Label = _vol_labels[vk]
+		if is_instance_valid(lbl) and LocalizationManager != null:
+			lbl.text = LocalizationManager.t(String(vk))
+
+
+func _on_hud_chat_received(sender_id: String, disp_name: String, _clan_tag: String, _channel: String, text: String) -> void:
+	var resolved := LocalizationManager.resolve_quick_chat(text) if (LocalizationManager != null and LocalizationManager.has_method("resolve_quick_chat")) else text
+	var drawer_chat_open: bool = (_drawer_modal != null and _drawer_modal.visible and int(_drawer_modal.get("_active_tab")) == 1)
+	if not drawer_chat_open and _ingame_hud_root.visible:
+		if sender_id != AuthenticationManager.player_id:
+			_unread_chat_count += 1
+			_refresh_chat_badge()
+		_show_trophy_toast("💬 %s: %s" % [disp_name, resolved])
+
+
+func _refresh_chat_badge() -> void:
+	if _hud_chat_badge_pill == null or _hud_chat_badge_lbl == null:
+		return
+	_hud_chat_badge_pill.visible = _unread_chat_count > 0
+	_hud_chat_badge_lbl.text = str(mini(99, _unread_chat_count))
+
+
+func _refresh_quest_badge() -> void:
+	if _lobby_quest_btn == null:
+		return
+	var base := LocalizationManager.t("lobby_quest_btn") if LocalizationManager != null else "Misi"
+	var ret: Dictionary = InventoryController.retention_status
+	var pending := 0
+	if not ret.is_empty():
+		if not bool(ret.get("checked_in_today", false)):
+			pending += 1
+		for q in ret.get("daily_quests", []):
+			if typeof(q) == TYPE_DICTIONARY and not bool(q.get("claimed", false)) and int(q.get("progress", 0)) >= maxi(1, int(q.get("target", 1))):
+				pending += 1
+	_lobby_quest_btn.text = ("%s (%d)" % [base, pending]) if pending > 0 else base
+
+
 func _on_lapak_lottery_drawn(st_id: int) -> void:
-	var wil: String = "WILAYAH A" if st_id <= 25 else "WILAYAH B"
-	_show_trophy_toast("🎲 UNDIAN PANITIA GALATAMA: ANDA MENDAPAT LAPAK #%02d (%s)!" % [st_id, wil])
+	var wil: String = "ZONE A" if (LocalizationManager != null and LocalizationManager.current_lang != "id") else "WILAYAH A"
+	if st_id > 25:
+		wil = "ZONE B" if (LocalizationManager != null and LocalizationManager.current_lang != "id") else "WILAYAH B"
+	_show_trophy_toast(LocalizationManager.t("ui_lottery_toast_fmt", [st_id, wil]) if LocalizationManager != null else ("🎲 UNDIAN PANITIA GALATAMA: ANDA MENDAPAT LAPAK #%02d (%s)!" % [st_id, wil]))
 
 
 func _on_catch_announced(payload: Dictionary) -> void:
 	var tag := String(payload.get("clan_tag", ""))
 	var prefix := ("[" + tag + "] ") if not tag.is_empty() else ""
-	var ribbon_tag := " 🎀 IKAN PITA!" if bool(payload.get("has_jackpot_ribbon", false)) else ""
-	var rec_tag := " 🏅 REKOR BARU KOLAM!" if bool(payload.get("is_new_pond_record", false)) else ""
-	_show_trophy_toast("📢 [TOA PANITIA] %s%s menaikkan %s %.3f kg SAH DI MULUT di Lapak #%d!%s%s" % [
-		prefix,
-		String(payload.get("display_name", "")),
-		String(payload.get("species_name", "Ikan")),
-		float(payload.get("weight_kg", 0.0)),
-		int(payload.get("station_id", 0)),
-		ribbon_tag,
-		rec_tag,
-	])
+	var ribbon_tag := (LocalizationManager.t("ui_ribbon_tag") if LocalizationManager != null else " 🎀 IKAN PITA!") if bool(payload.get("has_jackpot_ribbon", false)) else ""
+	var rec_tag := (LocalizationManager.t("ui_new_rec_tag") if LocalizationManager != null else " 🏅 REKOR BARU KOLAM!") if bool(payload.get("is_new_pond_record", false)) else ""
+	var d_name := String(payload.get("display_name", ""))
+	var sp_name := String(payload.get("species_name", "Ikan"))
+	var wt_kg := float(payload.get("weight_kg", 0.0))
+	var wt_str := LocalizationManager.format_weight_kg(wt_kg, false) if LocalizationManager != null else ("%.2f kg" % wt_kg).replace(".", ",")
+	var st_no := int(payload.get("station_id", 0))
+	if LocalizationManager != null and LocalizationManager.current_lang == "en":
+		_show_trophy_toast(LocalizationManager.t("ui_toa_catch_fmt", [prefix, d_name, wt_str, sp_name, st_no, ribbon_tag, rec_tag]))
+	elif LocalizationManager != null:
+		_show_trophy_toast(LocalizationManager.t("ui_toa_catch_fmt", [prefix, d_name, sp_name, wt_str, st_no, ribbon_tag, rec_tag]))
+	else:
+		_show_trophy_toast("📢 [TOA PANITIA] %s%s menaikkan %s %s SAH DI MULUT di Lapak #%d!%s%s" % [prefix, d_name, sp_name, wt_str, st_no, ribbon_tag, rec_tag])
 
 
 func _on_room_invitation(payload: Dictionary) -> void:
 	_pending_invite = payload
 	var code := String(payload.get("invite_code", ""))
-	_invite_lbl.text = "Undangan dari %s ke %s (%s)%s" % [
+	var code_part := (" (%s)" % code) if not code.is_empty() else ""
+	_invite_lbl.text = LocalizationManager.t("ui_invite_from_fmt", [
+		String(payload.get("from_name", "Friend")),
+		String(payload.get("pond_id", "")),
+		String(payload.get("room_type", "")),
+		code_part,
+	]) if LocalizationManager != null else ("Undangan dari %s ke %s (%s)%s" % [
 		String(payload.get("from_name", "Teman")),
 		String(payload.get("pond_id", "")),
 		String(payload.get("room_type", "")),
-		(" Kode: " + code) if not code.is_empty() else ""
-	]
+		code_part,
+	])
 	_invite_banner.visible = true
 
 
@@ -1648,6 +2266,61 @@ func _set_status_banner(text: String) -> void:
 		_auth_status_lbl.text = text
 
 
+func _cycle_spectator_target() -> void:
+	AudioManager.play_ui_tap()
+	var pids: Array = RoomManager._remote_players.keys()
+	if pids.is_empty():
+		_show_trophy_toast(LocalizationManager.t("spec_none") if LocalizationManager != null else "Belum ada pemancing lain di kolam untuk ditonton.")
+		return
+	var next_idx := 0
+	if not _spectate_target_pid.is_empty():
+		var cur_i := pids.find(_spectate_target_pid)
+		next_idx = (cur_i + 1) % pids.size()
+	_spectate_target_pid = String(pids[next_idx])
+	var target: Node3D = RoomManager._remote_players[_spectate_target_pid]
+	if _spectate_cam == null:
+		_spectate_cam = Camera3D.new()
+		_spectate_cam.fov = 52.0
+		if RoomManager._arena_node != null:
+			RoomManager._arena_node.add_child(_spectate_cam)
+		else:
+			get_tree().root.add_child(_spectate_cam)
+	_spectate_cam.current = true
+	var d_nm := String(target.get("display_name")) if target != null else "Angler"
+	var st_id := int(target.get("station_id")) if target != null else 0
+	if _spectate_lbl != null:
+		_spectate_lbl.text = LocalizationManager.t("spec_watching_fmt", [d_nm, st_id]) if LocalizationManager != null else ("👁 Menonton: %s (Lapak #%d)" % [d_nm, st_id])
+	if _spectate_banner != null:
+		_spectate_banner.visible = true
+
+
+func _update_spectator_camera(delta: float) -> void:
+	if not RoomManager._remote_players.has(_spectate_target_pid):
+		_stop_spectating()
+		return
+	var target: Node3D = RoomManager._remote_players[_spectate_target_pid]
+	if not is_instance_valid(target) or not is_instance_valid(_spectate_cam):
+		_stop_spectating()
+		return
+	_spectate_angle += delta * 0.22
+	var focus := target.global_position + Vector3(0.0, 1.35, 0.0)
+	var offset := Vector3(sin(_spectate_angle) * 3.6, 1.9, cos(_spectate_angle) * 3.6)
+	_spectate_cam.global_position = _spectate_cam.global_position.lerp(focus + offset, minf(1.0, delta * 6.0))
+	_spectate_cam.look_at(focus, Vector3.UP)
+
+
+func _stop_spectating() -> void:
+	_spectate_target_pid = ""
+	if _spectate_banner != null:
+		_spectate_banner.visible = false
+	if is_instance_valid(_spectate_cam):
+		_spectate_cam.current = false
+	if RoomManager._local_player != null and RoomManager._local_player.has_method("get_camera_3d"):
+		var cam: Camera3D = RoomManager._local_player.get_camera_3d()
+		if cam != null:
+			cam.current = true
+
+
 func _on_station_btn_pressed() -> void:
 	if RoomManager.local_station_id > 0:
 		RoomManager.request_stand_station()
@@ -1656,10 +2329,11 @@ func _on_station_btn_pressed() -> void:
 		if near_id > 0:
 			RoomManager.request_sit_station(near_id)
 		else:
-			_show_trophy_toast("Dekati salah satu kursi Lapak (#1–#50) lalu tekan [E] untuk duduk.")
+			_show_trophy_toast(LocalizationManager.t("ui_approach_peg") if LocalizationManager != null else "Dekati salah satu kursi Lapak (#1–#50) lalu tekan [E] untuk duduk.")
 
 
 func _on_leave_pressed() -> void:
+	_stop_spectating()
 	if RoomManager.current_mode == RoomManager.GameMode.SINGLEPLAYER_PRACTICE:
 		RoomManager.leave_online_room()
 		_ingame_hud_root.visible = false
@@ -1690,16 +2364,21 @@ func _refresh_telemetry_bar() -> void:
 
 	if _round_players_lbl != null:
 		var total_in_room := RoomManager._remote_players.size() + 1
-		_round_players_lbl.text = "Total Peserta: %d" % total_in_room
-		_round_title_lbl.text = "Turnamen 1/1" if RoomManager.current_room_type == "tournament" else "Ronde 1/1"
+		_round_players_lbl.text = LocalizationManager.t("hud_players_fmt", [total_in_room]) if LocalizationManager != null else ("Total Peserta: %d" % total_in_room)
+		_round_title_lbl.text = (LocalizationManager.t("hud_tourney_fmt") if RoomManager.current_room_type == "tournament" else LocalizationManager.t("hud_round_fmt")) if LocalizationManager != null else ("Turnamen 1/1" if RoomManager.current_room_type == "tournament" else "Ronde 1/1")
 
 	if _loc_pond_lbl != null:
-		var v_name := String(RoomManager.active_pond_rules.get("venue_name", "Kolam Utama"))
-		if v_name.length() > 18:
-			v_name = "Kolam Utama"
+		var v_name := String(RoomManager.active_pond_rules.get("venue_name", ""))
+		if v_name.is_empty() or v_name.length() > 18:
+			v_name = LocalizationManager.t("hud_main_pond") if LocalizationManager != null else "Kolam Utama"
 		_loc_pond_lbl.text = v_name
-		_sit_tap.text = "Keluar lapak" if RoomManager.local_station_id > 0 else "Duduk"
-		_loc_lapak_lbl.text = ("Lapak %d" % RoomManager.local_station_id) if RoomManager.local_station_id > 0 else "Selasar"
+		if _kocok_btn != null and LocalizationManager != null:
+			_kocok_btn.text = LocalizationManager.t("hud_kocok_btn")
+		_sit_tap.text = (LocalizationManager.t("hud_leave_peg") if RoomManager.local_station_id > 0 else LocalizationManager.t("hud_sit_peg")) if LocalizationManager != null else ("Keluar lapak" if RoomManager.local_station_id > 0 else "Duduk")
+		if LocalizationManager != null:
+			_loc_lapak_lbl.text = LocalizationManager.t("hud_peg_fmt", [RoomManager.local_station_id]) if RoomManager.local_station_id > 0 else LocalizationManager.t("hud_walkway")
+		else:
+			_loc_lapak_lbl.text = ("Lapak %d" % RoomManager.local_station_id) if RoomManager.local_station_id > 0 else "Selasar"
 
 
 func _show_final_scores(kind: String, data: Dictionary, _env: Dictionary) -> void:
@@ -1726,8 +2405,8 @@ func _show_final_scores(kind: String, data: Dictionary, _env: Dictionary) -> voi
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 10)
 	card.add_child(column)
-	Art.heading(column, "🏆 PODIUM KEJUARAAN GALATAMA RESMI", 26)
-	var prize := Art.heading(column, "Belum ada tangkapan sah untukmu pada ronde ini", 16, Color("#ffe89c"))
+	Art.heading(column, LocalizationManager.t("ui_podium_title") if LocalizationManager != null else "🏆 PODIUM KEJUARAAN GALATAMA RESMI", 26)
+	var prize := Art.heading(column, LocalizationManager.t("ui_podium_none") if LocalizationManager != null else "Belum ada tangkapan sah untukmu pada ronde ini", 16, Color("#ffe89c"))
 
 	var cats: Dictionary = data.get("categories", {}) if typeof(data.get("categories")) == TYPE_DICTIONARY else (_lb_ctrl_ref.categories if _lb_ctrl_ref != null else {})
 	if not cats.is_empty():
@@ -1737,11 +2416,11 @@ func _show_final_scores(kind: String, data: Dictionary, _env: Dictionary) -> voi
 		pod_row.add_theme_constant_override("v_separation", 6)
 		column.add_child(pod_row)
 		for cpair in [
-			["🥇 INDUK C1", cats.get("induk_c1", {}), false],
-			["🥈 INDUK C2", cats.get("induk_c2", {}), false],
-			["🥉 INDUK C3", cats.get("induk_c3", {}), false],
-			["🚩 WILAYAH A (1–25)", cats.get("total_wilayah_a", {}), true],
-			["🚩 WILAYAH B (26–50)", cats.get("total_wilayah_b", {}), true],
+			[LocalizationManager.t("lb_c1") if LocalizationManager != null else "🥇 INDUK C1", cats.get("induk_c1", {}), false],
+			[LocalizationManager.t("lb_c2") if LocalizationManager != null else "🥈 INDUK C2", cats.get("induk_c2", {}), false],
+			[LocalizationManager.t("lb_c3") if LocalizationManager != null else "🥉 INDUK C3", cats.get("induk_c3", {}), false],
+			[LocalizationManager.t("lb_wa") if LocalizationManager != null else "🚩 WILAYAH A (1–25)", cats.get("total_wilayah_a", {}), true],
+			[LocalizationManager.t("lb_wb") if LocalizationManager != null else "🚩 WILAYAH B (26–50)", cats.get("total_wilayah_b", {}), true],
 		]:
 			var w_dict: Dictionary = cpair[1] if typeof(cpair[1]) == TYPE_DICTIONARY else {}
 			var is_tot: bool = bool(cpair[2])
@@ -1753,7 +2432,8 @@ func _show_final_scores(kind: String, data: Dictionary, _env: Dictionary) -> voi
 			pl.add_theme_font_size_override("font_size", 11)
 			var nm_s: String = String(w_dict.get("display_name", "—"))
 			var kg_f: float = float(w_dict.get("total_weight_kg" if is_tot else "weight_kg", 0.0))
-			pl.text = "%s\n%s (%.3f kg)" % [String(cpair[0]), nm_s, kg_f] if not w_dict.is_empty() and not nm_s.is_empty() else "%s\n—" % String(cpair[0])
+			var kg_s := LocalizationManager.format_weight_kg(kg_f, false) if LocalizationManager != null else ("%.2f kg" % kg_f).replace(".", ",")
+			pl.text = "%s\n%s (%s)" % [String(cpair[0]), nm_s, kg_s] if not w_dict.is_empty() and not nm_s.is_empty() else "%s\n—" % String(cpair[0])
 			pchip.add_child(pl)
 
 	var scroll := ScrollContainer.new()
@@ -1765,19 +2445,20 @@ func _show_final_scores(kind: String, data: Dictionary, _env: Dictionary) -> voi
 	for entry in data.results:
 		var rank := int(entry.final_rank)
 		if entry.user_id == AuthenticationManager.player_id:
-			prize.text = "Peringkat #%d    •    +%d Gold    •    +%d Tiket Turnamen" % [rank, int(entry.reward_gold), int(entry.reward_tickets)]
+			prize.text = LocalizationManager.t("ui_podium_rank_fmt", [rank, int(entry.reward_gold), int(entry.reward_tickets)]) if LocalizationManager != null else ("Peringkat #%d    •    +%d Gold    •    +%d Tiket Turnamen" % [rank, int(entry.reward_gold), int(entry.reward_tickets)])
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 16)
 		row.custom_minimum_size.y = 38
 		rows.add_child(row)
 		Art.heading(row, "#%02d" % rank, 17, Art.GOLD if rank <= 3 else Color.WHITE)
-		var player := Art.heading(row, String(entry.get("display_name", "Pemancing")), 16, Color.WHITE)
+		var player := Art.heading(row, String(entry.get("display_name", "Angler")), 16, Color.WHITE)
 		player.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		player.clip_text = true
 		player.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		Art.heading(row, "Induk %.3f kg   •   %d poin" % [float(entry.best_fish_kg), int(entry.tournament_points)], 15, Color("#b3d9cf"))
+		var best_s := LocalizationManager.format_weight_kg(float(entry.best_fish_kg), false) if LocalizationManager != null else ("%.2f kg" % float(entry.best_fish_kg)).replace(".", ",")
+		Art.heading(row, LocalizationManager.t("ui_podium_row_fmt", [best_s, int(entry.tournament_points)]) if LocalizationManager != null else ("Induk %s   •   %d poin" % [best_s, int(entry.tournament_points)]), 15, Color("#b3d9cf"))
 	var leave := Button.new()
-	leave.text = "Kembali ke Lobi Kolam"
+	leave.text = LocalizationManager.t("ui_back_lobby") if LocalizationManager != null else "Kembali ke Lobi Kolam"
 	Art.primary(leave)
 	leave.pressed.connect(_on_leave_pressed)
 	column.add_child(leave)

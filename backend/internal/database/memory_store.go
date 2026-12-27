@@ -40,6 +40,9 @@ type MemoryStore struct {
 	chatReports      []ChatReportRecord
 	purchasesByOrder map[string]*PurchaseRecord
 	purchasesByToken map[string]*PurchaseRecord
+	retentionStates  map[string]*RetentionStateRecord
+	adTicketStates   map[string]*AdTicketStateRecord
+	seasonPassClaims map[string]bool
 }
 
 func NewMemoryStore() *MemoryStore {
@@ -78,6 +81,9 @@ func NewMemoryStore() *MemoryStore {
 		userClanRole:     make(map[string]string),
 		purchasesByOrder: make(map[string]*PurchaseRecord),
 		purchasesByToken: make(map[string]*PurchaseRecord),
+		retentionStates:  make(map[string]*RetentionStateRecord),
+		adTicketStates:   make(map[string]*AdTicketStateRecord),
+		seasonPassClaims: make(map[string]bool),
 	}
 }
 
@@ -90,8 +96,9 @@ func defaultProfile(userID, displayName string, now time.Time) *PlayerProfile {
 		UserID:         userID,
 		DisplayName:    displayName,
 		AvatarID:       "avatar_default_01",
-		CharacterSkin:  "angler_jacket_blue",
-		HatCosmetic:    "cap_galatama",
+		CharacterSkin:     "angler_jacket_blue",
+		HatCosmetic:       "cap_galatama",
+		StarlightCosmetic: "starlight_green",
 		Level:          1,
 		XP:             0,
 		VIPTier:        0,

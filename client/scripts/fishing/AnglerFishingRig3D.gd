@@ -28,7 +28,9 @@ var _flight_arc_height: float = 2.4
 var _bobber_root: Node3D
 var _bobber_glb: Node3D
 var _bobber_starlight: MeshInstance3D
+var _bobber_starlight_mat: StandardMaterial3D
 var _bobber_starlight_omni: OmniLight3D
+var _starlight_style: String = "starlight_green"
 var _rod_tip_clip_root: Node3D
 var _rod_tip_starlight: MeshInstance3D
 var _ripple_mesh: MeshInstance3D
@@ -45,6 +47,8 @@ var badge_visible: bool = false
 var badge_text: String = ""
 var badge_world_anchor: Vector3 = Vector3.ZERO
 var _feeding_nibble_timer: float = 0.0
+var _active_bite_style: String = "catfish_slide" # carp_lift | catfish_slide | bawal_snap | patin_steady
+var _bite_elapsed: float = 0.0
 
 var _wave_time: float = 0.0
 
@@ -61,15 +65,15 @@ func _ready() -> void:
 	_bobber_root.add_child(_bobber_glb)
 
 	# Authentic Night Galatama Phosphor-Green Starlight Stick ("Starlight Hijau Fosfor") on Bobber Tip & Rod Tip!
-	var sl_mat := StandardMaterial3D.new()
-	sl_mat.albedo_color = Color(0.32, 1.0, 0.38)
-	sl_mat.emission_enabled = true
-	sl_mat.emission = Color(0.24, 1.0, 0.32)
-	sl_mat.emission_energy_multiplier = 3.8
+	_bobber_starlight_mat = StandardMaterial3D.new()
+	_bobber_starlight_mat.albedo_color = Color(0.32, 1.0, 0.38)
+	_bobber_starlight_mat.emission_enabled = true
+	_bobber_starlight_mat.emission = Color(0.24, 1.0, 0.32)
+	_bobber_starlight_mat.emission_energy_multiplier = 3.8
 	var sl_cap := CapsuleMesh.new()
 	sl_cap.radius = 0.014
 	sl_cap.height = 0.075
-	sl_cap.material = sl_mat
+	sl_cap.material = _bobber_starlight_mat
 	_bobber_starlight = MeshInstance3D.new()
 	_bobber_starlight.mesh = sl_cap
 	_bobber_starlight.position = Vector3(0.0, 0.48, 0.0)
@@ -105,7 +109,7 @@ func _ready() -> void:
 	var tip_sl_cap := CapsuleMesh.new()
 	tip_sl_cap.radius = 0.011
 	tip_sl_cap.height = 0.055
-	tip_sl_cap.material = sl_mat
+	tip_sl_cap.material = _bobber_starlight_mat
 	_rod_tip_starlight = MeshInstance3D.new()
 	_rod_tip_starlight.mesh = tip_sl_cap
 	_rod_tip_starlight.position = Vector3(0.0, 0.036, 0.0)
@@ -246,7 +250,9 @@ func hide_aim_preview() -> void:
 		_dist_pill_lbl.visible = false
 
 
-func trigger_feeding_nibble(cue: String) -> void:
+func trigger_feeding_nibble(cue: String, bite_style: String = "") -> void:
+	if not bite_style.is_empty():
+		_active_bite_style = bite_style
 	_feeding_nibble_timer = 0.75
 	if cue in ["water_ripple", "subtle_nibble", "fish_rejected_bait"]:
 		_notify_arena_splash(current_bobber_world, 0.42)
@@ -260,6 +266,21 @@ func set_rig_type(rt: String) -> void:
 func set_starlight_active(enabled: bool) -> void:
 	starlight_enabled = enabled
 	_refresh_rig_accessories()
+
+
+func set_starlight_style(style_id: String) -> void:
+	_starlight_style = style_id if not style_id.is_empty() else "starlight_green"
+	var col := Color(0.28, 1.0, 0.36)
+	match _starlight_style:
+		"starlight_cyan":
+			col = Color(0.16, 0.94, 1.0)
+		"starlight_gold":
+			col = Color(1.0, 0.84, 0.20)
+	if _bobber_starlight_mat != null:
+		_bobber_starlight_mat.albedo_color = col
+		_bobber_starlight_mat.emission = col
+	if _bobber_starlight_omni != null:
+		_bobber_starlight_omni.light_color = col
 
 
 func _refresh_rig_accessories() -> void:
@@ -327,11 +348,14 @@ func set_distance_badge(dist_m: float, visible_flag: bool, prefix: String = "") 
 		_dist_pill_lbl.visible = false
 
 
-func set_bite_active() -> void:
+func set_bite_active(bite_style: String = "") -> void:
+	if not bite_style.is_empty():
+		_active_bite_style = bite_style
 	is_in_flight = false
 	is_biting = true
+	_bite_elapsed = 0.0
 	_ripple_mesh.visible = true
-	_notify_arena_splash(current_bobber_world, 0.85)
+	_notify_arena_splash(current_bobber_world, 1.05 if _active_bite_style == "bawal_snap" else 0.85)
 
 
 func update_fight_visual(angler_pos: Vector3, distance_m: float, tension: float) -> void:
@@ -442,12 +466,40 @@ func update_frame(delta: float, rod_tip_world: Vector3) -> void:
 		var rip_scale: float = 0.85 + sin(_wave_time * 2.5) * 0.16
 
 		if is_biting:
-			bob_y = -0.16 + sin(_wave_time * 19.0) * 0.095
-			tilt_z = sin(_wave_time * 22.0) * 18.0
-			rip_scale = 1.45 + absf(sin(_wave_time * 14.0)) * 0.85
+			_bite_elapsed += delta
+			match _active_bite_style:
+				"carp_lift":
+					# Ikan Mas: pelampung naik pelan (ngangkat) di 0.45s pertama lalu masuk halus!
+					if _bite_elapsed < 0.45:
+						bob_y = lerpf(-0.02, 0.075, _bite_elapsed / 0.45)
+						tilt_z = lerpf(4.0, 26.0, _bite_elapsed / 0.45)
+					else:
+						bob_y = -0.14 + sin(_wave_time * 13.0) * 0.045
+						tilt_z = 16.0 + sin(_wave_time * 14.0) * 10.0
+					rip_scale = 1.35 + absf(sin(_wave_time * 11.0)) * 0.55
+				"bawal_snap":
+					# Bawal Merah: sambaran kilat langsung tenggelam mendadak!
+					bob_y = -0.25 + sin(_wave_time * 28.0) * 0.06
+					tilt_z = sin(_wave_time * 30.0) * 28.0
+					rip_scale = 1.75 + absf(sin(_wave_time * 20.0)) * 0.95
+				"patin_steady":
+					# Patin Jambal: tarikan stabil memanjang ke samping!
+					bob_y = -0.16
+					tilt_z = 36.0
+					current_bobber_world.x += sin(_wave_time * 3.0) * 0.015
+					rip_scale = 1.45 + absf(sin(_wave_time * 9.0)) * 0.65
+				_:
+					# Lele Galatama (catfish_slide): kedut-kedut lalu meluncur miring!
+					bob_y = -0.18 + sin(_wave_time * 19.0) * 0.085
+					tilt_z = 24.0 + sin(_wave_time * 22.0) * 16.0
+					rip_scale = 1.48 + absf(sin(_wave_time * 14.0)) * 0.85
 		elif _feeding_nibble_timer > 0.0:
 			_feeding_nibble_timer = maxf(0.0, _feeding_nibble_timer - delta)
-			bob_y = -0.05 + sin(_wave_time * 15.0) * 0.038
+			if _active_bite_style == "carp_lift":
+				bob_y = 0.025 + sin(_wave_time * 10.0) * 0.025
+				tilt_z = 12.0 + sin(_wave_time * 9.0) * 6.0
+			else:
+				bob_y = -0.05 + sin(_wave_time * 15.0) * 0.038
 			tilt_z = sin(_wave_time * 16.0) * 9.5
 			rip_scale = 1.18 + absf(sin(_wave_time * 11.0)) * 0.35
 		elif is_fighting:

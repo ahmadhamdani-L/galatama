@@ -21,7 +21,7 @@ func (s *PostgresStore) ListEquipmentCatalog(ctx context.Context) ([]EquipmentIt
 	}
 	defer rows.Close()
 
-	var out []EquipmentItem
+	out := make([]EquipmentItem, 0)
 	for rows.Next() {
 		var it EquipmentItem
 		var rawStats []byte
@@ -48,7 +48,7 @@ func (s *PostgresStore) ListOwnedEquipment(ctx context.Context, userID string) (
 	}
 	defer rows.Close()
 
-	var out []OwnedEquipment
+	out := make([]OwnedEquipment, 0)
 	for rows.Next() {
 		var it OwnedEquipment
 		if err := rows.Scan(&it.EquipmentID, &it.UserID, &it.DurabilityCurrent, &it.UpgradeLevel, &it.AcquiredSource, &it.AcquiredAt); err != nil {
@@ -65,6 +65,21 @@ func (s *PostgresStore) GrantEquipmentOwnership(ctx context.Context, userID, equ
 		SELECT $1, id, durability_max, $3 FROM equipment WHERE id = $2
 	`, userID, equipmentID, source)
 	return mapPgError(err)
+}
+
+func (s *PostgresStore) AdjustEquipmentDurability(ctx context.Context, userID, equipmentID string, delta int) (*OwnedEquipment, error) {
+	var out OwnedEquipment
+	err := s.pool.QueryRow(ctx, `
+		UPDATE equipment_ownership eo
+		SET durability_current = GREATEST(0, LEAST(e.durability_max, eo.durability_current + $3))
+		FROM equipment e
+		WHERE eo.user_id = $1 AND eo.equipment_id = $2 AND e.id = eo.equipment_id
+		RETURNING eo.equipment_id, eo.user_id::text, eo.durability_current, eo.upgrade_level, eo.acquired_source, eo.acquired_at
+	`, userID, equipmentID, delta).Scan(&out.EquipmentID, &out.UserID, &out.DurabilityCurrent, &out.UpgradeLevel, &out.AcquiredSource, &out.AcquiredAt)
+	if err != nil {
+		return nil, mapPgError(err)
+	}
+	return &out, nil
 }
 
 func (s *PostgresStore) EquipGearItem(ctx context.Context, userID, equipmentID string) (*PlayerProfile, error) {
@@ -101,6 +116,12 @@ func (s *PostgresStore) EquipGearItem(ctx context.Context, userID, equipmentID s
 				val = strings.TrimPrefix(equipmentID, "hat_")
 			}
 			query = `UPDATE player_profiles SET hat_cosmetic = $2, updated_at = NOW() WHERE user_id = $1`
+		} else if stats["slot"] == "starlight" {
+			val = stats["starlight_id"]
+			if val == "" {
+				val = strings.TrimPrefix(equipmentID, "cosmetic_")
+			}
+			query = `UPDATE player_profiles SET starlight_cosmetic = $2, updated_at = NOW() WHERE user_id = $1`
 		} else {
 			val = stats["skin_id"]
 			if val == "" {
@@ -129,7 +150,7 @@ func (s *PostgresStore) ListBaitIngredients(ctx context.Context) ([]BaitIngredie
 	}
 	defer rows.Close()
 
-	var out []BaitIngredient
+	out := make([]BaitIngredient, 0)
 	for rows.Next() {
 		var b BaitIngredient
 		var rawAff []byte
@@ -155,7 +176,7 @@ func (s *PostgresStore) ListPlayerInventory(ctx context.Context, userID string) 
 	}
 	defer rows.Close()
 
-	var out []InventoryStack
+	out := make([]InventoryStack, 0)
 	for rows.Next() {
 		var st InventoryStack
 		var rawMeta []byte
@@ -294,7 +315,7 @@ func (s *PostgresStore) ListBaitRecipes(ctx context.Context, userID string) ([]B
 	}
 	defer rows.Close()
 
-	var out []BaitRecipe
+	out := make([]BaitRecipe, 0)
 	for rows.Next() {
 		var r BaitRecipe
 		var raw []byte
@@ -486,7 +507,7 @@ func (s *PostgresStore) ListRecentCatches(ctx context.Context, userID string, li
 	}
 	defer rows.Close()
 
-	var out []CatchRecord
+	out := make([]CatchRecord, 0)
 	for rows.Next() {
 		var c CatchRecord
 		if err := rows.Scan(&c.ID, &c.EncounterID, &c.UserID, &c.RoomID, &c.TournamentID, &c.PondID, &c.SpeciesID, &c.Rarity, &c.WeightKg, &c.LengthCm, &c.IsTrophy, &c.GoldAwarded, &c.XPAwarded, &c.CaughtAt); err != nil {
@@ -507,7 +528,7 @@ func (s *PostgresStore) ListAchievements(ctx context.Context, userID string) ([]
 	}
 	defer rows.Close()
 
-	var out []AchievementRecord
+	out := make([]AchievementRecord, 0)
 	for rows.Next() {
 		var a AchievementRecord
 		if err := rows.Scan(&a.AchievementCode, &a.ProgressValue, &a.TargetValue, &a.UnlockedAt); err != nil {
@@ -612,7 +633,7 @@ func (s *PostgresStore) ListFriendRelations(ctx context.Context, userID string) 
 	}
 	defer rows.Close()
 
-	var out []FriendRelationView
+	out := make([]FriendRelationView, 0)
 	for rows.Next() {
 		var v FriendRelationView
 		if err := rows.Scan(&v.FriendUserID, &v.DisplayName, &v.Status, &v.InitiatedBy, &v.UpdatedAt); err != nil {
@@ -733,7 +754,7 @@ func (s *PostgresStore) ListClans(ctx context.Context) ([]ClanRecord, error) {
 	}
 	defer rows.Close()
 
-	var out []ClanRecord
+	out := make([]ClanRecord, 0)
 	for rows.Next() {
 		var c ClanRecord
 		if err := rows.Scan(&c.ID, &c.Tag, &c.Name, &c.Description, &c.EmblemID, &c.LeaderUserID, &c.MemberCount, &c.TotalClanPoints, &c.CreatedAt); err != nil {
@@ -792,4 +813,237 @@ func (s *PostgresStore) RecordVerifiedPurchase(ctx context.Context, p PurchaseRe
 		return nil, nil, mapPgError(err)
 	}
 	return &out, curr, nil
+}
+
+func (s *PostgresStore) LoadRetentionState(ctx context.Context, userID string) (*RetentionStateRecord, error) {
+	var rec RetentionStateRecord
+	var rawClaimed []byte
+	err := s.pool.QueryRow(ctx, `
+		SELECT user_id::text, last_checkin_date, streak_day, quest_date, catch_count, craft_count, heavy_catch_count, claimed_quests
+		FROM player_daily_retention
+		WHERE user_id = $1
+	`, userID).Scan(&rec.UserID, &rec.LastCheckInDate, &rec.StreakDay, &rec.QuestDate, &rec.CatchCount, &rec.CraftCount, &rec.HeavyCatchCount, &rawClaimed)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, mapPgError(err)
+	}
+	rec.ClaimedQuests = make(map[string]bool)
+	_ = json.Unmarshal(rawClaimed, &rec.ClaimedQuests)
+	return &rec, nil
+}
+
+func (s *PostgresStore) SaveRetentionState(ctx context.Context, rec RetentionStateRecord) error {
+	claimed := rec.ClaimedQuests
+	if claimed == nil {
+		claimed = map[string]bool{}
+	}
+	rawClaimed, err := json.Marshal(claimed)
+	if err != nil {
+		return err
+	}
+	_, err = s.pool.Exec(ctx, `
+		INSERT INTO player_daily_retention (user_id, last_checkin_date, streak_day, quest_date, catch_count, craft_count, heavy_catch_count, claimed_quests, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, NOW())
+		ON CONFLICT (user_id) DO UPDATE SET
+			last_checkin_date = EXCLUDED.last_checkin_date,
+			streak_day        = EXCLUDED.streak_day,
+			quest_date        = EXCLUDED.quest_date,
+			catch_count       = EXCLUDED.catch_count,
+			craft_count       = EXCLUDED.craft_count,
+			heavy_catch_count = EXCLUDED.heavy_catch_count,
+			claimed_quests    = EXCLUDED.claimed_quests,
+			updated_at        = NOW()
+	`, rec.UserID, rec.LastCheckInDate, rec.StreakDay, rec.QuestDate, rec.CatchCount, rec.CraftCount, rec.HeavyCatchCount, string(rawClaimed))
+	return mapPgError(err)
+}
+
+func (s *PostgresStore) LoadAdTicketState(ctx context.Context, userID string) (*AdTicketStateRecord, error) {
+	var rec AdTicketStateRecord
+	err := s.pool.QueryRow(ctx, `
+		SELECT user_id::text, utc_date, watched_toward_next, tickets_earned_today
+		FROM player_ad_ticket_progress
+		WHERE user_id = $1
+	`, userID).Scan(&rec.UserID, &rec.UTCDate, &rec.WatchedTowardNext, &rec.TicketsEarnedToday)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, mapPgError(err)
+	}
+	return &rec, nil
+}
+
+func (s *PostgresStore) SaveAdTicketState(ctx context.Context, rec AdTicketStateRecord) error {
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO player_ad_ticket_progress (user_id, utc_date, watched_toward_next, tickets_earned_today, updated_at)
+		VALUES ($1, $2, $3, $4, NOW())
+		ON CONFLICT (user_id) DO UPDATE SET
+			utc_date             = EXCLUDED.utc_date,
+			watched_toward_next  = EXCLUDED.watched_toward_next,
+			tickets_earned_today = EXCLUDED.tickets_earned_today,
+			updated_at           = NOW()
+	`, rec.UserID, rec.UTCDate, rec.WatchedTowardNext, rec.TicketsEarnedToday)
+	return mapPgError(err)
+}
+
+func (s *PostgresStore) HasPurchaseOrder(ctx context.Context, externalOrderID string) (bool, error) {
+	var exists bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM purchases WHERE external_order_id = $1)`, externalOrderID).Scan(&exists)
+	if err != nil {
+		return false, mapPgError(err)
+	}
+	return exists, nil
+}
+
+func (s *PostgresStore) UpdatePlayerProfileDisplay(ctx context.Context, userID, displayName, avatarID string) (*PlayerProfile, error) {
+	cleanName := strings.TrimSpace(displayName)
+	cleanAv := strings.TrimSpace(avatarID)
+	_, err := s.pool.Exec(ctx, `
+		UPDATE player_profiles
+		SET display_name = CASE WHEN $2 <> '' THEN $2 ELSE display_name END,
+		    avatar_id    = CASE WHEN $3 <> '' THEN $3 ELSE avatar_id END,
+		    updated_at   = NOW()
+		WHERE user_id = $1
+	`, userID, cleanName, cleanAv)
+	if err != nil {
+		return nil, mapPgError(err)
+	}
+	p, _, err := s.GetProfileAndCurrencies(ctx, userID)
+	return p, err
+}
+
+func (s *PostgresStore) ListGlobalLeaderboard(ctx context.Context, limit int) ([]GlobalRankEntry, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT pp.user_id::text, pp.display_name, pp.avatar_id, COALESCE(cl.tag, ''), pp.level, pp.xp,
+		       pp.total_catches, pp.heaviest_catch_kg::float8, pp.tournaments_won
+		FROM player_profiles pp
+		LEFT JOIN clan_members cm ON cm.user_id = pp.user_id
+		LEFT JOIN clans cl ON cl.id = cm.clan_id
+		ORDER BY pp.heaviest_catch_kg DESC, pp.total_catches DESC, pp.xp DESC, pp.user_id ASC
+		LIMIT $1
+	`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]GlobalRankEntry, 0)
+	rank := 0
+	for rows.Next() {
+		rank++
+		var e GlobalRankEntry
+		e.Rank = rank
+		if err := rows.Scan(&e.UserID, &e.DisplayName, &e.AvatarID, &e.ClanTag, &e.Level, &e.XP, &e.TotalCatches, &e.HeaviestCatchKg, &e.TournamentsWon); err != nil {
+			return nil, err
+		}
+		e.RankTier = ComputeSeasonRankTier(e.HeaviestCatchKg, e.TotalCatches, e.XP)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+func (s *PostgresStore) ListPondBestCatches(ctx context.Context) ([]PondRecordRow, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT DISTINCT ON (cr.pond_id)
+			cr.pond_id,
+			COALESCE(pp.display_name, 'Pemancing'),
+			cr.species_name,
+			cr.weight_kg::float8,
+			0,
+			EXTRACT(EPOCH FROM cr.caught_at)::bigint
+		FROM catch_records cr
+		LEFT JOIN player_profiles pp ON pp.user_id = cr.user_id
+		WHERE cr.is_valid_catch = TRUE AND cr.pond_id <> ''
+		ORDER BY cr.pond_id, cr.weight_kg DESC, cr.caught_at ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]PondRecordRow, 0)
+	for rows.Next() {
+		var r PondRecordRow
+		if err := rows.Scan(&r.PondID, &r.HolderName, &r.SpeciesName, &r.WeightKg, &r.StationID, &r.UpdatedUnix); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *PostgresStore) ListSeasonPassClaims(ctx context.Context, userID, seasonID string) ([]SeasonPassClaim, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT user_id::text, season_id, tier, track
+		FROM player_season_pass_claims
+		WHERE user_id = $1 AND season_id = $2
+		ORDER BY tier ASC, track ASC
+	`, userID, seasonID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]SeasonPassClaim, 0)
+	for rows.Next() {
+		var c SeasonPassClaim
+		if err := rows.Scan(&c.UserID, &c.SeasonID, &c.Tier, &c.Track); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (s *PostgresStore) RecordSeasonPassClaim(ctx context.Context, userID, seasonID string, tier int, track string) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `
+		INSERT INTO player_season_pass_claims (user_id, season_id, tier, track)
+		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (user_id, season_id, tier, track) DO NOTHING
+	`, userID, seasonID, tier, track)
+	if err != nil {
+		return false, mapPgError(err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+func (s *PostgresStore) ListClanWarStandings(ctx context.Context, limit int) ([]ClanWarEntry, error) {
+	if limit <= 0 || limit > 50 {
+		limit = 25
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT cl.id::text,
+		       cl.tag,
+		       cl.name,
+		       GREATEST(cl.member_count, COUNT(cm.user_id)::int) AS members,
+		       (cl.total_clan_points + COALESCE(SUM(pp.xp / 10 + pp.total_catches * 15), 0))::bigint AS war_pts,
+		       COALESCE(SUM(pp.total_catches), 0)::int AS total_catches,
+		       COALESCE(MAX(pp.heaviest_catch_kg), 0)::float8 AS heaviest_kg
+		FROM clans cl
+		LEFT JOIN clan_members cm ON cm.clan_id = cl.id
+		LEFT JOIN player_profiles pp ON pp.user_id = cm.user_id
+		GROUP BY cl.id, cl.tag, cl.name, cl.member_count, cl.total_clan_points
+		ORDER BY war_pts DESC, heaviest_kg DESC, cl.id ASC
+		LIMIT $1
+	`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]ClanWarEntry, 0)
+	rank := 0
+	for rows.Next() {
+		rank++
+		var e ClanWarEntry
+		e.Rank = rank
+		if err := rows.Scan(&e.ClanID, &e.Tag, &e.Name, &e.MemberCount, &e.WarPoints, &e.TotalCatches, &e.HeaviestCatchKg); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
 }

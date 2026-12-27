@@ -20,6 +20,7 @@ var rod_equipped: bool = false
 var mobile_input_vector: Vector2 = Vector2.ZERO
 
 var _send_accum: float = 0.0
+var _suppress_move_until_msec: int = 0
 var _last_sent_pos: Vector3 = Vector3(9999, 9999, 9999)
 var _last_sent_yaw: float = 9999.0
 var _last_sent_anim: String = ""
@@ -45,6 +46,20 @@ func _ready() -> void:
 	_build_humanoid_and_camera()
 	_fishing_rig = AnglerFishingRigScript.new()
 	add_child(_fishing_rig)
+	InventoryController.inventory_loaded.connect(_on_local_inventory_synced)
+
+
+func _on_local_inventory_synced(_inv: Dictionary, prof: Dictionary) -> void:
+	if _humanoid == null:
+		return
+	var rod_id := String(prof.get("equipped_rod_id", InventoryController.equipped_loadout.get("rod_id", "rod_bamboo_starter")))
+	var skin := String(prof.get("character_skin", "angler_jacket_blue"))
+	var hat := String(prof.get("hat_cosmetic", "cap_galatama"))
+	var starlight_id := String(prof.get("starlight_cosmetic", "starlight_green"))
+	_humanoid.apply_appearance(skin, hat, false)
+	_humanoid.apply_rod_tier_visual(rod_id)
+	if _fishing_rig != null and _fishing_rig.has_method("set_starlight_style"):
+		_fishing_rig.set_starlight_style(starlight_id)
 
 
 func setup_local(p_name: String, pos: Vector3, yaw_rad: float, snap: Dictionary = {}) -> void:
@@ -65,11 +80,17 @@ func apply_cosmetics_and_bobber_from_snapshot(snap: Dictionary) -> void:
 	rod_equipped = bool(snap.get("rod_equipped", rod_equipped))
 
 	var app: Dictionary = snap.get("appearance", {})
+	var eq: Dictionary = snap.get("equipment", {})
 	var skin := String(app.get("character_skin", "angler_jacket_blue"))
 	var hat := String(app.get("hat_cosmetic", "cap_galatama"))
+	var starlight_id := String(app.get("starlight_cosmetic", "starlight_green"))
+	var rod_id := String(eq.get("rod_id", InventoryController.equipped_loadout.get("rod_id", "rod_bamboo_starter")))
 	if _humanoid != null:
 		_humanoid.apply_appearance(skin, hat, false)
+		_humanoid.apply_rod_tier_visual(rod_id)
 		_humanoid.set_rod_visible(rod_equipped)
+	if _fishing_rig != null and _fishing_rig.has_method("set_starlight_style"):
+		_fishing_rig.set_starlight_style(starlight_id)
 
 	if bool(snap.get("has_bobber", false)) and _fishing_rig != null:
 		rod_equipped = true
@@ -151,9 +172,11 @@ func on_cast_accepted(bobber_pos: Vector3, flight_ms: int = 650, dist_m: float =
 	)
 
 
-func on_feeding_cue(cue: String) -> void:
+func on_feeding_cue(cue: String, bite_style: String = "", fish_family: String = "lele") -> void:
 	if _fishing_rig != null:
-		_fishing_rig.trigger_feeding_nibble(cue)
+		_fishing_rig.trigger_feeding_nibble(cue, bite_style)
+		if RoomManager._arena_node != null and RoomManager._arena_node.get("fish_visuals") != null and cue in ["water_ripple", "line_movement", "subtle_nibble"]:
+			RoomManager._arena_node.fish_visuals.show_approaching_fish(_fishing_rig.current_bobber_world, fish_family, cue)
 	if _humanoid != null and cue in ["line_movement", "subtle_nibble"]:
 		_humanoid.set_rod_bend(0.14)
 		_humanoid.play_blended("bobber_observation", 0.18)
@@ -164,12 +187,12 @@ func on_feeding_cue(cue: String) -> void:
 		)
 
 
-func on_bite_detected() -> void:
+func on_bite_detected(bite_style: String = "") -> void:
 	if _humanoid != null:
 		_humanoid.set_rod_bend(0.22)
 		_humanoid.play_blended("bobber_observation", 0.12)
 	if _fishing_rig != null:
-		_fishing_rig.set_bite_active()
+		_fishing_rig.set_bite_active(bite_style)
 
 
 func on_hook_attempt() -> void:
@@ -230,11 +253,20 @@ func on_line_cleared(reason: String = "") -> void:
 	_fight_tension_cam = 0.0
 	_fight_rod_lift_cam = 0.0
 	if _humanoid != null:
-		_humanoid.set_rod_bend(0.0)
+		if reason == "rod_snapped":
+			# Dramatic 3D whip-back flex recoil + golden splinter spark burst at the rod tip!
+			_humanoid.set_rod_bend(1.15)
+			_spawn_rod_snap_splinter_vfx()
+			get_tree().create_timer(0.14).timeout.connect(func():
+				if is_instance_valid(_humanoid):
+					_humanoid.set_rod_bend(0.0)
+			)
+		else:
+			_humanoid.set_rod_bend(0.0)
 		_humanoid.set_landing_net_visible(false)
 		if seated_station_id > 0:
 			match reason:
-				"line_snapped", "fish_escaped":
+				"line_snapped", "rod_snapped", "fish_escaped":
 					_humanoid.play_one_shot("lost_fish", 1.18, "waiting_bite", 0.06)
 				"line_retrieved":
 					_humanoid.play_one_shot("retrieve_line", 1.24, "waiting_bite")
@@ -314,8 +346,8 @@ func show_emote_bubble(emote_id: String) -> void:
 		_emote_label.text = "[ %s ]" % emote_id.to_upper()
 		_emote_label.visible = true
 		_emote_timer = 2.5
-	if _humanoid != null and seated_station_id == 0:
-		_humanoid.play_one_shot("catch_celebration", 1.1, "rod_holding" if rod_equipped else "idle_standing", 0.16)
+	if _humanoid != null and _humanoid.has_method("play_emote"):
+		_humanoid.play_emote(emote_id, 1.65)
 
 
 func toggle_equip_rod() -> void:
@@ -443,13 +475,15 @@ func _physics_process(delta: float) -> void:
 
 	if RoomManager.current_mode != RoomManager.GameMode.ONLINE_MULTIPLAYER:
 		return
+	if seated_station_id > 0 or Time.get_ticks_msec() < _suppress_move_until_msec:
+		return
 
 	_send_accum += delta
 	if _send_accum >= NET_SEND_INTERVAL_SEC:
 		var cur_yaw: float = _humanoid.rotation.y if _humanoid != null else 0.0
 		var pos_changed: bool = global_position.distance_to(_last_sent_pos) > 0.02
 		var yaw_changed: bool = absf(angle_difference(cur_yaw, _last_sent_yaw)) > 0.025
-		var anim_changed: bool = net_anim != _last_sent_anim
+		var anim_changed: bool = (net_anim != _last_sent_anim and net_anim == "walk")
 
 		if pos_changed or yaw_changed or anim_changed:
 			var seq := NetworkManager.next_sequence()
@@ -517,3 +551,35 @@ func _build_humanoid_and_camera() -> void:
 	_camera_3d.look_at_from_position(Vector3(0.38, 1.02, 2.05), Vector3(0.0, -0.70, -5.5), Vector3.UP)
 	_camera_3d.current = true
 	_camera_pivot.add_child(_camera_3d)
+
+
+func _spawn_rod_snap_splinter_vfx() -> void:
+	if not is_inside_tree():
+		return
+	var tip_pos: Vector3 = global_position + Vector3(0.0, 1.6, 0.8)
+	if _humanoid != null and _humanoid.has_method("get_rod_tip_world_position"):
+		tip_pos = _humanoid.get_rod_tip_world_position()
+	var vfx := CPUParticles3D.new()
+	vfx.one_shot = true
+	vfx.explosiveness = 0.92
+	vfx.amount = 14
+	vfx.lifetime = 0.55
+	vfx.initial_velocity_min = 1.6
+	vfx.initial_velocity_max = 3.8
+	vfx.spread = 80.0
+	vfx.gravity = Vector3(0.0, -7.2, 0.0)
+	var m := BoxMesh.new()
+	m.size = Vector3(0.04, 0.04, 0.14)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(1.0, 0.78, 0.30)
+	mat.emission_enabled = true
+	mat.emission = Color(1.0, 0.52, 0.16)
+	m.material = mat
+	vfx.mesh = m
+	get_tree().root.add_child(vfx)
+	vfx.global_position = tip_pos
+	vfx.emitting = true
+	get_tree().create_timer(0.85).timeout.connect(func():
+		if is_instance_valid(vfx):
+			vfx.queue_free()
+	)

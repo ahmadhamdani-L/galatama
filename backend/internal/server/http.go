@@ -2,9 +2,11 @@ package server
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"runtime"
@@ -24,40 +26,46 @@ import (
 	"galatama/backend/internal/rules"
 	"galatama/backend/internal/security"
 	"galatama/backend/internal/shop"
+	"galatama/backend/internal/tournament"
 	"galatama/backend/internal/websocket"
 )
 
 type Options struct {
-	RootCtx            context.Context
-	Store              database.Store
-	Coordinator        redis.Coordinator
-	JWTSecret          string
-	GoogleVerifier     auth.GoogleTokenVerifier
-	ReceiptVerifier    shop.ReceiptVerifier
-	AdMobSecret        string
-	AdMobPublicKeyPEM  string
-	Logger             *slog.Logger
-	TickRateHz         int
-	ReconnectGrace     time.Duration
-	BiteDelayScale     float64
+	RootCtx           context.Context
+	Store             database.Store
+	Coordinator       redis.Coordinator
+	JWTSecret         string
+	AdminAPIKey       string
+	AllowedOrigins    []string
+	GoogleVerifier    auth.GoogleTokenVerifier
+	ReceiptVerifier   shop.ReceiptVerifier
+	AdMobSecret       string
+	AdMobPublicKeyPEM string
+	Logger            *slog.Logger
+	TickRateHz        int
+	ReconnectGrace    time.Duration
+	BiteDelayScale    float64
 }
 
 type Instance struct {
-	Store        database.Store
-	Coordinator  redis.Coordinator
-	Auth         *auth.Service
-	Economy      *economy.Service
-	Inventory    *inventory.Service
-	Shop         *shop.Service
-	Monetization *shop.MonetizationService
-	Friends      *friends.Service
-	Clan         *clan.Service
-	Matchmaking  *matchmaking.Manager
-	Gateway      *websocket.Gateway
-	Auditor      *security.Auditor
-	Logger       *slog.Logger
-	StartedAt    time.Time
-	Handler      http.Handler
+	Store          database.Store
+	Coordinator    redis.Coordinator
+	Auth           *auth.Service
+	Economy        *economy.Service
+	Retention      *economy.RetentionService
+	Inventory      *inventory.Service
+	Shop           *shop.Service
+	Monetization   *shop.MonetizationService
+	Friends        *friends.Service
+	Clan           *clan.Service
+	Matchmaking    *matchmaking.Manager
+	Gateway        *websocket.Gateway
+	Auditor        *security.Auditor
+	Logger         *slog.Logger
+	AdminAPIKey    string
+	AllowedOrigins []string
+	StartedAt      time.Time
+	Handler        http.Handler
 }
 
 func NewInstance(opts Options) *Instance {
@@ -81,6 +89,7 @@ func NewInstance(opts Options) *Instance {
 	wsMetrics := &websocket.Metrics{}
 	authSvc := auth.NewService(opts.Store, opts.JWTSecret, 24*time.Hour, opts.GoogleVerifier)
 	econSvc := economy.NewService(opts.Store)
+	retSvc := economy.NewRetentionService(opts.Store)
 	invSvc := inventory.NewService(opts.Store)
 	shopSvc := shop.NewService(opts.Store, econSvc)
 	monSvc := shop.NewMonetizationService(opts.Store, opts.ReceiptVerifier, opts.AdMobSecret)
@@ -109,23 +118,30 @@ func NewInstance(opts Options) *Instance {
 		mm.SetBiteDelayScale(opts.BiteDelayScale)
 	}
 	mm.SetBaitProfileLookup(invSvc.LookupBaitProfileForPlayer)
+	mm.SetValidCatchHook(retSvc.RecordValidCatch)
 	gw = websocket.NewGateway(authSvc, opts.Store, mm, auditor, opts.Logger, wsMetrics)
+	if len(opts.AllowedOrigins) > 0 {
+		gw.SetAllowedOrigins(opts.AllowedOrigins)
+	}
 
 	inst := &Instance{
-		Store:        opts.Store,
-		Coordinator:  opts.Coordinator,
-		Auth:         authSvc,
-		Economy:      econSvc,
-		Inventory:    invSvc,
-		Shop:         shopSvc,
-		Monetization: monSvc,
-		Friends:      friendsSvc,
-		Clan:         clanSvc,
-		Matchmaking:  mm,
-		Gateway:      gw,
-		Auditor:      auditor,
-		Logger:       opts.Logger,
-		StartedAt:    time.Now().UTC(),
+		Store:          opts.Store,
+		Coordinator:    opts.Coordinator,
+		Auth:           authSvc,
+		Economy:        econSvc,
+		Retention:      retSvc,
+		Inventory:      invSvc,
+		Shop:           shopSvc,
+		Monetization:   monSvc,
+		Friends:        friendsSvc,
+		Clan:           clanSvc,
+		Matchmaking:    mm,
+		Gateway:        gw,
+		Auditor:        auditor,
+		Logger:         opts.Logger,
+		AdminAPIKey:    opts.AdminAPIKey,
+		AllowedOrigins: opts.AllowedOrigins,
+		StartedAt:      time.Now().UTC(),
 	}
 	inst.Handler = inst.buildMux()
 	return inst
@@ -144,17 +160,21 @@ func (inst *Instance) buildMux() http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/link/google", inst.Auth.RequireAuth(inst.handleLinkGoogle))
 	mux.HandleFunc("POST /api/v1/auth/refresh", inst.rateLimitHTTP(60, time.Minute, inst.handleAuthRefresh))
 	mux.HandleFunc("GET /api/v1/me", inst.Auth.RequireAuth(inst.handleGetMe))
+	mux.HandleFunc("POST /api/v1/me/profile", inst.Auth.RequireAuth(inst.handleUpdateMyProfile))
 
 	// Rooms & Matchmaking REST API
 	mux.HandleFunc("GET /api/v1/rooms", inst.handleListRooms)
 	mux.HandleFunc("POST /api/v1/rooms", inst.Auth.RequireAuth(inst.handleCreateRoom))
 	mux.HandleFunc("POST /api/v1/matchmaking/quickplay", inst.Auth.RequireAuth(inst.handleQuickPlay))
+	mux.HandleFunc("POST /api/v1/matchmaking/busiest", inst.Auth.RequireAuth(inst.handleBusiestRoom))
 	mux.HandleFunc("POST /api/v1/matchmaking/tournament-queue", inst.Auth.RequireAuth(inst.handleTournamentQueue))
+	mux.HandleFunc("GET /api/v1/tournaments/schedule", inst.handleTournamentSchedule)
 
 	// Profiles, Catch History, Pond Records (Hall of Fame) & Achievements
 	mux.HandleFunc("GET /api/v1/players/{id}", inst.handleGetPublicProfile)
 	mux.HandleFunc("GET /api/v1/catches", inst.Auth.RequireAuth(inst.handleGetMyCatches))
 	mux.HandleFunc("GET /api/v1/records", inst.handleGetPondRecords)
+	mux.HandleFunc("GET /api/v1/leaderboard/global", inst.handleGetGlobalLeaderboard)
 
 	// Inventory, Equipment & Galatama Bait Oplosan Crafting
 	mux.HandleFunc("GET /api/v1/inventory", inst.Auth.RequireAuth(inst.handleGetInventory))
@@ -166,6 +186,7 @@ func (inst *Instance) buildMux() http.Handler {
 	// Shop & Economy
 	mux.HandleFunc("GET /api/v1/shop/catalog", inst.handleGetShopCatalog)
 	mux.HandleFunc("POST /api/v1/shop/buy-equipment", inst.Auth.RequireAuth(inst.handleBuyEquipment))
+	mux.HandleFunc("POST /api/v1/shop/repair-equipment", inst.Auth.RequireAuth(inst.handleRepairEquipment))
 	mux.HandleFunc("POST /api/v1/shop/buy-ingredient", inst.Auth.RequireAuth(inst.handleBuyIngredient))
 	mux.HandleFunc("POST /api/v1/shop/buy-tickets", inst.Auth.RequireAuth(inst.handleBuyTickets))
 	mux.HandleFunc("POST /api/v1/shop/buy-vip", inst.Auth.RequireAuth(inst.handleBuyVIP))
@@ -177,25 +198,39 @@ func (inst *Instance) buildMux() http.Handler {
 	mux.HandleFunc("POST /api/v1/friends/block", inst.Auth.RequireAuth(inst.handleFriendBlock))
 	mux.HandleFunc("POST /api/v1/friends/invite", inst.Auth.RequireAuth(inst.handleFriendRoomInvite))
 	mux.HandleFunc("GET /api/v1/clans", inst.handleListClans)
+	mux.HandleFunc("GET /api/v1/clans/war", inst.handleGetClanWarStandings)
 	mux.HandleFunc("POST /api/v1/clans", inst.Auth.RequireAuth(inst.handleCreateClan))
 	mux.HandleFunc("POST /api/v1/clans/join", inst.Auth.RequireAuth(inst.handleJoinClan))
 	mux.HandleFunc("POST /api/v1/clans/leave", inst.Auth.RequireAuth(inst.handleLeaveClan))
 	mux.HandleFunc("POST /api/v1/chat/report", inst.Auth.RequireAuth(inst.handleChatReport))
 
-	// Monetization & Anti-Cheat Observability
+	// Monetization, Retention (7-Day Login & Daily Quests) & Anti-Cheat Observability
 	mux.HandleFunc("POST /api/v1/billing/google/verify", inst.Auth.RequireAuth(inst.handleGooglePlayVerify))
+	mux.HandleFunc("GET /api/v1/ads/status", inst.Auth.RequireAuth(inst.handleGetAdTicketStatus))
 	mux.HandleFunc("GET /api/v1/ads/admob/ssv", inst.handleAdMobSSV)
 	mux.HandleFunc("POST /api/v1/ads/admob/ssv", inst.handleAdMobSSV)
+	mux.HandleFunc("GET /api/v1/retention/status", inst.Auth.RequireAuth(inst.handleGetRetentionStatus))
+	mux.HandleFunc("POST /api/v1/retention/daily-checkin", inst.Auth.RequireAuth(inst.handleDailyCheckIn))
+	mux.HandleFunc("POST /api/v1/retention/claim-quest", inst.Auth.RequireAuth(inst.handleClaimDailyQuest))
+	mux.HandleFunc("GET /api/v1/season-pass/status", inst.Auth.RequireAuth(inst.handleGetSeasonPassStatus))
+	mux.HandleFunc("POST /api/v1/season-pass/claim", inst.Auth.RequireAuth(inst.handleClaimSeasonPassReward))
 	mux.HandleFunc("GET /api/v1/security/events", inst.Auth.RequireAuth(inst.handleSecurityAuditEvents))
 
-	return withCORSAndRecover(inst.Logger, mux)
+	return inst.withSecurityAndRecover(mux)
 }
 
 func (inst *Instance) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
+
+	tDB := time.Now()
 	dbErr := inst.Store.Ping(ctx)
+	dbLatMs := math.Round(float64(time.Since(tDB).Microseconds())/10.0) / 100.0
+
+	tRD := time.Now()
 	rdErr := inst.Coordinator.Ping(ctx)
+	rdLatMs := math.Round(float64(time.Since(tRD).Microseconds())/10.0) / 100.0
+
 	status := "ok"
 	code := http.StatusOK
 	if dbErr != nil || rdErr != nil {
@@ -203,13 +238,17 @@ func (inst *Instance) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		code = http.StatusServiceUnavailable
 	}
 	writeJSON(w, code, map[string]any{
-		"status":            status,
-		"storage_mode":      inst.Store.Mode(),
-		"coordinator_mode":  inst.Coordinator.Mode(),
-		"active_rooms":      inst.Matchmaking.ActiveRoomCount(),
-		"active_players":    inst.Matchmaking.ActivePlayerCount(),
-		"connected_sockets": inst.Gateway.Metrics().ConnectedSockets.Load(),
-		"uptime_sec":        int64(time.Since(inst.StartedAt).Seconds()),
+		"status":              status,
+		"storage_mode":        inst.Store.Mode(),
+		"database_ok":         dbErr == nil,
+		"database_latency_ms": dbLatMs,
+		"coordinator_mode":    inst.Coordinator.Mode(),
+		"redis_ok":            rdErr == nil,
+		"redis_latency_ms":    rdLatMs,
+		"active_rooms":        inst.Matchmaking.ActiveRoomCount(),
+		"active_players":      inst.Matchmaking.ActivePlayerCount(),
+		"connected_sockets":   inst.Gateway.Metrics().ConnectedSockets.Load(),
+		"uptime_sec":          int64(time.Since(inst.StartedAt).Seconds()),
 	})
 }
 
@@ -225,24 +264,35 @@ func (inst *Instance) handleMetrics(w http.ResponseWriter, _ *http.Request) {
 	}
 
 	m := inst.Gateway.Metrics()
+	rmm := inst.Matchmaking.AggregateRoomMetrics()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"uptime_sec":        time.Since(inst.StartedAt).Seconds(),
-		"active_rooms":      inst.Matchmaking.ActiveRoomCount(),
-		"active_players":    inst.Matchmaking.ActivePlayerCount(),
-		"connected_sockets": m.ConnectedSockets.Load(),
-		"messages_in":       m.MessagesIn.Load(),
-		"messages_out":      m.MessagesOut.Load(),
-		"bytes_in":          m.BytesIn.Load(),
-		"bytes_out":         m.BytesOut.Load(),
-		"errors_out":        m.ErrorsOut.Load(),
-		"goroutines":        runtime.NumGoroutine(),
-		"heap_alloc_bytes":  mem.HeapAlloc,
-		"heap_inuse_bytes":  mem.HeapInuse,
-		"sys_memory_bytes":  mem.Sys,
-		"num_gc":            mem.NumGC,
-		"cpu_user_ms":       cpuUserMs,
-		"cpu_sys_ms":        cpuSysMs,
-		"security_events":   len(inst.Auditor.RecentEvents()),
+		"uptime_sec":              time.Since(inst.StartedAt).Seconds(),
+		"active_rooms":            inst.Matchmaking.ActiveRoomCount(),
+		"active_players":          inst.Matchmaking.ActivePlayerCount(),
+		"active_encounters":       rmm.ActiveEncounters,
+		"valid_catches_total":     rmm.ValidCatches,
+		"foul_hooks_total":        rmm.FoulHooks,
+		"escapes_or_snaps_total":  rmm.EscapesOrSnaps,
+		"room_tick_delay_avg_ms":  rmm.TickDelayAvgMs,
+		"room_tick_delay_max_ms":  rmm.TickDelayMaxMs,
+		"room_max_queue_depth":    rmm.MaxCmdQueueDepth,
+		"room_dropped_cmds":       rmm.DroppedCmds,
+		"connected_sockets":       m.ConnectedSockets.Load(),
+		"messages_in":             m.MessagesIn.Load(),
+		"messages_out":            m.MessagesOut.Load(),
+		"bytes_in":                m.BytesIn.Load(),
+		"bytes_out":               m.BytesOut.Load(),
+		"errors_out":              m.ErrorsOut.Load(),
+		"ws_dropped_frames":       m.DroppedFrames.Load(),
+		"ws_queue_high_water":     m.QueueHighWater.Load(),
+		"goroutines":              runtime.NumGoroutine(),
+		"heap_alloc_bytes":        mem.HeapAlloc,
+		"heap_inuse_bytes":        mem.HeapInuse,
+		"sys_memory_bytes":        mem.Sys,
+		"num_gc":                  mem.NumGC,
+		"cpu_user_ms":             cpuUserMs,
+		"cpu_sys_ms":              cpuSysMs,
+		"security_events":         len(inst.Auditor.RecentEvents()),
 	})
 }
 
@@ -353,10 +403,17 @@ func (inst *Instance) handleListRooms(w http.ResponseWriter, r *http.Request) {
 	rtype := room.RoomType(strings.TrimSpace(r.URL.Query().Get("room_type")))
 	rooms := inst.Matchmaking.ListPublicRooms(pondID, rtype)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ponds":      matchmaking.SupportedPonds,
-		"pond_rules": rules.DefaultPondRulePresets(),
-		"rooms":      rooms,
+		"ponds":                matchmaking.SupportedPonds,
+		"pond_rules":           rules.DefaultPondRulePresets(),
+		"rooms":                rooms,
+		"total_online_players": inst.Matchmaking.ActivePlayerCount(),
+		"busiest_room":         inst.Matchmaking.FindBusiestPublicRoomSummary(),
+		"scheduled_event":      tournament.BuildDailySchedule(time.Now()),
 	})
+}
+
+func (inst *Instance) handleTournamentSchedule(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, tournament.BuildDailySchedule(time.Now()))
 }
 
 func (inst *Instance) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
@@ -407,6 +464,22 @@ func (inst *Instance) handleQuickPlay(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (inst *Instance) handleBusiestRoom(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		FallbackPondID string `json:"fallback_pond_id"`
+	}
+	_ = decodeJSONBody(r, &req)
+	rm, err := inst.Matchmaking.AllocateBusiestPublicRoom(r.Context(), req.FallbackPondID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "ERR_BUSIEST_ROOM", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"room":                 rm.GetSummary(),
+		"total_online_players": inst.Matchmaking.ActivePlayerCount(),
+	})
+}
+
 func (inst *Instance) handleTournamentQueue(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		PondID string `json:"pond_id"`
@@ -440,16 +513,32 @@ func (inst *Instance) rateLimitHTTP(limit int, window time.Duration, next http.H
 	}
 }
 
-func withCORSAndRecover(logger *slog.Logger, next http.Handler) http.Handler {
+func (inst *Instance) withSecurityAndRecover(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if rec := recover(); rec != nil {
-				logger.Error("http_panic_recovered", "panic", rec, "path", r.URL.Path)
+				inst.Logger.Error("http_panic_recovered", "panic", rec, "path", r.URL.Path)
 				writeError(w, http.StatusInternalServerError, "ERR_INTERNAL", "internal server error")
 			}
 		}()
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		// Standard HTTP hardening headers
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+
+		origin := strings.TrimSpace(r.Header.Get("Origin"))
+		if len(inst.AllowedOrigins) == 0 {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+		} else if origin != "" {
+			for _, allowed := range inst.AllowedOrigins {
+				if subtle.ConstantTimeCompare([]byte(allowed), []byte(origin)) == 1 {
+					w.Header().Set("Access-Control-Allow-Origin", origin)
+					w.Header().Set("Vary", "Origin")
+					break
+				}
+			}
+		}
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Admin-Key")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)

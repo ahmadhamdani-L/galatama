@@ -87,9 +87,9 @@ func (s *PostgresStore) insertStarterProfileAndCurrencies(ctx context.Context, t
 	err := tx.QueryRow(ctx, `
 		INSERT INTO player_profiles (user_id, display_name)
 		VALUES ($1, $2)
-		RETURNING user_id, display_name, avatar_id, character_skin, hat_cosmetic, level, xp, vip_tier, vip_expires_at, total_catches, heaviest_catch_kg::float8, tournaments_won, equipped_rod_id, equipped_reel_id, equipped_line_id, equipped_hook_id, COALESCE(equipped_bait_id,'bait_pelet_standar'), created_at, updated_at
+		RETURNING user_id, display_name, avatar_id, character_skin, hat_cosmetic, COALESCE(starlight_cosmetic,'starlight_green'), level, xp, vip_tier, vip_expires_at, total_catches, heaviest_catch_kg::float8, tournaments_won, equipped_rod_id, equipped_reel_id, equipped_line_id, equipped_hook_id, COALESCE(equipped_bait_id,'bait_pelet_standar'), created_at, updated_at
 	`, userID, displayName).Scan(
-		&p.UserID, &p.DisplayName, &p.AvatarID, &p.CharacterSkin, &p.HatCosmetic, &p.Level, &p.XP, &p.VIPTier, &p.VIPExpiresAt,
+		&p.UserID, &p.DisplayName, &p.AvatarID, &p.CharacterSkin, &p.HatCosmetic, &p.StarlightCosmetic, &p.Level, &p.XP, &p.VIPTier, &p.VIPExpiresAt,
 		&p.TotalCatches, &p.HeaviestCatchKg, &p.TournamentsWon, &p.EquippedRodID, &p.EquippedReelID, &p.EquippedLineID, &p.EquippedHookID, &p.EquippedBaitID, &p.CreatedAt, &p.UpdatedAt,
 	)
 	if err != nil {
@@ -129,7 +129,11 @@ func (s *PostgresStore) insertStarterProfileAndCurrencies(ctx context.Context, t
 			($1, 'bait_ingredient', 'ing_tepung_pengikat', 4, '{}'::jsonb),
 			($1, 'bait_ingredient', 'ing_essen_lele', 4, '{}'::jsonb),
 			($1, 'bait_ingredient', 'ing_jagung_manis', 4, '{}'::jsonb),
-			($1, 'bait_ingredient', 'ing_vanili_wangi', 4, '{}'::jsonb)
+			($1, 'bait_ingredient', 'ing_vanili_wangi', 4, '{}'::jsonb),
+			($1, 'bait_ingredient', 'ing_cacing_kalung', 2, '{}'::jsonb),
+			($1, 'bait_ingredient', 'ing_tuna_deho', 2, '{}'::jsonb),
+			($1, 'bait_ingredient', 'ing_kacang_mede', 2, '{}'::jsonb),
+			($1, 'bait_ingredient', 'ing_roti_santan', 2, '{}'::jsonb)
 		ON CONFLICT DO NOTHING
 	`, userID)
 	if err != nil {
@@ -273,7 +277,7 @@ func (s *PostgresStore) UpdateRefreshToken(ctx context.Context, userID, refreshH
 func (s *PostgresStore) GetProfileAndCurrencies(ctx context.Context, userID string) (*PlayerProfile, *Currencies, error) {
 	var p PlayerProfile
 	err := s.pool.QueryRow(ctx, `
-		SELECT pp.user_id::text, pp.display_name, pp.avatar_id, pp.character_skin, pp.hat_cosmetic, pp.level, pp.xp, pp.vip_tier, pp.vip_expires_at,
+		SELECT pp.user_id::text, pp.display_name, pp.avatar_id, pp.character_skin, pp.hat_cosmetic, COALESCE(pp.starlight_cosmetic,'starlight_green'), pp.level, pp.xp, pp.vip_tier, pp.vip_expires_at,
 		       pp.total_catches, pp.heaviest_catch_kg::float8, pp.tournaments_won, pp.equipped_rod_id, pp.equipped_reel_id, pp.equipped_line_id, pp.equipped_hook_id,
 		       COALESCE(pp.equipped_bait_id,'bait_pelet_standar'), COALESCE(cl.tag,''), pp.created_at, pp.updated_at
 		FROM player_profiles pp
@@ -281,7 +285,7 @@ func (s *PostgresStore) GetProfileAndCurrencies(ctx context.Context, userID stri
 		LEFT JOIN clans cl ON cl.id = cm.clan_id
 		WHERE pp.user_id = $1
 	`, userID).Scan(
-		&p.UserID, &p.DisplayName, &p.AvatarID, &p.CharacterSkin, &p.HatCosmetic, &p.Level, &p.XP, &p.VIPTier, &p.VIPExpiresAt,
+		&p.UserID, &p.DisplayName, &p.AvatarID, &p.CharacterSkin, &p.HatCosmetic, &p.StarlightCosmetic, &p.Level, &p.XP, &p.VIPTier, &p.VIPExpiresAt,
 		&p.TotalCatches, &p.HeaviestCatchKg, &p.TournamentsWon, &p.EquippedRodID, &p.EquippedReelID, &p.EquippedLineID, &p.EquippedHookID,
 		&p.EquippedBaitID, &p.ClanTag, &p.CreatedAt, &p.UpdatedAt,
 	)

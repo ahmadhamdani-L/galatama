@@ -5,6 +5,7 @@ extends Node
 const FishingStateMachineScript := preload("res://scripts/fishing/FishingStateMachine.gd")
 
 signal bait_attached(payload: Dictionary)
+signal chum_accepted(payload: Dictionary)
 signal cast_accepted(player_id: String, bobber_pos: Vector3, encounter_id: String, distance_m: float, zone: String)
 signal cast_tactical_feedback(payload: Dictionary)
 signal feeding_cue_received(cue: String, ai_state: String, bait_condition: float)
@@ -74,10 +75,14 @@ var fishdex_entries: Dictionary = {}
 
 var _practice_distance := 0.0
 var _practice_idle := 0.0
+var _practice_overtension_sec := 0.0
+var _practice_rod_stress_sec := 0.0
+var _practice_bawal_chew_sec := 0.0
 var _practice_cast_elapsed := 0.0
 var _practice_wait_total := 2.6
 var _practice_cue_stage := 0
 var _practice_pending_reject := false
+var _practice_refuse_total := false
 var _practice_bite_elapsed := 0.0
 var _practice_rolled_fish: Dictionary = {}
 var _offline_catches: Array[Dictionary] = []
@@ -121,7 +126,7 @@ func _reset_local_state() -> void:
 	active_hook_location = ""
 	active_foul_hooked = false
 	_offline_phase = ""
-	state_machine.transition_to(FishingStateMachineScript.State.IDLE)
+	state_machine.force_state(FishingStateMachineScript.State.IDLE)
 
 
 func estimate_cast_landing(power: float, lateral_aim: float = 0.0, release_angle_deg: float = 42.0) -> Dictionary:
@@ -396,16 +401,58 @@ func request_attach_bait(bait_id: String = "", bait_size: String = "medium") -> 
 	})
 
 
+func request_chum_boman(lateral_aim: float = 0.0, power: float = 0.55) -> void:
+	if RoomManager.local_station_id <= 0:
+		RoomManager.room_status_message.emit(LocalizationManager.t("ctrl_sit_first") if LocalizationManager != null else "Duduk di salah satu Lapak terlebih dahulu!")
+		return
+	var clamped_p: float = clampf(power, 0.25, 0.95)
+	var est := estimate_cast_landing(clamped_p, lateral_aim, 42.0)
+	var bpos: Vector3 = est["landing_pos"]
+	var dist_m: float = float(est["distance_m"])
+
+	if RoomManager.current_mode == RoomManager.GameMode.SINGLEPLAYER_PRACTICE:
+		var rules_d: Dictionary = RoomManager.active_pond_rules
+		if not bool(rules_d.get("allow_chumming_boman", true)) or int(rules_d.get("max_chum_per_session", 3)) <= 0:
+			var msg := "Aturan %s melarang Ngebom/Boman Umpan!" % String(rules_d.get("venue_name", "Kolam"))
+			AudioManager.play_rule_violation()
+			rule_violation_received.emit({"violated": true, "violation": "illegal_bait", "penalty": "warning", "message": msg})
+			return
+		AudioManager.play_chum_splash(false)
+		if RoomManager._arena_node != null and RoomManager._arena_node.has_method("register_water_splash"):
+			RoomManager._arena_node.register_water_splash(bpos, 1.30)
+		chum_accepted.emit({
+			"player_id": "offline_local",
+			"x": bpos.x,
+			"z": bpos.z,
+			"distance_m": dist_m,
+			"scent_plume": 0.65,
+			"chum_used": 1,
+			"chum_max": int(rules_d.get("max_chum_per_session", 3)),
+		})
+		return
+
+	if RoomManager.current_mode != RoomManager.GameMode.ONLINE_MULTIPLAYER:
+		return
+	var fz: float = 1.0 if RoomManager.local_station_id <= 25 else -1.0
+	var lat_x: float = clampf(lateral_aim, -0.58, 0.58)
+	var norm: float = sqrt(lat_x * lat_x + fz * fz)
+	NetworkManager.send_message("CHUM_REQUEST", {
+		"power": clamped_p,
+		"dir_x": lat_x / norm,
+		"dir_z": fz / norm,
+	})
+
+
 func request_cast(power: float, lateral_aim: float = 0.0, release_angle_deg: float = 42.0) -> void:
 	var clamped_p: float = clampf(power, 0.12, 1.0)
 	var est := estimate_cast_landing(clamped_p, lateral_aim, release_angle_deg)
 
 	if RoomManager.current_mode == RoomManager.GameMode.SINGLEPLAYER_PRACTICE:
 		if RoomManager.local_station_id <= 0:
-			RoomManager.room_status_message.emit("Duduk di salah satu Lapak terlebih dahulu sebelum melempar!")
+			RoomManager.room_status_message.emit(LocalizationManager.t("ctrl_sit_first") if LocalizationManager != null else "Duduk di salah satu Lapak terlebih dahulu sebelum melempar!")
 			return
 		if not hook_baited:
-			RoomManager.room_status_message.emit("Pasang umpan ke mata kail terlebih dahulu melalui menu Umpan!")
+			RoomManager.room_status_message.emit(LocalizationManager.t("ctrl_bait_first") if LocalizationManager != null else "Pasang umpan ke mata kail terlebih dahulu melalui menu Umpan!")
 			return
 		var bpos: Vector3 = est["landing_pos"]
 		var dist_m: float = float(est["distance_m"])
@@ -512,7 +559,7 @@ func request_landing() -> void:
 			var notes := "SAH MAKAN DI MULUT — Masuk klasemen latihan & dilepas kembali (Catch & Release)." if is_valid else "DISKUALIFIKASI TANGKAPAN (FOUL HOOK): Kail menancap di luar mulut (%s) — Skor 0 & ikan dilepas kembali!" % h_loc.to_upper()
 
 			_reset_local_state()
-			state_machine.transition_to(FishingStateMachineScript.State.WEIGHING_VALIDATION)
+			state_machine.force_state(FishingStateMachineScript.State.LANDING_VALIDATION)
 			AudioManager.play_net_land(false)
 			AudioManager.play_weigh_verdict(is_valid, is_babon)
 			HapticManager.play_land_verdict(is_valid, is_babon)
@@ -575,19 +622,45 @@ func request_landing() -> void:
 	})
 
 
-func _end_practice_loss(reason: String) -> void:
+func _end_practice_loss(reason: String, failure_detail: String = "") -> void:
 	_reset_local_state()
+	_practice_overtension_sec = 0.0
+	_practice_rod_stress_sec = 0.0
+	_practice_bawal_chew_sec = 0.0
 	state_machine.transition_to(FishingStateMachineScript.State.SEATED_READY)
+	if reason == "rod_snapped":
+		AudioManager.play_rod_snap()
+	elif reason in ["line_snapped", "fish_escaped"]:
+		AudioManager.play_rule_violation()
 	if RoomManager._local_player != null:
 		RoomManager._local_player.on_line_cleared(reason)
+	if _fight != null:
+		_fight.is_fighting = false
+		_fight.can_land = false
+		_fight.fight_event_triggered.emit(reason, {"player_id": "offline_local", "event": reason, "reason": failure_detail})
 	line_cleared.emit("offline_local", reason)
-	RoomManager.room_status_message.emit("Ikan lepas! Gulung senar lebih cepat." if reason == "fish_escaped" else "Sambaran terlewat.")
+	match reason:
+		"rod_snapped":
+			RoomManager.room_status_message.emit(LocalizationManager.t("ctrl_rod_snapped") if LocalizationManager != null else "KRAK! Joran patah karena beban ikan & drag terlalu tinggi! Turunkan drag atau ulur saat ikan lari.")
+		"line_snapped":
+			if failure_detail == "bawal_teeth_cut":
+				RoomManager.room_status_message.emit(LocalizationManager.t("ctrl_bawal_cut") if LocalizationManager != null else "PUTUS DIGIGIT BAWAL! Gunakan senar PE / Neklin untuk menahan gigi tajam Bawal.")
+			else:
+				RoomManager.room_status_message.emit(LocalizationManager.t("ctrl_line_snapped") if LocalizationManager != null else "SENAR PUTUS! Jangan paksa gulung saat ikan Babon lari kencang.")
+		"fish_rejected_bait_empty":
+			RoomManager.room_status_message.emit(LocalizationManager.t("ctrl_zonk") if LocalizationManager != null else "ZONK! Ikan mencium umpan lalu menolak pergi — perbaiki racikan umpanmu!")
+		"fish_escaped":
+			RoomManager.room_status_message.emit(LocalizationManager.t("ctrl_mocel") if LocalizationManager != null else "Ikan lepas (Mocel)! Jaga tegangan senar tetap stabil.")
+		_:
+			RoomManager.room_status_message.emit(LocalizationManager.t("ctrl_bite_missed") if LocalizationManager != null else "Sambaran terlewat.")
 
 
 func _practice_fight(delta: float) -> void:
 	_offline_timer += delta
 	var reeling: bool = _fight.current_reel_rate > 0.4
 	var rod_ang: float = _fight.current_rod_angle
+	var drag_v: float = _fight.current_drag
+	var fish_w: float = float(_practice_rolled_fish.get("weight_kg", 3.5))
 	_practice_idle = 0.0 if (reeling or rod_ang >= 56.0) and not _fight.can_land else _practice_idle + delta
 	if _practice_idle > 8.0:
 		_end_practice_loss("fish_escaped")
@@ -601,12 +674,12 @@ func _practice_fight(delta: float) -> void:
 		sim_phase = "fish_run"
 		line_out_spd = 1.45 if not reeling else 0.45
 		_practice_distance = minf(22.5, _practice_distance + delta * (0.65 if not reeling else 0.15))
-		hint = "IKAN NGAMUK LARI — LEPAS GULUNGAN (ULUR SENAR)!"
+		hint = "ulur_senar"
 	elif cycle >= 3.1 and cycle < 4.1 and active_fish_family == "catfish" and _practice_distance > 2.8 and rod_ang < 56.0:
 		sim_phase = "mud_dive"
 		if reeling:
 			_practice_distance = maxf(1.6, _practice_distance - delta * 1.35)
-		hint = "LELE NGEBOR LUMPUR — TAHAN TOMBOL ANGKAT JORAN!"
+		hint = "angkat_joran"
 	else:
 		if reeling:
 			var pump_gain := 1.28 if rod_ang >= 56.0 else 1.05
@@ -614,15 +687,48 @@ func _practice_fight(delta: float) -> void:
 	_fight.can_land = _practice_distance <= 1.85
 	if _fight.can_land:
 		sim_phase = "net_ready"
-		hint = "IKAN DEKAT LAPAK — TEKAN SEROK!"
-	var pull := (0.5 + 0.5 * sin(_offline_timer * 3.6)) * foul_mult
-	var tension := clampf(0.26 + pull * 0.38 + (0.20 if reeling else 0.0) + (0.14 if sim_phase == "fish_run" and reeling else 0.0), 0.1, 0.96)
+		hint = "siap_serok"
+	var weight_load: float = clampf(fish_w / 6.2, 0.5, 2.0)
+	var pull := (0.5 + 0.5 * sin(_offline_timer * 3.6)) * foul_mult * clampf(0.75 + 0.28 * weight_load, 0.8, 1.55)
+	var tension := clampf(0.24 + pull * (0.34 + 0.30 * drag_v) + (0.20 if reeling else 0.0) + (0.22 if sim_phase == "fish_run" and reeling and drag_v > 0.65 else 0.0), 0.1, 1.15)
+	var rod_stress_ratio: float = 0.0
+	if weight_load > 1.15 and drag_v > 0.72 and reeling and tension >= 0.84:
+		_practice_rod_stress_sec += delta * (0.65 + (weight_load - 1.0))
+	else:
+		_practice_rod_stress_sec = maxf(0.0, _practice_rod_stress_sec - delta * 0.75)
+	rod_stress_ratio = clampf(_practice_rod_stress_sec / 1.35, 0.0, 1.0)
+	if rod_stress_ratio >= 0.42:
+		hint = "joran_hampir_patah"
+	if _practice_rod_stress_sec >= 1.35:
+		_end_practice_loss("rod_snapped", "rod_overload_mismatch")
+		return
+	if active_fish_family == "bawal" and fish_w >= 4.2 and tension >= 0.80:
+		_practice_bawal_chew_sec += delta
+		if _practice_bawal_chew_sec >= 2.8:
+			_end_practice_loss("line_snapped", "bawal_teeth_cut")
+			return
+	else:
+		_practice_bawal_chew_sec = maxf(0.0, _practice_bawal_chew_sec - delta * 0.45)
+	if tension >= 0.98:
+		_practice_overtension_sec += delta
+		if _practice_overtension_sec >= 0.55:
+			_end_practice_loss("line_snapped", "line_overtension")
+			return
+	else:
+		_practice_overtension_sec = maxf(0.0, _practice_overtension_sec - delta * 1.4)
+	tension = minf(tension, 1.0)
 	var headshake := clampf(absf(sin(_offline_timer * 6.5)) * (0.85 if sim_phase == "fish_run" else 0.45), 0.0, 1.0)
 	var pull_dir := sin(_offline_timer * 2.15)
+	var steer_val: float = _fight.current_rod_steer
+	var cs_good: bool = (absf(pull_dir) > 0.30 and pull_dir * steer_val <= -0.25)
+	if cs_good and reeling:
+		_practice_distance = maxf(1.6, _practice_distance - delta * 0.85)
+		tension = maxf(0.12, tension - 0.09)
 	_fight.current_tension = tension
 	_fight.current_phase = sim_phase
 	_fight.current_line_out_speed = line_out_spd
 	_fight.current_fish_pull_dir = pull_dir
+	_fight.current_counter_steer_good = cs_good
 	_fight.current_tackle_hint = hint
 	HapticManager.update_fight_haptics(delta, true, tension, line_out_spd, headshake, tension)
 	if RoomManager._local_player != null:
@@ -642,7 +748,10 @@ func _practice_fight(delta: float) -> void:
 		"phase": sim_phase,
 		"line_out_speed_mps": line_out_spd,
 		"fish_pull_dir": pull_dir,
+		"fish_pull_axis": pull_dir,
+		"counter_steer_good": cs_good,
 		"tackle_hint": hint,
+		"rod_stress_ratio": rod_stress_ratio,
 		"rod_angle": rod_ang,
 		"stamina_ratio": _practice_distance / maxf(last_cast_distance_m, 1.0),
 		"can_land": _fight.can_land,
@@ -667,28 +776,35 @@ func _process(delta: float) -> void:
 			_end_practice_loss("bait_dissolved")
 			return
 		var prog := clampf(_practice_cast_elapsed / maxf(0.5, _practice_wait_total), 0.0, 1.0)
+		var b_style := "carp_lift" if active_fish_family == "carp" else ("bawal_snap" if active_fish_family == "bawal" else ("patin_steady" if active_fish_family == "patin" else "catfish_slide"))
 		if prog >= 0.30 and _practice_cue_stage < 1:
 			_practice_cue_stage = 1
 			if RoomManager._local_player != null:
-				RoomManager._local_player.on_feeding_cue("water_ripple")
+				RoomManager._local_player.on_feeding_cue("water_ripple", b_style, active_fish_family)
 			AudioManager.play_feeding_nibble("water_ripple")
 			feeding_cue_received.emit("water_ripple", "approaching_bait", current_bait_condition)
 		elif prog >= 0.58 and _practice_cue_stage < 2:
 			_practice_cue_stage = 2
 			if RoomManager._local_player != null:
-				RoomManager._local_player.on_feeding_cue("line_movement")
+				RoomManager._local_player.on_feeding_cue("line_movement", b_style, active_fish_family)
 			feeding_cue_received.emit("line_movement", "investigating_bait", current_bait_condition)
 		elif prog >= 0.82 and _practice_cue_stage < 3:
 			_practice_cue_stage = 3
-			if _practice_pending_reject:
+			var rej_ch: float = float(_offline_bait_profile.get("rejection_chance", 0.0))
+			if _practice_pending_reject or rej_ch >= 0.78:
 				_practice_pending_reject = false
+				if rej_ch >= 0.78:
+					AudioManager.play_feeding_nibble("fish_rejected_bait")
+					feeding_cue_received.emit("fish_rejected_bait_empty", "rejecting_bait", 0.0)
+					_end_practice_loss("fish_rejected_bait_empty")
+					return
 				_offline_timer += 1.6
 				_practice_wait_total += 1.6
 				AudioManager.play_feeding_nibble("fish_rejected_bait")
 				feeding_cue_received.emit("fish_rejected_bait", "rejecting_bait", current_bait_condition)
 			else:
 				if RoomManager._local_player != null:
-					RoomManager._local_player.on_feeding_cue("subtle_nibble")
+					RoomManager._local_player.on_feeding_cue("subtle_nibble", b_style, active_fish_family)
 				if current_rig_type == "glosor":
 					AudioManager.play_glosor_bell()
 				else:
@@ -705,8 +821,9 @@ func _process(delta: float) -> void:
 			_practice_bite_elapsed = 0.0
 			_offline_timer = 2.2
 			state_machine.transition_to(FishingStateMachineScript.State.BITING)
+			var bs_now := "carp_lift" if active_fish_family == "carp" else ("bawal_snap" if active_fish_family == "bawal" else ("patin_steady" if active_fish_family == "patin" else "catfish_slide"))
 			if RoomManager._local_player != null:
-				RoomManager._local_player.on_bite_detected()
+				RoomManager._local_player.on_bite_detected(bs_now)
 			if current_rig_type == "glosor":
 				AudioManager.play_glosor_bell()
 			AudioManager.play_bite_alert("normal")
@@ -732,6 +849,9 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _env: Dictionary) -> 
 				state_machine.transition_to(FishingStateMachineScript.State.SEATED_READY)
 				bait_attached.emit(payload)
 
+		"CHUM_ACCEPTED":
+			chum_accepted.emit(payload)
+
 		"CAST_ACCEPTED":
 			var pid := String(payload.get("player_id", ""))
 			var bpos := Vector3(float(payload.get("bobber_x", 0.0)), 0.0, float(payload.get("bobber_z", 0.0)))
@@ -754,9 +874,11 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _env: Dictionary) -> 
 			if pid == AuthenticationManager.player_id:
 				var cue := String(payload.get("cue", ""))
 				var ai_st := String(payload.get("ai_state", ""))
+				var b_style := String(payload.get("bite_style", ""))
+				var f_fam := String(payload.get("fish_family", "lele"))
 				current_bait_condition = float(payload.get("bait_condition", current_bait_condition))
 				if RoomManager._local_player != null:
-					RoomManager._local_player.on_feeding_cue(cue)
+					RoomManager._local_player.on_feeding_cue(cue, b_style, f_fam)
 				if cue == "false_line_rub":
 					AudioManager.play_feeding_nibble("line_movement")
 					HapticManager.play_false_rub()
@@ -770,6 +892,8 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _env: Dictionary) -> 
 					AudioManager.play_feeding_nibble(cue)
 				elif cue == "bait_dissolved":
 					AudioManager.play_rule_violation()
+				if cue == "subtle_nibble" and state_machine.current_state == FishingStateMachineScript.State.WAITING_FOR_BITE:
+					state_machine.transition_to(FishingStateMachineScript.State.BOBBER_NIBBLE)
 				feeding_cue_received.emit(cue, ai_st, current_bait_condition)
 
 		"BITE_EVENT":
@@ -779,6 +903,9 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _env: Dictionary) -> 
 				current_bait_condition = float(payload.get("bait_condition", current_bait_condition))
 				state_machine.transition_to(FishingStateMachineScript.State.BITING)
 				var inten := String(payload.get("intensity", "normal"))
+				var b_style := String(payload.get("bite_style", ""))
+				if RoomManager._local_player != null:
+					RoomManager._local_player.on_bite_detected(b_style)
 				if current_rig_type == "glosor":
 					AudioManager.play_glosor_bell()
 				AudioManager.play_bite_alert(inten)
@@ -817,9 +944,11 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _env: Dictionary) -> 
 		"FIGHT_EVENT":
 			var pid := String(payload.get("player_id", ""))
 			var ev := String(payload.get("event", ""))
-			if ev in ["bite_missed", "line_snapped", "fish_escaped", "line_retrieved"]:
+			if ev in ["bite_missed", "line_snapped", "rod_snapped", "fish_escaped", "line_retrieved"]:
 				if pid == AuthenticationManager.player_id:
 					AudioManager.stop_fight_loops()
+					if ev == "rod_snapped":
+						AudioManager.play_rod_snap()
 					active_encounter_id = ""
 					hook_baited = false
 					current_bait_condition = 0.0
@@ -854,4 +983,6 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _env: Dictionary) -> 
 
 		"CATCH_ANNOUNCEMENT":
 			AudioManager.play_toa_announcement()
+			if RoomManager._arena_node != null and RoomManager._arena_node.has_method("trigger_staff_babon_applause"):
+				RoomManager._arena_node.trigger_staff_babon_applause()
 			catch_announced.emit(payload)

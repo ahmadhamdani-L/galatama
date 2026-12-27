@@ -47,12 +47,18 @@ func apply_initial_snapshot(snap: Dictionary) -> void:
 	is_connected = bool(snap.get("connected", true))
 
 	var app: Dictionary = snap.get("appearance", {})
+	var eq: Dictionary = snap.get("equipment", {})
 	var skin := String(app.get("character_skin", "angler_jacket_blue"))
 	var hat := String(app.get("hat_cosmetic", "cap_galatama"))
+	var starlight_id := String(app.get("starlight_cosmetic", "starlight_green"))
+	var rod_id := String(eq.get("rod_id", "rod_bamboo_starter"))
 	if _humanoid != null:
 		var variant_seed: String = player_id + "_" + display_name + "_" + str(station_id)
 		_humanoid.apply_appearance(skin, hat, true, variant_seed)
+		_humanoid.apply_rod_tier_visual(rod_id)
 		_humanoid.set_rod_visible(rod_equipped)
+	if _fishing_rig != null and _fishing_rig.has_method("set_starlight_style"):
+		_fishing_rig.set_starlight_style(starlight_id)
 
 	var pos := Vector3(
 		float(snap.get("x", 0.0)),
@@ -158,7 +164,7 @@ func on_remote_fight_event(event_name: String) -> void:
 				_humanoid.set_rod_bend(0.0)
 				_humanoid.set_landing_net_visible(true)
 				_humanoid.play_one_shot("fish_landing", 0.80, "sitting_lapak" if station_id > 0 else "idle_standing", 0.14)
-		"bite_missed", "line_snapped", "fish_escaped", "line_retrieved":
+		"bite_missed", "line_snapped", "rod_snapped", "fish_escaped", "line_retrieved":
 			is_fighting_remote = false
 			if _fishing_rig != null:
 				if event_name == "line_retrieved" and station_id > 0:
@@ -230,8 +236,8 @@ func show_emote_bubble(emote_id: String) -> void:
 		_emote_label.text = "[ %s ]" % emote_id.to_upper()
 		_emote_label.visible = true
 		_emote_timer = 2.5
-	if _humanoid != null and station_id == 0:
-		_humanoid.play_one_shot("catch_celebration", 1.1, "idle_standing", 0.16)
+	if _humanoid != null and _humanoid.has_method("play_emote"):
+		_humanoid.play_emote(emote_id, 1.65)
 
 
 func _process(delta: float) -> void:

@@ -29,17 +29,47 @@ var (
 	ErrUnknownIAPSKU       = errors.New("unknown google play product sku")
 	ErrReceiptVerification = errors.New("receipt signature or store verification failed")
 	ErrInvalidAdMobReward  = errors.New("invalid admob ssv signature or transaction")
+	ErrAdDailyCapReached   = errors.New("daily rewarded ad ticket limit reached")
 )
+
+const (
+	AdsRequiredPerTicket = 2
+	DailyMaxAdTickets    = 6 // Max 6 ad-earned tickets (12 ads) per UTC day to protect economy
+)
+
+type AdTicketStatus struct {
+	UTCDate               string `json:"utc_date"`
+	AdsWatchedTowardNext  int    `json:"ads_watched_toward_next"`
+	AdsRequiredPerTicket  int    `json:"ads_required_per_ticket"`
+	TicketsEarnedToday    int    `json:"tickets_earned_today"`
+	DailyTicketCap        int    `json:"daily_ticket_cap"`
+	RemainingTicketsToday int    `json:"remaining_tickets_today"`
+	TicketGrantedNow      bool   `json:"ticket_granted_now,omitempty"`
+}
 
 type IAPProduct struct {
 	SKU           string `json:"sku"`
 	Title         string `json:"title"`
 	PriceIDR      int64  `json:"price_idr"`
 	GrantDiamonds int64  `json:"grant_diamonds"`
+	GrantTickets  int    `json:"grant_tickets"`
 	GrantVIPDays  int    `json:"grant_vip_days"`
 }
 
 var GooglePlayCatalog = map[string]IAPProduct{
+	"com.galatama.tickets_5": {
+		SKU:          "com.galatama.tickets_5",
+		Title:        "5 Tiket Turnamen Galatama",
+		PriceIDR:     9000,
+		GrantTickets: 5,
+	},
+	"com.galatama.starter_pack": {
+		SKU:           "com.galatama.starter_pack",
+		Title:         "Paket Pemula Anti-Zonk (80 Berlian + 3 Tiket)",
+		PriceIDR:      15000,
+		GrantDiamonds: 80,
+		GrantTickets:  3,
+	},
 	"com.galatama.diamonds_60": {
 		SKU:           "com.galatama.diamonds_60",
 		Title:         "60 Berlian Galatama",
@@ -274,11 +304,20 @@ func (g *GooglePlayAndroidPublisherVerifier) VerifyGooglePlayPurchase(ctx contex
 	return strings.TrimSpace(body.OrderID), nil
 }
 
+type adUserDaily struct {
+	utcDate            string
+	watchedTowardNext  int
+	ticketsEarnedToday int
+}
+
 type MonetizationService struct {
 	store           database.Store
 	receiptVerifier ReceiptVerifier
 	admobSecret     string
 	admobPubKey     *ecdsa.PublicKey
+	adMu            sync.Mutex
+	adDaily         map[string]*adUserDaily
+	seenAdTx        map[string]bool
 }
 
 func NewMonetizationService(store database.Store, verifier ReceiptVerifier, admobSecret string) *MonetizationService {
@@ -289,6 +328,50 @@ func NewMonetizationService(store database.Store, verifier ReceiptVerifier, admo
 		store:           store,
 		receiptVerifier: verifier,
 		admobSecret:     admobSecret,
+		adDaily:         make(map[string]*adUserDaily),
+		seenAdTx:        make(map[string]bool),
+	}
+}
+
+func (m *MonetizationService) getOrLoadAdDailyLocked(userID, today string) *adUserDaily {
+	st, ok := m.adDaily[userID]
+	if !ok {
+		st = &adUserDaily{utcDate: today}
+		if m.store != nil {
+			lctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			if persisted, err := m.store.LoadAdTicketState(lctx, userID); err == nil && persisted != nil && persisted.UTCDate == today {
+				st.utcDate = persisted.UTCDate
+				st.watchedTowardNext = persisted.WatchedTowardNext
+				st.ticketsEarnedToday = persisted.TicketsEarnedToday
+			}
+			cancel()
+		}
+		m.adDaily[userID] = st
+	}
+	if st.utcDate != today {
+		st.utcDate = today
+		st.watchedTowardNext = 0
+		st.ticketsEarnedToday = 0
+	}
+	return st
+}
+
+func (m *MonetizationService) GetAdTicketStatus(userID string) AdTicketStatus {
+	today := time.Now().UTC().Format("2006-01-02")
+	m.adMu.Lock()
+	defer m.adMu.Unlock()
+	st := m.getOrLoadAdDailyLocked(userID, today)
+	rem := DailyMaxAdTickets - st.ticketsEarnedToday
+	if rem < 0 {
+		rem = 0
+	}
+	return AdTicketStatus{
+		UTCDate:               today,
+		AdsWatchedTowardNext:  st.watchedTowardNext,
+		AdsRequiredPerTicket:  AdsRequiredPerTicket,
+		TicketsEarnedToday:    st.ticketsEarnedToday,
+		DailyTicketCap:        DailyMaxAdTickets,
+		RemainingTicketsToday: rem,
 	}
 }
 
@@ -341,6 +424,16 @@ func (m *MonetizationService) VerifyAndFulfillGooglePlay(
 			ReferenceType:  "order",
 			ReferenceID:    orderID,
 		}
+	} else if prod.GrantTickets > 0 {
+		grantMut = &database.CurrencyMutation{
+			UserID:         userID,
+			IdempotencyKey: "gplay_iap_tix:" + orderID,
+			Currency:       database.CurrencyTicket,
+			Delta:          int64(prod.GrantTickets),
+			Reason:         "google_play_iap",
+			ReferenceType:  "order",
+			ReferenceID:    orderID,
+		}
 	}
 
 	pur, curr, err := m.store.RecordVerifiedPurchase(ctx, database.PurchaseRecord{
@@ -354,6 +447,20 @@ func (m *MonetizationService) VerifyAndFulfillGooglePlay(
 	}, grantMut)
 	if err != nil {
 		return nil, nil, nil, err
+	}
+	// If product grants BOTH diamonds and tickets (e.g. Starter Pack), grant tickets idempotently too!
+	if prod.GrantDiamonds > 0 && prod.GrantTickets > 0 {
+		if _, c2, errT := m.store.ApplyCurrencyMutation(ctx, database.CurrencyMutation{
+			UserID:         userID,
+			IdempotencyKey: "gplay_iap_bonus_tix:" + orderID,
+			Currency:       database.CurrencyTicket,
+			Delta:          int64(prod.GrantTickets),
+			Reason:         "google_play_iap_bonus",
+			ReferenceType:  "order",
+			ReferenceID:    orderID,
+		}); errT == nil && c2 != nil {
+			curr = c2
+		}
 	}
 
 	var prof *database.PlayerProfile
@@ -443,6 +550,78 @@ func (m *MonetizationService) VerifyAndFulfillAdMobSSVWithQuery(
 	}
 	if !verified {
 		return nil, nil, ErrInvalidAdMobReward
+	}
+
+	// New 2x Rewarded Ad -> 1 Tournament Ticket flow with daily anti-abuse cap!
+	if rewardType == "ticket_progress" {
+		today := time.Now().UTC().Format("2006-01-02")
+		orderID := "admob:" + transactionID
+		tokSum := sha256.Sum256([]byte(orderID + ":" + signature))
+
+		m.adMu.Lock()
+		seen := m.seenAdTx[orderID]
+		if !seen && m.store != nil {
+			if exists, errEx := m.store.HasPurchaseOrder(ctx, orderID); errEx == nil && exists {
+				seen = true
+				m.seenAdTx[orderID] = true
+			}
+		}
+		if seen {
+			m.adMu.Unlock()
+			_, curr, _ := m.store.GetProfileAndCurrencies(ctx, userID)
+			return &database.PurchaseRecord{
+				UserID:          userID,
+				StoreProvider:   "admob_ssv",
+				ProductSKU:      "admob_reward_ticket_progress",
+				ExternalOrderID: orderID,
+			}, curr, nil
+		}
+		st := m.getOrLoadAdDailyLocked(userID, today)
+		if st.ticketsEarnedToday >= DailyMaxAdTickets {
+			m.adMu.Unlock()
+			return nil, nil, ErrAdDailyCapReached
+		}
+		m.seenAdTx[orderID] = true
+		st.watchedTowardNext++
+		grantNow := false
+		if st.watchedTowardNext >= AdsRequiredPerTicket {
+			st.watchedTowardNext = 0
+			st.ticketsEarnedToday++
+			grantNow = true
+		}
+		adRec := database.AdTicketStateRecord{
+			UserID:             userID,
+			UTCDate:            st.utcDate,
+			WatchedTowardNext:  st.watchedTowardNext,
+			TicketsEarnedToday: st.ticketsEarnedToday,
+		}
+		m.adMu.Unlock()
+
+		if m.store != nil {
+			_ = m.store.SaveAdTicketState(ctx, adRec)
+		}
+
+		var grantMut *database.CurrencyMutation
+		if grantNow {
+			grantMut = &database.CurrencyMutation{
+				UserID:         userID,
+				IdempotencyKey: orderID,
+				Currency:       database.CurrencyTicket,
+				Delta:          1,
+				Reason:         "admob_2x_ticket_reward",
+				ReferenceType:  "admob_tx",
+				ReferenceID:    transactionID,
+			}
+		}
+		return m.store.RecordVerifiedPurchase(ctx, database.PurchaseRecord{
+			UserID:            userID,
+			StoreProvider:     "admob_ssv",
+			ProductSKU:        "admob_reward_ticket_progress",
+			ExternalOrderID:   orderID,
+			PurchaseTokenHash: hex.EncodeToString(tokSum[:]),
+			AmountMinorUnits:  0,
+			CurrencyCode:      "IDR",
+		}, grantMut)
 	}
 
 	curType := database.CurrencyGold

@@ -10,6 +10,8 @@ uniform vec3 primary_tint : source_color = vec3(0.24, 0.25, 0.18);
 uniform vec3 secondary_tint : source_color = vec3(0.42, 0.36, 0.24);
 uniform vec3 belly_tint : source_color = vec3(0.85, 0.81, 0.73);
 uniform float wetness : hint_range(0.0, 1.0) = 0.92;
+uniform float breath_rate : hint_range(0.5, 6.0) = 2.6;
+uniform float thrash_intensity : hint_range(0.0, 1.0) = 0.25;
 
 varying vec3 v_local_pos;
 varying vec3 v_local_nrm;
@@ -45,6 +47,30 @@ float fbm(vec2 p) {
 void vertex() {
 	v_local_pos = VERTEX;
 	v_local_nrm = normalize(NORMAL);
+
+	// Biological anatomical micro-animation (#13 jaw/gill breathing & #14 independent pectoral/dorsal fin flutter):
+	float body_u = clamp((-VERTEX.z + 0.03) / 1.06, 0.0, 1.0);
+	float breath_ph = TIME * breath_rate * (1.0 + thrash_intensity * 0.9);
+	float breath_wave = 0.5 + 0.5 * sin(breath_ph);
+
+	if (species_kind == 2) {
+		// Independent pectoral, dorsal, and caudal fin membrane flutter!
+		float dist_from_spine = clamp((abs(VERTEX.x) + max(0.0, abs(VERTEX.y) - 0.04)) * 6.5, 0.0, 1.0);
+		float fin_freq = 7.5 + thrash_intensity * 10.0;
+		float fin_wave = sin(TIME * fin_freq + VERTEX.z * 16.0 + sign(VERTEX.x) * 1.4);
+		VERTEX.x += fin_wave * 0.011 * dist_from_spine * (0.45 + thrash_intensity * 0.85);
+		VERTEX.y += cos(TIME * fin_freq * 0.85 + VERTEX.z * 12.0) * 0.006 * dist_from_spine * (0.40 + thrash_intensity * 0.70);
+	} else {
+		// 1. Rhythmic lower-jaw mouth opening & closing near snout (body_u < 0.11, ventral half)
+		float jaw_mask = (1.0 - smoothstep(0.0, 0.11, body_u)) * smoothstep(0.015, -0.025, VERTEX.y);
+		VERTEX.y -= jaw_mask * breath_wave * (0.0085 + 0.006 * thrash_intensity);
+		VERTEX.z += jaw_mask * breath_wave * 0.003;
+
+		// 2. Rhythmic gill-cover (operculum) lateral breathing flare around body_u ~ 0.15..0.24
+		float gill_mask = exp(-pow((body_u - 0.19) * 20.0, 2.0)) * smoothstep(0.035, 0.09, abs(VERTEX.x));
+		float gill_pulse = 0.5 + 0.5 * sin(breath_ph - 0.75);
+		VERTEX.x += sign(VERTEX.x) * gill_mask * gill_pulse * (0.0075 + 0.005 * thrash_intensity);
+	}
 }
 
 void fragment() {

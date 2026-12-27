@@ -86,6 +86,7 @@ type PondRules struct {
 	MaxRodLengthCm         int      `json:"max_rod_length_cm"`
 	RigTechnique           string   `json:"rig_technique"` // "float_and_glosor" | "glosor_bottom_only" | "float_pelampung_only"
 	AllowChummingBoman     bool     `json:"allow_chumming_boman"`
+	MaxChumPerSession      int      `json:"max_chum_per_session"`
 	ProhibitedIngredients  []string `json:"prohibited_ingredients"`
 	AllowedZones           []string `json:"allowed_zones"`
 	MinCastDistanceM       float64  `json:"min_cast_distance_m"`
@@ -131,7 +132,8 @@ func DefaultPondRulePresets() map[string]PondRules {
 			MaxLineTensionKg:      16.0,
 			MaxRodLengthCm:        210,
 			RigTechnique:          "float_and_glosor",
-			AllowChummingBoman:    false,
+			AllowChummingBoman:    true,
+			MaxChumPerSession:     3,
 			ProhibitedIngredients: []string{"ing_kroto_kristal"},
 			AllowedZones:          []string{"near_shore", "mid_zone", "far_deep"},
 			MinCastDistanceM:      3.5,
@@ -150,7 +152,7 @@ func DefaultPondRulePresets() map[string]PondRules {
 				"Wajib 1 Joran Aktif & Maksimal 1 Kail Tunggal Tanpa Kait Balik (Barbless)",
 				"WAJIB SAH MAKAN DI MULUT — Ikan nyangkut badan/sirip/ekor/insang TIDAK SAH & dilepas",
 				"Dilarang memakai Kroto Murni & Kail Garong/Treble Beruit",
-				"Dilarang Boman/Ngebom Umpan; Timbang Resmi Panitia & Wajib Catch-and-Release",
+				"Boman/Ngebom Pelet dibatasi maks 3x/sesi; Timbang Resmi Panitia & Wajib Catch-and-Release",
 			},
 		},
 		"pond_subang": {
@@ -169,6 +171,7 @@ func DefaultPondRulePresets() map[string]PondRules {
 			MaxRodLengthCm:        240,
 			RigTechnique:          "float_and_glosor",
 			AllowChummingBoman:    true,
+			MaxChumPerSession:     5,
 			ProhibitedIngredients: []string{},
 			AllowedZones:          []string{"near_shore", "mid_zone", "far_deep"},
 			MinCastDistanceM:      3.5,
@@ -206,6 +209,7 @@ func DefaultPondRulePresets() map[string]PondRules {
 			MaxRodLengthCm:        240,
 			RigTechnique:          "float_and_glosor",
 			AllowChummingBoman:    false,
+			MaxChumPerSession:     0,
 			ProhibitedIngredients: []string{},
 			AllowedZones:          []string{"near_shore", "mid_zone", "far_deep"},
 			MinCastDistanceM:      4.0,
@@ -242,6 +246,7 @@ func DefaultPondRulePresets() map[string]PondRules {
 			MaxRodLengthCm:        240,
 			RigTechnique:          "float_and_glosor",
 			AllowChummingBoman:    true,
+			MaxChumPerSession:     5,
 			ProhibitedIngredients: []string{},
 			AllowedZones:          []string{"near_shore", "mid_zone", "far_deep"},
 			MinCastDistanceM:      3.0,
@@ -277,7 +282,8 @@ func DefaultPondRulePresets() map[string]PondRules {
 			MaxLineTensionKg:      22.0,
 			MaxRodLengthCm:        250,
 			RigTechnique:          "float_and_glosor",
-			AllowChummingBoman:    false,
+			AllowChummingBoman:    true,
+			MaxChumPerSession:     2,
 			ProhibitedIngredients: []string{"ing_kroto_kristal"},
 			AllowedZones:          []string{"mid_zone", "far_deep", "near_shore"},
 			MinCastDistanceM:      4.0,
