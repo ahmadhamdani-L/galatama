@@ -68,6 +68,10 @@ var _wait_30s_alert_shown: bool = false
 
 var _event_alert_card: PanelContainer
 var _event_alert_title: Label
+var _rule_warning_banner: PanelContainer
+var _rule_warning_hdr: Label
+var _rule_warning_msg: Label
+var _rule_warning_timer: float = 0.0
 var _event_alert_body: Label
 var _event_alert_btn: Button
 var _event_alert_timer: float = 0.0
@@ -181,26 +185,26 @@ func _build_hud_elements() -> void:
 	_arc_gauge.visible = false
 	add_child(_arc_gauge)
 
-	# Quick Short / Medium / Long Tactical Zone Pills (subtle compact bar above action buttons when aiming)
+	# Quick Short / Medium / Long Tactical Zone Pills (ergonomic phone safe-zone!)
 	_preset_pills_box = HBoxContainer.new()
 	_preset_pills_box.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_preset_pills_box.offset_left = -455
-	_preset_pills_box.offset_top = -195
-	_preset_pills_box.offset_right = -178
-	_preset_pills_box.offset_bottom = -142
+	_preset_pills_box.offset_left = -478
+	_preset_pills_box.offset_top = -218
+	_preset_pills_box.offset_right = -202
+	_preset_pills_box.offset_bottom = -168
 	_preset_pills_box.add_theme_constant_override("separation", 6)
 	add_child(_preset_pills_box)
 
 	_stance_button = Button.new()
-	_stance_button.custom_minimum_size = Vector2(148, 48)
-	_stance_button.add_theme_font_size_override("font_size", 14)
+	_stance_button.custom_minimum_size = Vector2(148, 46)
+	_stance_button.add_theme_font_size_override("font_size", 13)
 	_stance_button.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color("#0a212aea"), 18, Color("#ffcb55")))
 	add_child(_stance_button)
 	_stance_button.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_stance_button.offset_left = -166
-	_stance_button.offset_right = -18
-	_stance_button.offset_top = -201
-	_stance_button.offset_bottom = -159
+	_stance_button.offset_left = -192
+	_stance_button.offset_right = -44
+	_stance_button.offset_top = -218
+	_stance_button.offset_bottom = -172
 	_stance_button.pressed.connect(func():
 		var player = RoomManager._local_player
 		if player != null and not _charging_cast and _phase_mode == "idle":
@@ -210,9 +214,9 @@ func _build_hud_elements() -> void:
 	for pair in [["Pendek", 0.22], ["Sedang", 0.52], ["Jauh", 0.88]]:
 		var pb := Button.new()
 		pb.text = String(pair[0])
-		pb.custom_minimum_size = Vector2(80, 48)
-		pb.add_theme_font_size_override("font_size", 15)
-		pb.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.08, 0.12, 0.16, 0.82), 12))
+		pb.custom_minimum_size = Vector2(82, 46)
+		pb.add_theme_font_size_override("font_size", 14)
+		pb.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.08, 0.12, 0.16, 0.86), 12))
 		var pval: float = float(pair[1])
 		pb.pressed.connect(func(): _fire_preset_cast(pval))
 		_preset_pills_box.add_child(pb)
@@ -221,10 +225,10 @@ func _build_hud_elements() -> void:
 	# Compact Rig (Pelampung vs Glosor), Stoper Depth, Chum/Boman & Rod Durability Bar
 	_rig_stoper_box = HBoxContainer.new()
 	_rig_stoper_box.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_rig_stoper_box.offset_left = -548
-	_rig_stoper_box.offset_top = -241
-	_rig_stoper_box.offset_right = -18
-	_rig_stoper_box.offset_bottom = -205
+	_rig_stoper_box.offset_left = -604
+	_rig_stoper_box.offset_top = -260
+	_rig_stoper_box.offset_right = -74
+	_rig_stoper_box.offset_bottom = -224
 	_rig_stoper_box.alignment = BoxContainer.ALIGNMENT_END
 	_rig_stoper_box.add_theme_constant_override("separation", 6)
 	add_child(_rig_stoper_box)
@@ -378,10 +382,10 @@ func _build_hud_elements() -> void:
 	_pump_rod_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.10, 0.24, 0.28, 0.92), 18, Color(0.38, 0.92, 1.0, 0.78), 2))
 	_pump_rod_btn.add_theme_stylebox_override("pressed", Widgets.make_glass_pill(Color(0.18, 0.42, 0.44, 0.98), 18, Color(1.0, 0.86, 0.30, 0.95), 2))
 	_pump_rod_btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_pump_rod_btn.offset_left = -172
-	_pump_rod_btn.offset_top = -202
-	_pump_rod_btn.offset_right = -18
-	_pump_rod_btn.offset_bottom = -156
+	_pump_rod_btn.offset_left = -202
+	_pump_rod_btn.offset_top = -222
+	_pump_rod_btn.offset_right = -44
+	_pump_rod_btn.offset_bottom = -174
 	_pump_rod_btn.visible = false
 	_pump_rod_btn.button_down.connect(func():
 		_pumping_rod = true
@@ -393,18 +397,18 @@ func _build_hud_elements() -> void:
 	_pump_rod_btn.button_up.connect(func(): _pumping_rod = false)
 	add_child(_pump_rod_btn)
 
-	# Counter-Steer Left / Right Buttons (Arahkan Joran berlawanan tarikan ikan!)
+	# Counter-Steer Left / Right Buttons (ergonomic mobile thumb reach!)
 	_steer_left_btn = Button.new()
 	_steer_left_btn.text = "◀ KIRI"
 	_steer_left_btn.tooltip_text = "Tahan untuk mengarahkan joran ke KIRI (Counter-Steer saat ikan lari ke kanan) [A / ←]"
-	_steer_left_btn.custom_minimum_size = Vector2(74, 38)
+	_steer_left_btn.custom_minimum_size = Vector2(76, 42)
 	_steer_left_btn.add_theme_font_size_override("font_size", 12)
 	_steer_left_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.08, 0.16, 0.22, 0.90), 14, Color(0.45, 0.85, 0.98, 0.55), 1))
 	_steer_left_btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_steer_left_btn.offset_left = -172
-	_steer_left_btn.offset_top = -246
-	_steer_left_btn.offset_right = -98
-	_steer_left_btn.offset_bottom = -208
+	_steer_left_btn.offset_left = -202
+	_steer_left_btn.offset_top = -270
+	_steer_left_btn.offset_right = -126
+	_steer_left_btn.offset_bottom = -228
 	_steer_left_btn.visible = false
 	_steer_left_btn.button_down.connect(func(): _steering_dir = -1.0)
 	_steer_left_btn.button_up.connect(func(): if _steering_dir < 0.0: _steering_dir = 0.0)
@@ -413,14 +417,14 @@ func _build_hud_elements() -> void:
 	_steer_right_btn = Button.new()
 	_steer_right_btn.text = "KANAN ▶"
 	_steer_right_btn.tooltip_text = "Tahan untuk mengarahkan joran ke KANAN (Counter-Steer saat ikan lari ke kiri) [D / →]"
-	_steer_right_btn.custom_minimum_size = Vector2(74, 38)
+	_steer_right_btn.custom_minimum_size = Vector2(76, 42)
 	_steer_right_btn.add_theme_font_size_override("font_size", 12)
 	_steer_right_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.08, 0.16, 0.22, 0.90), 14, Color(0.45, 0.85, 0.98, 0.55), 1))
 	_steer_right_btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_steer_right_btn.offset_left = -92
-	_steer_right_btn.offset_top = -246
-	_steer_right_btn.offset_right = -18
-	_steer_right_btn.offset_bottom = -208
+	_steer_right_btn.offset_left = -120
+	_steer_right_btn.offset_top = -270
+	_steer_right_btn.offset_right = -44
+	_steer_right_btn.offset_bottom = -228
 	_steer_right_btn.visible = false
 	_steer_right_btn.button_down.connect(func(): _steering_dir = 1.0)
 	_steer_right_btn.button_up.connect(func(): if _steering_dir > 0.0: _steering_dir = 0.0)
@@ -478,13 +482,13 @@ func _build_hud_elements() -> void:
 	)
 	drag_box.add_child(_drag_slider)
 
-	# 5. Bottom-Right Circular Action Buttons (Umpan, Serok, Reel + Large Glowing Gold CAST Button!)
+	# 5. Ergonomic Mobile Thumb-Zone Action Cluster (shifted comfortably inward from rounded phone corners!)
 	_btn_umpan = Widgets.CircularActionButton.new("umpan", "Umpan", Vector2(74, 74), false)
 	_btn_umpan.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_btn_umpan.offset_left = -392
-	_btn_umpan.offset_top = -96
-	_btn_umpan.offset_right = -318
-	_btn_umpan.offset_bottom = -22
+	_btn_umpan.offset_left = -418
+	_btn_umpan.offset_top = -114
+	_btn_umpan.offset_right = -344
+	_btn_umpan.offset_bottom = -40
 	_btn_umpan.pressed.connect(func():
 		AudioManager.play_ui_tap()
 		if _phase_mode == "idle":
@@ -494,31 +498,75 @@ func _build_hud_elements() -> void:
 
 	_btn_serok = Widgets.CircularActionButton.new("serok", "Serok", Vector2(74, 74), false)
 	_btn_serok.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_btn_serok.offset_left = -310
-	_btn_serok.offset_top = -96
-	_btn_serok.offset_right = -236
-	_btn_serok.offset_bottom = -22
+	_btn_serok.offset_left = -336
+	_btn_serok.offset_top = -114
+	_btn_serok.offset_right = -262
+	_btn_serok.offset_bottom = -40
 	_btn_serok.pressed.connect(_on_serok_pressed)
 	add_child(_btn_serok)
 
 	_btn_reel = Widgets.CircularActionButton.new("reel", "Reel", Vector2(74, 74), false)
 	_btn_reel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_btn_reel.offset_left = -228
-	_btn_reel.offset_top = -96
-	_btn_reel.offset_right = -154
-	_btn_reel.offset_bottom = -22
+	_btn_reel.offset_left = -254
+	_btn_reel.offset_top = -114
+	_btn_reel.offset_right = -180
+	_btn_reel.offset_bottom = -40
 	_btn_reel.pressed.connect(_on_reel_secondary_pressed)
 	add_child(_btn_reel)
 
-	_btn_cast = Widgets.CircularActionButton.new("cast", "CAST", Vector2(128, 128), true)
+	_btn_cast = Widgets.CircularActionButton.new("cast", "CAST", Vector2(124, 124), true)
 	_btn_cast.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_btn_cast.offset_left = -146
-	_btn_cast.offset_top = -142
-	_btn_cast.offset_right = -18
-	_btn_cast.offset_bottom = -14
+	_btn_cast.offset_left = -168
+	_btn_cast.offset_top = -162
+	_btn_cast.offset_right = -44
+	_btn_cast.offset_bottom = -38
 	_btn_cast.hold_started.connect(_on_primary_gold_down)
 	_btn_cast.hold_released.connect(_on_primary_gold_up)
 	add_child(_btn_cast)
+
+	# 5b. High-Visibility TOP-CENTER Rule Violation Warning Banner (Never hidden at the bottom!)
+	_rule_warning_banner = PanelContainer.new()
+	_rule_warning_banner.z_index = 160
+	var rwb := Widgets.make_glass_pill(Color(0.24, 0.05, 0.07, 0.96), 16, Color(1.0, 0.36, 0.24, 0.95), 2)
+	rwb.content_margin_left = 16
+	rwb.content_margin_right = 14
+	rwb.content_margin_top = 10
+	rwb.content_margin_bottom = 10
+	_rule_warning_banner.add_theme_stylebox_override("panel", rwb)
+	_rule_warning_banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_rule_warning_banner.offset_left = -310
+	_rule_warning_banner.offset_top = 74
+	_rule_warning_banner.offset_right = 310
+	_rule_warning_banner.offset_bottom = 140
+	_rule_warning_banner.visible = false
+	add_child(_rule_warning_banner)
+
+	var rw_row := HBoxContainer.new()
+	rw_row.add_theme_constant_override("separation", 12)
+	_rule_warning_banner.add_child(rw_row)
+	var rw_ic := Widgets.VectorIcon.new("warn", Vector2(28, 28))
+	rw_ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	rw_row.add_child(rw_ic)
+	var rw_col := VBoxContainer.new()
+	rw_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rw_col.add_theme_constant_override("separation", 2)
+	rw_row.add_child(rw_col)
+	_rule_warning_hdr = Label.new()
+	_rule_warning_hdr.add_theme_font_size_override("font_size", 12)
+	_rule_warning_hdr.modulate = Color(1.0, 0.80, 0.32)
+	_rule_warning_hdr.text = "⚠️ PERINGATAN PELANGGARAN ATURAN KOLAM"
+	rw_col.add_child(_rule_warning_hdr)
+	_rule_warning_msg = Label.new()
+	_rule_warning_msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_rule_warning_msg.add_theme_font_size_override("font_size", 13)
+	_rule_warning_msg.modulate = Color(1.0, 0.96, 0.96)
+	rw_col.add_child(_rule_warning_msg)
+	var rw_cls := Button.new()
+	rw_cls.text = "✕"
+	rw_cls.custom_minimum_size = Vector2(30, 30)
+	rw_cls.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	rw_cls.pressed.connect(func(): _rule_warning_banner.visible = false)
+	rw_row.add_child(rw_cls)
 
 	# 6. Official Galatama Judge Weigh-In & Hook-Location Validation Card
 	_build_judge_weigh_card()
@@ -875,7 +923,7 @@ func _build_judge_weigh_card() -> void:
 
 	var rel_btn := Button.new()
 	rel_btn.custom_minimum_size = Vector2(0, 38)
-	rel_btn.text = "Lepaskan Hidup ke Kolam (Catch & Release)"
+	rel_btn.text = LocalizationManager.t("weigh_release_btn") if LocalizationManager != null else "Lepaskan Hidup ke Kolam (Catch & Release)"
 	preload("res://scripts/ui/GalatamaStyle.gd").primary(rel_btn)
 	rel_btn.pressed.connect(_dismiss_weigh_card)
 	wv.add_child(rel_btn)
@@ -1149,6 +1197,11 @@ func _process(delta: float) -> void:
 		_event_alert_timer -= delta
 		if _event_alert_timer <= 0.0 and _event_alert_card != null:
 			_event_alert_card.visible = false
+
+	if _rule_warning_timer > 0.0:
+		_rule_warning_timer -= delta
+		if _rule_warning_timer <= 0.0 and _rule_warning_banner != null:
+			_rule_warning_banner.visible = false
 
 	if _phase_mode == "waiting":
 		_wait_elapsed_sec += delta
@@ -1741,10 +1794,27 @@ func _update_rod_durability_visual(pct: int) -> void:
 		_rod_dur_pill.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.08, 0.16, 0.14, 0.88), 14, Color(0.36, 0.92, 0.62, 0.55), 1))
 
 
+func show_rule_warning(msg: String) -> void:
+	if _rule_warning_banner == null:
+		return
+	_rule_warning_hdr.text = LocalizationManager.t("warn_rule_hdr") if LocalizationManager != null else "⚠️ PERINGATAN PELANGGARAN ATURAN KOLAM"
+	_rule_warning_msg.text = msg
+	_rule_warning_timer = 5.0
+	_rule_warning_banner.visible = true
+	_rule_warning_banner.modulate.a = 0.0
+	_rule_warning_banner.offset_top = 54
+	var tw := create_tween().set_parallel(true).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(_rule_warning_banner, "offset_top", 74.0, 0.24)
+	tw.tween_property(_rule_warning_banner, "modulate:a", 1.0, 0.20)
+	if AudioManager.has_method("play_rule_violation"):
+		AudioManager.play_rule_violation()
+	if HapticManager != null and HapticManager.has_method("play_nibble"):
+		HapticManager.play_nibble()
+
+
 func _on_rule_violation(verdict: Dictionary) -> void:
-	_wait_bottom_pill.visible = true
 	var vm := String(verdict.get("message", "Rule Violation"))
-	_wait_bottom_lbl.text = LocalizationManager.t("hud_rule_viol_fmt", [vm]) if LocalizationManager != null else ("PELANGGARAN ATURAN: " + vm)
+	show_rule_warning(vm)
 
 
 func _on_landing_completed(payload: Dictionary) -> void:

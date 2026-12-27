@@ -31,12 +31,17 @@ var _auth_practice_btn: Button
 var _auth_subtitle_lbl: Label
 var _auth_more_btn: Button
 var _lobby_heading_lbl: Label
+var _lobby_venue_title_lbl: Label
 var _lobby_bag_btn: Button
 var _lobby_rec_btn: Button
 var _lobby_quest_btn: Button
 var _lobby_guide_btn: Button
 var _lobby_sched_btn: Button
+var _sched_backdrop: ColorRect
 var _sched_modal: PanelContainer
+var _sched_title_lbl: Label
+var _sched_clock_lbl: Label
+var _sched_list_box: VBoxContainer
 var _sched_body_lbl: Label
 var _hud_chat_badge_pill: PanelContainer
 var _hud_chat_badge_lbl: Label
@@ -47,6 +52,10 @@ var _settings_vib_btn: Button
 var _settings_shop_btn: Button
 var _settings_guide_btn: Button
 var _settings_soc_btn: Button
+var _settings_rec_btn: Button
+var _settings_fishguide_btn: Button
+var _settings_mode_badge: Label
+var _settings_sec_labels: Dictionary = {}
 var _vol_labels: Dictionary = {}
 var _lobby_enter_btn: Button
 var _lobby_draw_btn: Button
@@ -54,10 +63,13 @@ var _lobby_create_btn: Button
 var _lobby_browse_btn: Button
 var _lobby_refresh_btn: Button
 var _lobby_join_code_btn: Button
+var _lobby_mode_desc_lbl: Label
+var _lobby_active_mode_key: String = "public"
 var _settings_title_lbl: Label
 var _settings_lang_btn: Button
 var _settings_leave_btn: Button
 var _settings_close_btn: Button
+var _rules_backdrop: ColorRect
 var _rules_modal: PanelContainer
 var _rules_modal_lbl: Label
 
@@ -692,8 +704,9 @@ func _build_ui() -> void:
 	_lapak_map_grid_b.add_theme_constant_override("v_separation", 6)
 	lm_inner.add_child(_lapak_map_grid_b)
 
-	# Drawer Modal & Pond Rules Modal
+	# Drawer Modal & Pond Rules Modal (high z_index so it ALWAYS renders above Lobby, Auth & In-Game HUD!)
 	_drawer_modal = SocialShopModalScript.new()
+	_drawer_modal.z_index = 120
 	_drawer_modal.set_anchors_preset(Control.PRESET_CENTER)
 	_drawer_modal.offset_left = -450
 	_drawer_modal.offset_top = -265
@@ -996,12 +1009,13 @@ func _populate_live_lb_rows(entries: Array) -> void:
 
 
 func _build_bottom_left_joystick_and_location() -> void:
+	# Ergonomic Mobile Left-Thumb Safe-Zone (inward & clear of bottom rounded bezel!)
 	_joystick = Widgets.GalatamaJoystick.new()
 	_joystick.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	_joystick.offset_left = 34
-	_joystick.offset_top = -204
-	_joystick.offset_right = 160
-	_joystick.offset_bottom = -78
+	_joystick.offset_left = 54
+	_joystick.offset_top = -222
+	_joystick.offset_right = 186
+	_joystick.offset_bottom = -90
 	_joystick.vector_changed.connect(_on_virtual_joystick_changed)
 	_ingame_hud_root.add_child(_joystick)
 
@@ -1012,10 +1026,10 @@ func _build_bottom_left_joystick_and_location() -> void:
 	sb.content_margin_bottom = 5
 	loc_pill.add_theme_stylebox_override("panel", sb)
 	loc_pill.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	loc_pill.offset_left = 16
-	loc_pill.offset_top = -66
-	loc_pill.offset_right = 428
-	loc_pill.offset_bottom = -16
+	loc_pill.offset_left = 28
+	loc_pill.offset_top = -72
+	loc_pill.offset_right = 440
+	loc_pill.offset_bottom = -22
 	_ingame_hud_root.add_child(loc_pill)
 
 	var l_row := HBoxContainer.new()
@@ -1158,38 +1172,119 @@ func _build_right_edge_social_buttons() -> void:
 
 
 func _build_pond_rules_settings_modal() -> void:
+	_rules_backdrop = ColorRect.new()
+	_rules_backdrop.z_index = 130
+	_rules_backdrop.color = Color(0.02, 0.04, 0.07, 0.66)
+	_rules_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_rules_backdrop.visible = false
+	_rules_backdrop.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+			_close_rules_modal()
+	)
+	add_child(_rules_backdrop)
+
 	_rules_modal = PanelContainer.new()
-	_rules_modal.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.06, 0.10, 0.14, 0.96), 18, Color(0.95, 0.80, 0.25, 0.65), 2))
+	_rules_modal.z_index = 131
+	var modal_sb := Widgets.make_glass_pill(Color(0.05, 0.09, 0.14, 0.97), 22, Color(0.98, 0.80, 0.25, 0.82), 2)
+	modal_sb.content_margin_left = 20
+	modal_sb.content_margin_right = 20
+	modal_sb.content_margin_top = 16
+	modal_sb.content_margin_bottom = 16
+	_rules_modal.add_theme_stylebox_override("panel", modal_sb)
 	_rules_modal.set_anchors_preset(Control.PRESET_CENTER)
-	_rules_modal.offset_left = -360
-	_rules_modal.offset_top = -255
-	_rules_modal.offset_right = 360
-	_rules_modal.offset_bottom = 255
+	_rules_modal.offset_left = -395
+	_rules_modal.offset_top = -248
+	_rules_modal.offset_right = 395
+	_rules_modal.offset_bottom = 248
 	_rules_modal.visible = false
 	add_child(_rules_modal)
 
 	var rv := VBoxContainer.new()
-	rv.add_theme_constant_override("separation", 10)
+	rv.add_theme_constant_override("separation", 12)
 	_rules_modal.add_child(rv)
 
+	# Premium Modal Header Bar
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 10)
+	rv.add_child(hdr)
+	hdr.add_child(Widgets.VectorIcon.new("gear", Vector2(22, 22)))
+
 	var title := Label.new()
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.add_theme_font_size_override("font_size", 17)
-	title.text = "ATURAN RESMI KOLAM & PENGATURAN"
-	rv.add_child(title)
+	title.modulate = Color(1.0, 0.90, 0.48)
+	title.text = "PENGATURAN & ATURAN KOLAM"
+	hdr.add_child(title)
 	_settings_title_lbl = title
-	rv.add_child(HSeparator.new())
 
-	_rules_modal_lbl = Label.new()
-	_rules_modal_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_rules_modal_lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_rules_modal_lbl.add_theme_font_size_override("font_size", 12)
-	rv.add_child(_rules_modal_lbl)
+	var badge_pill := PanelContainer.new()
+	var bsb := Widgets.make_glass_pill(Color(0.10, 0.24, 0.28, 0.92), 12, Color(0.36, 0.90, 0.72, 0.65), 1)
+	bsb.content_margin_left = 10
+	bsb.content_margin_right = 10
+	bsb.content_margin_top = 4
+	bsb.content_margin_bottom = 4
+	badge_pill.add_theme_stylebox_override("panel", bsb)
+	hdr.add_child(badge_pill)
+	_settings_mode_badge = Label.new()
+	_settings_mode_badge.add_theme_font_size_override("font_size", 11)
+	_settings_mode_badge.modulate = Color(0.68, 0.98, 0.84)
+	_settings_mode_badge.text = "ONLINE"
+	badge_pill.add_child(_settings_mode_badge)
 
-	# Separate Audio Volume Sliders (Music BGM, Sound FX, Pond Ambience)
-	var vol_box := VBoxContainer.new()
-	vol_box.add_theme_constant_override("separation", 4)
-	rv.add_child(vol_box)
+	var cls_x := Button.new()
+	cls_x.text = "✕"
+	cls_x.custom_minimum_size = Vector2(36, 36)
+	cls_x.add_theme_font_size_override("font_size", 15)
+	cls_x.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.18, 0.12, 0.14, 0.92), 18, Color(0.95, 0.45, 0.45, 0.55), 1))
+	cls_x.pressed.connect(func():
+		AudioManager.play_ui_tap()
+		_close_rules_modal()
+	)
+	hdr.add_child(cls_x)
+	_settings_close_btn = cls_x
+
+	# 2-Column Structured Premium Layout
+	var cols := HBoxContainer.new()
+	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	cols.add_theme_constant_override("separation", 14)
+	rv.add_child(cols)
+
+	# LEFT COLUMN: Audio Mixer + Graphics/Haptic/Language Cards
+	var left_col := VBoxContainer.new()
+	left_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_col.size_flags_stretch_ratio = 1.02
+	left_col.add_theme_constant_override("separation", 10)
+	cols.add_child(left_col)
+
+	var audio_card := PanelContainer.new()
+	audio_card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.08, 0.13, 0.19, 0.92), 16, Color(0.65, 0.82, 0.96, 0.22), 1))
+	left_col.add_child(audio_card)
+	var av := VBoxContainer.new()
+	av.add_theme_constant_override("separation", 8)
+	audio_card.add_child(av)
+	var ah := HBoxContainer.new()
+	av.add_child(ah)
+	var a_sec := Label.new()
+	a_sec.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	a_sec.add_theme_font_size_override("font_size", 12)
+	a_sec.modulate = Color(0.98, 0.84, 0.36)
+	a_sec.text = "🔊 MIXER AUDIO"
+	ah.add_child(a_sec)
+	_settings_sec_labels["settings_sec_audio"] = a_sec
+
+	var sfx_b := Button.new()
+	sfx_b.custom_minimum_size = Vector2(108, 28)
+	sfx_b.add_theme_font_size_override("font_size", 11)
+	sfx_b.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.12, 0.22, 0.28, 0.94), 12, Color(0.98, 0.82, 0.28, 0.45), 1))
+	sfx_b.pressed.connect(func():
+		var muted := AudioManager.toggle_mute()
+		_refresh_settings_button_texts()
+		if not muted:
+			AudioManager.play_ui_tap()
+	)
+	ah.add_child(sfx_b)
+	_settings_sfx_btn = sfx_b
+
 	for vspec in [
 		["audio_music", AudioManager.music_volume, func(v: float): AudioManager.set_music_volume(v)],
 		["audio_sfx", AudioManager.sfx_volume, func(v: float): AudioManager.set_sfx_volume(v)],
@@ -1197,10 +1292,11 @@ func _build_pond_rules_settings_modal() -> void:
 	]:
 		var vr := HBoxContainer.new()
 		vr.add_theme_constant_override("separation", 8)
-		vol_box.add_child(vr)
+		av.add_child(vr)
 		var vl := Label.new()
-		vl.custom_minimum_size = Vector2(118, 0)
+		vl.custom_minimum_size = Vector2(110, 0)
 		vl.add_theme_font_size_override("font_size", 12)
+		vl.modulate = Color(0.88, 0.94, 0.99)
 		vl.text = LocalizationManager.t(String(vspec[0])) if LocalizationManager != null else String(vspec[0])
 		vr.add_child(vl)
 		_vol_labels[String(vspec[0])] = vl
@@ -1215,6 +1311,7 @@ func _build_pond_rules_settings_modal() -> void:
 		vp.custom_minimum_size = Vector2(40, 0)
 		vp.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		vp.add_theme_font_size_override("font_size", 11)
+		vp.modulate = Color(1.0, 0.88, 0.44)
 		vp.text = "%d%%" % int(round(sl.value * 100.0))
 		vr.add_child(vp)
 		var cb: Callable = vspec[2]
@@ -1223,33 +1320,45 @@ func _build_pond_rules_settings_modal() -> void:
 			cb.call(nv)
 		)
 
-	var btn_row := HFlowContainer.new()
-	btn_row.alignment = FlowContainer.ALIGNMENT_CENTER
-	btn_row.add_theme_constant_override("h_separation", 8)
-	btn_row.add_theme_constant_override("v_separation", 6)
-	rv.add_child(btn_row)
+	var disp_card := PanelContainer.new()
+	disp_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	disp_card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.08, 0.13, 0.19, 0.92), 16, Color(0.65, 0.82, 0.96, 0.22), 1))
+	left_col.add_child(disp_card)
+	var dv := VBoxContainer.new()
+	dv.add_theme_constant_override("separation", 8)
+	disp_card.add_child(dv)
+	var d_sec := Label.new()
+	d_sec.add_theme_font_size_override("font_size", 12)
+	d_sec.modulate = Color(0.98, 0.84, 0.36)
+	d_sec.text = "🎨 GRAFIS, GETAR & BAHASA"
+	dv.add_child(d_sec)
+	_settings_sec_labels["settings_sec_display"] = d_sec
+
+	var pref_grid := GridContainer.new()
+	pref_grid.columns = 2
+	pref_grid.add_theme_constant_override("h_separation", 8)
+	pref_grid.add_theme_constant_override("v_separation", 8)
+	dv.add_child(pref_grid)
 
 	var gfx_b := Button.new()
+	gfx_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	gfx_b.custom_minimum_size = Vector2(0, 38)
+	gfx_b.add_theme_font_size_override("font_size", 12)
+	gfx_b.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.11, 0.18, 0.25, 0.94), 12, Color(0.55, 0.80, 0.95, 0.35), 1))
 	gfx_b.pressed.connect(func():
 		AudioManager.play_ui_tap()
 		var next_p := (GraphicsSettingsManager.current_preset + 1) % 3
 		GraphicsSettingsManager.apply_preset(next_p)
 		_refresh_settings_button_texts()
 	)
-	btn_row.add_child(gfx_b)
+	pref_grid.add_child(gfx_b)
 	_settings_gfx_btn = gfx_b
 
-	var sfx_b := Button.new()
-	sfx_b.pressed.connect(func():
-		var muted := AudioManager.toggle_mute()
-		_refresh_settings_button_texts()
-		if not muted:
-			AudioManager.play_ui_tap()
-	)
-	btn_row.add_child(sfx_b)
-	_settings_sfx_btn = sfx_b
-
 	var vib_b := Button.new()
+	vib_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vib_b.custom_minimum_size = Vector2(0, 38)
+	vib_b.add_theme_font_size_override("font_size", 12)
+	vib_b.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.11, 0.18, 0.25, 0.94), 12, Color(0.55, 0.80, 0.95, 0.35), 1))
 	vib_b.pressed.connect(func():
 		var next_h := not HapticManager.haptics_enabled
 		HapticManager.set_haptics_enabled(next_h)
@@ -1257,61 +1366,163 @@ func _build_pond_rules_settings_modal() -> void:
 		if next_h:
 			HapticManager.play_nibble()
 	)
-	btn_row.add_child(vib_b)
+	pref_grid.add_child(vib_b)
 	_settings_vib_btn = vib_b
 
-	var shop_b := Button.new()
-	shop_b.text = "Toko Peralatan"
-	shop_b.pressed.connect(func(): _rules_modal.visible = false; _drawer_modal.open_tab(2))
-	btn_row.add_child(shop_b)
-	_settings_shop_btn = shop_b
-
-	var guide_b := Button.new()
-	guide_b.text = "Ulangi Tutorial"
-	guide_b.pressed.connect(func():
-		AudioManager.play_ui_tap()
-		_rules_modal.visible = false
-		if _tutorial_overlay != null:
-			_tutorial_overlay.start_tutorial()
-		if _fishing_panel != null and _fishing_panel.has_method("set_onboarding_enabled"):
-			_fishing_panel.set_onboarding_enabled(true)
-	)
-	btn_row.add_child(guide_b)
-	_settings_guide_btn = guide_b
-
 	_settings_lang_btn = Button.new()
+	_settings_lang_btn.custom_minimum_size = Vector2(0, 38)
+	_settings_lang_btn.add_theme_font_size_override("font_size", 12)
+	_settings_lang_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.12, 0.22, 0.28, 0.95), 12, Color(0.98, 0.80, 0.26, 0.55), 1))
 	_settings_lang_btn.text = LocalizationManager.get_current_badge() if LocalizationManager != null else "ID"
 	_settings_lang_btn.pressed.connect(func():
 		AudioManager.play_ui_tap()
 		if LocalizationManager != null:
 			LocalizationManager.cycle_language()
 	)
-	btn_row.add_child(_settings_lang_btn)
+	dv.add_child(_settings_lang_btn)
+
+	# RIGHT COLUMN: Active Pond Rules Card + Quick Action Shortcuts
+	var right_col := VBoxContainer.new()
+	right_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_col.size_flags_stretch_ratio = 1.0
+	right_col.add_theme_constant_override("separation", 10)
+	cols.add_child(right_col)
+
+	var rules_card := PanelContainer.new()
+	rules_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rules_card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.08, 0.13, 0.19, 0.92), 16, Color(0.98, 0.80, 0.26, 0.36), 1))
+	right_col.add_child(rules_card)
+	var rcv := VBoxContainer.new()
+	rcv.add_theme_constant_override("separation", 6)
+	rules_card.add_child(rcv)
+	var r_sec := Label.new()
+	r_sec.add_theme_font_size_override("font_size", 12)
+	r_sec.modulate = Color(0.98, 0.84, 0.36)
+	r_sec.text = "📜 ATURAN RESMI KOLAM AKTIF"
+	rcv.add_child(r_sec)
+	_settings_sec_labels["settings_sec_rules"] = r_sec
+
+	var r_scroll := ScrollContainer.new()
+	r_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	r_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	rcv.add_child(r_scroll)
+	_rules_modal_lbl = Label.new()
+	_rules_modal_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_rules_modal_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_rules_modal_lbl.add_theme_font_size_override("font_size", 12)
+	_rules_modal_lbl.modulate = Color(0.90, 0.95, 1.0)
+	r_scroll.add_child(_rules_modal_lbl)
+
+	var act_card := PanelContainer.new()
+	act_card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.08, 0.13, 0.19, 0.92), 16, Color(0.65, 0.82, 0.96, 0.22), 1))
+	right_col.add_child(act_card)
+	var acv := VBoxContainer.new()
+	acv.add_theme_constant_override("separation", 8)
+	act_card.add_child(acv)
+	var ac_sec := Label.new()
+	ac_sec.add_theme_font_size_override("font_size", 12)
+	ac_sec.modulate = Color(0.98, 0.84, 0.36)
+	ac_sec.text = "⚡ PINTASAN CEPAT"
+	acv.add_child(ac_sec)
+	_settings_sec_labels["settings_sec_actions"] = ac_sec
+
+	var act_grid := GridContainer.new()
+	act_grid.columns = 2
+	act_grid.add_theme_constant_override("h_separation", 8)
+	act_grid.add_theme_constant_override("v_separation", 8)
+	acv.add_child(act_grid)
+
+	var shop_b := Button.new()
+	shop_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	shop_b.custom_minimum_size = Vector2(0, 36)
+	shop_b.add_theme_font_size_override("font_size", 12)
+	shop_b.text = "Toko Peralatan"
+	Art.primary(shop_b)
+	shop_b.pressed.connect(func(): AudioManager.play_ui_tap(); _close_rules_modal(); _drawer_modal.open_tab(2))
+	act_grid.add_child(shop_b)
+	_settings_shop_btn = shop_b
+
+	var rec_b := Button.new()
+	rec_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rec_b.custom_minimum_size = Vector2(0, 36)
+	rec_b.add_theme_font_size_override("font_size", 12)
+	rec_b.text = "🏆 Rekor & Misi"
+	rec_b.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.11, 0.22, 0.28, 0.94), 12, Color(0.50, 0.85, 0.95, 0.42), 1))
+	rec_b.pressed.connect(func(): AudioManager.play_ui_tap(); _close_rules_modal(); _drawer_modal.open_tab(4))
+	act_grid.add_child(rec_b)
+	_settings_rec_btn = rec_b
+
+	var fg_b := Button.new()
+	fg_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fg_b.custom_minimum_size = Vector2(0, 36)
+	fg_b.add_theme_font_size_override("font_size", 12)
+	fg_b.text = "📖 Panduan Ikan"
+	fg_b.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.11, 0.22, 0.28, 0.94), 12, Color(0.50, 0.85, 0.95, 0.42), 1))
+	fg_b.pressed.connect(func(): AudioManager.play_ui_tap(); _close_rules_modal(); _drawer_modal.open_tab(5))
+	act_grid.add_child(fg_b)
+	_settings_fishguide_btn = fg_b
 
 	var soc_b := Button.new()
+	soc_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	soc_b.custom_minimum_size = Vector2(0, 36)
+	soc_b.add_theme_font_size_override("font_size", 12)
 	soc_b.text = "Teman & Klan"
-	soc_b.pressed.connect(func(): _rules_modal.visible = false; _drawer_modal.open_tab(3))
-	btn_row.add_child(soc_b)
+	soc_b.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.11, 0.18, 0.25, 0.94), 12, Color(0.55, 0.78, 0.92, 0.35), 1))
+	soc_b.pressed.connect(func(): AudioManager.play_ui_tap(); _close_rules_modal(); _drawer_modal.open_tab(3))
+	act_grid.add_child(soc_b)
 	_settings_soc_btn = soc_b
 
-	var leave_b := Button.new()
-	leave_b.text = "Keluar Kolam"
-	leave_b.modulate = Color(1.0, 0.55, 0.55)
-	leave_b.pressed.connect(func(): _rules_modal.visible = false; _on_leave_pressed())
-	btn_row.add_child(leave_b)
-	_settings_leave_btn = leave_b
+	var guide_b := Button.new()
+	guide_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	guide_b.custom_minimum_size = Vector2(0, 36)
+	guide_b.add_theme_font_size_override("font_size", 12)
+	guide_b.text = "Ulangi Tutorial"
+	guide_b.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.11, 0.18, 0.25, 0.94), 12, Color(0.55, 0.78, 0.92, 0.35), 1))
+	guide_b.pressed.connect(func():
+		AudioManager.play_ui_tap()
+		_close_rules_modal()
+		if _tutorial_overlay != null:
+			_tutorial_overlay.start_tutorial()
+		if _fishing_panel != null and _fishing_panel.has_method("set_onboarding_enabled"):
+			_fishing_panel.set_onboarding_enabled(true)
+	)
+	act_grid.add_child(guide_b)
+	_settings_guide_btn = guide_b
 
-	var cls_b := Button.new()
-	cls_b.text = "Tutup"
-	cls_b.pressed.connect(func(): _rules_modal.visible = false)
-	btn_row.add_child(cls_b)
-	_settings_close_btn = cls_b
+	var leave_b := Button.new()
+	leave_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	leave_b.custom_minimum_size = Vector2(0, 36)
+	leave_b.add_theme_font_size_override("font_size", 12)
+	leave_b.text = "Keluar Kolam"
+	leave_b.modulate = Color(1.0, 0.72, 0.72)
+	leave_b.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.26, 0.09, 0.11, 0.94), 12, Color(0.95, 0.35, 0.38, 0.65), 1))
+	leave_b.pressed.connect(func(): AudioManager.play_ui_tap(); _close_rules_modal(); _on_leave_pressed())
+	act_grid.add_child(leave_b)
+	_settings_leave_btn = leave_b
 	_refresh_settings_button_texts()
 
 
+func _close_rules_modal() -> void:
+	if _rules_modal != null:
+		_rules_modal.visible = false
+	if _rules_backdrop != null:
+		_rules_backdrop.visible = false
+
+
 func _open_rules_and_settings_modal() -> void:
+	if _rules_modal != null and _rules_modal.visible:
+		_close_rules_modal()
+		return
 	_rules_modal_lbl.text = _format_pond_rules_text(RoomManager.active_pond_rules)
+	if _settings_mode_badge != null:
+		var is_off: bool = (RoomManager.current_mode == RoomManager.GameMode.SINGLEPLAYER_PRACTICE)
+		_settings_mode_badge.text = (LocalizationManager.t("badge_offline") if is_off else LocalizationManager.t("badge_online")) if LocalizationManager != null else ("LATIHAN OFFLINE" if is_off else "ONLINE REALTIME")
+		_settings_mode_badge.modulate = Color(1.0, 0.86, 0.42) if is_off else Color(0.56, 0.98, 0.78)
+	if _rules_backdrop != null:
+		_rules_backdrop.visible = true
+		move_child(_rules_backdrop, get_child_count() - 1)
 	_rules_modal.visible = true
+	move_child(_rules_modal, get_child_count() - 1)
 
 
 func _on_pond_atmosphere_updated(conds: Dictionary, _clues: Array, aroma_sat: float) -> void:
@@ -1514,6 +1725,7 @@ func _build_venue_browser() -> void:
 	Art.shade(_lobby_panel, false)
 	Art.shade(_lobby_panel, true)
 	var title := Art.heading(_lobby_panel, PONDS[0][1], 33, Color.WHITE)
+	_lobby_venue_title_lbl = title
 	title.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	title.offset_left = 42
 	title.offset_top = -250
@@ -1560,7 +1772,7 @@ func _build_venue_browser() -> void:
 		city.offset_bottom = -10
 		card.pressed.connect(func():
 			_venue_index = i
-			title.text = PONDS[i][1]
+			title.text = LocalizationManager.translate_pond_name(PONDS[i][0], PONDS[i][1]) if (LocalizationManager != null and LocalizationManager.has_method("translate_pond_name")) else PONDS[i][1]
 			title.reset_size()
 			photo.texture = Art.venue(i)
 			photo.modulate = Color("#999999")
@@ -1569,11 +1781,14 @@ func _build_venue_browser() -> void:
 		)
 
 	var lob_top := PanelContainer.new()
-	lob_top.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.05, 0.09, 0.14, 0.88), 20, Color(0.95, 0.80, 0.25, 0.42), 1))
-	lob_top.position = Vector2(42, 24)
+	var ltop_sb := Widgets.make_glass_pill(Color(0.05, 0.09, 0.14, 0.90), 22, Color(0.95, 0.80, 0.25, 0.45), 1)
+	ltop_sb.content_margin_left = 10
+	ltop_sb.content_margin_right = 12
+	lob_top.add_theme_stylebox_override("panel", ltop_sb)
+	lob_top.position = Vector2(32, 20)
 	_lobby_panel.add_child(lob_top)
 	var lt_row := HBoxContainer.new()
-	lt_row.add_theme_constant_override("separation", 12)
+	lt_row.add_theme_constant_override("separation", 8)
 	lob_top.add_child(lt_row)
 	lt_row.add_child(Widgets.AvatarBadge.new())
 	lt_row.add_child(Widgets.VectorIcon.new("gold", Vector2(18, 18)))
@@ -1589,7 +1804,7 @@ func _build_venue_browser() -> void:
 
 	var lob_bag_btn := Button.new()
 	lob_bag_btn.text = "Tas & Toko"
-	lob_bag_btn.custom_minimum_size = Vector2(96, 34)
+	lob_bag_btn.custom_minimum_size = Vector2(90, 34)
 	lob_bag_btn.add_theme_font_size_override("font_size", 11)
 	Art.primary(lob_bag_btn)
 	lob_bag_btn.pressed.connect(func():
@@ -1601,7 +1816,7 @@ func _build_venue_browser() -> void:
 
 	var lob_rec_btn := Button.new()
 	lob_rec_btn.text = "Rekor"
-	lob_rec_btn.custom_minimum_size = Vector2(84, 34)
+	lob_rec_btn.custom_minimum_size = Vector2(68, 34)
 	lob_rec_btn.add_theme_font_size_override("font_size", 11)
 	lob_rec_btn.pressed.connect(func():
 		AudioManager.play_ui_tap()
@@ -1635,8 +1850,9 @@ func _build_venue_browser() -> void:
 
 	var lob_sched_btn := Button.new()
 	lob_sched_btn.text = LocalizationManager.t("lobby_sched_btn") if LocalizationManager != null else "📅 Jadwal"
-	lob_sched_btn.custom_minimum_size = Vector2(78, 34)
+	lob_sched_btn.custom_minimum_size = Vector2(76, 34)
 	lob_sched_btn.add_theme_font_size_override("font_size", 11)
+	lob_sched_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.16, 0.14, 0.06, 0.92), 14, Color(0.98, 0.80, 0.25, 0.65), 1))
 	lob_sched_btn.pressed.connect(func():
 		AudioManager.play_ui_tap()
 		_open_tournament_schedule_modal()
@@ -1644,31 +1860,57 @@ func _build_venue_browser() -> void:
 	lt_row.add_child(lob_sched_btn)
 	_lobby_sched_btn = lob_sched_btn
 
+	# Sleek Luxury Glass Card on Right Side (Zero overlap with top-left bar!)
+	var lob_card := PanelContainer.new()
+	var lob_card_sb := Widgets.make_glass_pill(Color(0.04, 0.08, 0.13, 0.86), 20, Color(0.98, 0.80, 0.25, 0.42), 1)
+	lob_card_sb.content_margin_left = 16
+	lob_card_sb.content_margin_right = 16
+	lob_card_sb.content_margin_top = 14
+	lob_card_sb.content_margin_bottom = 14
+	lob_card.add_theme_stylebox_override("panel", lob_card_sb)
+	lob_card.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	lob_card.offset_left = -504
+	lob_card.offset_right = -32
+	lob_card.offset_top = 18
+	lob_card.offset_bottom = 508
+	_lobby_panel.add_child(lob_card)
+
+	var lob_v := VBoxContainer.new()
+	lob_v.add_theme_constant_override("separation", 8)
+	lob_card.add_child(lob_v)
+
+	# Right Card Header: Heading (left) + Language Selector Pill (top-right, ZERO collision with Umum 50P!)
+	var lob_hdr_row := HBoxContainer.new()
+	lob_hdr_row.add_theme_constant_override("separation", 8)
+	lob_v.add_child(lob_hdr_row)
+	_lobby_heading_lbl = Art.heading(lob_hdr_row, "Pilih Sesi & Kolam", 26, Color.WHITE)
+	_lobby_heading_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
 	_lang_btn_lobby = Button.new()
-	_lang_btn_lobby.custom_minimum_size = Vector2(56, 34)
+	_lang_btn_lobby.custom_minimum_size = Vector2(64, 32)
+	_lang_btn_lobby.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_lang_btn_lobby.add_theme_font_size_override("font_size", 11)
-	_lang_btn_lobby.text = LocalizationManager.current_lang.to_upper() if LocalizationManager != null else "ID"
+	_lang_btn_lobby.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.09, 0.16, 0.23, 0.94), 14, Color(0.65, 0.84, 0.98, 0.45), 1))
+	_lang_btn_lobby.text = "🌐 " + (LocalizationManager.current_lang.to_upper() if LocalizationManager != null else "ID")
 	_lang_btn_lobby.pressed.connect(func():
 		AudioManager.play_ui_tap()
 		if LocalizationManager != null:
 			LocalizationManager.cycle_language()
 	)
-	lt_row.add_child(_lang_btn_lobby)
+	lob_hdr_row.add_child(_lang_btn_lobby)
 
-	var lob_v := VBoxContainer.new()
-	_lobby_panel.add_child(lob_v)
-	lob_v.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	lob_v.offset_left = -486
-	lob_v.offset_right = -42
-	lob_v.offset_top = 24
-	lob_v.offset_bottom = 528
-	lob_v.add_theme_constant_override("separation", 10)
-	_lobby_heading_lbl = Art.heading(lob_v, "Pilih Sesi & Kolam", 30, Color.WHITE)
-
-	# Sleek Segmented Mode Pills (replaces raw native OptionButton!)
+	# Sleek Segmented Mode Track + Mode Explanation Banner
+	var mode_track := PanelContainer.new()
+	var mt_sb := Widgets.make_glass_pill(Color(0.03, 0.06, 0.10, 0.92), 14, Color(0.55, 0.72, 0.88, 0.20), 1)
+	mt_sb.content_margin_left = 4
+	mt_sb.content_margin_right = 4
+	mt_sb.content_margin_top = 4
+	mt_sb.content_margin_bottom = 4
+	mode_track.add_theme_stylebox_override("panel", mt_sb)
+	lob_v.add_child(mode_track)
 	var mode_pills_row := HBoxContainer.new()
-	mode_pills_row.add_theme_constant_override("separation", 6)
-	lob_v.add_child(mode_pills_row)
+	mode_pills_row.add_theme_constant_override("separation", 4)
+	mode_track.add_child(mode_pills_row)
 	var mode_defs := [
 		["public", "Umum 50P", false],
 		["tournament", "Turnamen", false],
@@ -1677,11 +1919,25 @@ func _build_venue_browser() -> void:
 		["private", "Privat", false],
 	]
 
+	var mode_desc_panel := PanelContainer.new()
+	var md_sb := Widgets.make_glass_pill(Color(0.08, 0.16, 0.22, 0.90), 12, Color(0.98, 0.80, 0.28, 0.34), 1)
+	md_sb.content_margin_left = 10
+	md_sb.content_margin_right = 10
+	md_sb.content_margin_top = 6
+	md_sb.content_margin_bottom = 6
+	mode_desc_panel.add_theme_stylebox_override("panel", md_sb)
+	lob_v.add_child(mode_desc_panel)
+	_lobby_mode_desc_lbl = Label.new()
+	_lobby_mode_desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lobby_mode_desc_lbl.add_theme_font_size_override("font_size", 11)
+	_lobby_mode_desc_lbl.modulate = Color(0.92, 0.96, 1.0)
+	mode_desc_panel.add_child(_lobby_mode_desc_lbl)
+
 	# Pre-Join Active Pond Rules Box (Section 1 Mandatory Requirement!)
 	var rules_preview_card := PanelContainer.new()
 	rules_preview_card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.07, 0.12, 0.17, 0.92), 14, Color(0.95, 0.80, 0.25, 0.38), 1))
 	var details := ScrollContainer.new()
-	details.custom_minimum_size.y = 148
+	details.custom_minimum_size.y = 108
 	details.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	lob_v.add_child(details)
 	rules_preview_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1854,15 +2110,35 @@ func _build_venue_browser() -> void:
 
 
 func _style_lobby_mode_pills(active_key: String) -> void:
+	_lobby_active_mode_key = active_key
 	for k in _mode_pill_buttons.keys():
 		var b: Button = _mode_pill_buttons[k]
 		var act: bool = (String(k) == active_key)
-		b.add_theme_stylebox_override("normal", Widgets.make_glass_pill(
-			Color(0.16, 0.34, 0.38, 0.95) if act else Color(0.08, 0.13, 0.18, 0.85),
-			12,
-			Color(0.98, 0.82, 0.26, 0.88) if act else Color(0.60, 0.76, 0.88, 0.20),
-			2 if act else 1
-		))
+		if act:
+			b.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.96, 0.76, 0.20, 0.98), 10, Color(1.0, 0.92, 0.56, 0.95), 1))
+			b.add_theme_stylebox_override("hover", Widgets.make_glass_pill(Color(0.99, 0.82, 0.28, 1.0), 10, Color(1.0, 0.95, 0.65, 1.0), 1))
+			b.add_theme_color_override("font_color", Color(0.06, 0.09, 0.12))
+			b.add_theme_color_override("font_hover_color", Color(0.04, 0.06, 0.09))
+		else:
+			b.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.07, 0.11, 0.16, 0.88), 10, Color(0.60, 0.76, 0.88, 0.14), 1))
+			b.add_theme_stylebox_override("hover", Widgets.make_glass_pill(Color(0.11, 0.18, 0.25, 0.92), 10, Color(0.85, 0.90, 0.98, 0.30), 1))
+			b.add_theme_color_override("font_color", Color(0.84, 0.91, 0.98))
+			b.add_theme_color_override("font_hover_color", Color.WHITE)
+	_refresh_lobby_mode_desc()
+
+
+func _refresh_lobby_mode_desc() -> void:
+	if _lobby_mode_desc_lbl == null:
+		return
+	var kmap := {
+		"public": "mode_desc_public",
+		"tournament": "mode_desc_tournament",
+		"night_public": "mode_desc_night",
+		"casual": "mode_desc_casual",
+		"private": "mode_desc_private",
+	}
+	var lkey: String = String(kmap.get(_lobby_active_mode_key, "mode_desc_public"))
+	_lobby_mode_desc_lbl.text = LocalizationManager.t(lkey) if LocalizationManager != null else lkey
 
 
 func _selected_pond_id() -> String:
@@ -1936,6 +2212,9 @@ func _apply_localized_ui_texts() -> void:
 		_auth_more_btn.text = LocalizationManager.t("auth_more_btn")
 	if _lobby_heading_lbl != null:
 		_lobby_heading_lbl.text = LocalizationManager.t("lobby_heading")
+	if _lobby_venue_title_lbl != null and _venue_index >= 0 and _venue_index < PONDS.size():
+		_lobby_venue_title_lbl.text = LocalizationManager.translate_pond_name(PONDS[_venue_index][0], PONDS[_venue_index][1])
+		_lobby_venue_title_lbl.reset_size()
 	if _lobby_bag_btn != null:
 		_lobby_bag_btn.text = LocalizationManager.t("lobby_bag_btn")
 	if _lobby_rec_btn != null:
@@ -1967,7 +2246,8 @@ func _apply_localized_ui_texts() -> void:
 	if _settings_leave_btn != null:
 		_settings_leave_btn.text = LocalizationManager.t("settings_leave")
 	if _settings_close_btn != null:
-		_settings_close_btn.text = LocalizationManager.t("settings_close")
+		_settings_close_btn.text = "✕"
+		_settings_close_btn.tooltip_text = LocalizationManager.t("settings_close")
 	_refresh_settings_button_texts()
 	_refresh_quest_badge()
 	var mkeys := {"public": "mode_public", "tournament": "mode_tournament", "night_public": "mode_night", "casual": "mode_casual", "private": "mode_private"}
@@ -2217,6 +2497,8 @@ func _on_room_joined(_info: Dictionary) -> void:
 	_drawer_modal.visible = false
 	if _sched_modal != null:
 		_sched_modal.visible = false
+	if _sched_backdrop != null:
+		_sched_backdrop.visible = false
 	_ingame_hud_root.visible = true
 	AudioManager.set_lobby_bgm_active(false)
 	AudioManager.set_pond_ambience_active(true)
@@ -2244,7 +2526,7 @@ func _on_room_left(_reason: String) -> void:
 	_ingame_hud_root.visible = false
 	_fishing_panel.visible = false
 	_drawer_modal.visible = false
-	_rules_modal.visible = false
+	_close_rules_modal()
 	_lobby_panel.visible = NetworkManager.is_socket_authenticated()
 	_auth_panel.visible = not _lobby_panel.visible
 	AudioManager.set_pond_ambience_active(false)
@@ -2299,6 +2581,15 @@ func _refresh_settings_button_texts() -> void:
 		_settings_guide_btn.text = LocalizationManager.t("settings_tutorial")
 	if _settings_soc_btn != null and LocalizationManager != null:
 		_settings_soc_btn.text = LocalizationManager.t("settings_social")
+	if _settings_rec_btn != null and LocalizationManager != null:
+		_settings_rec_btn.text = LocalizationManager.t("settings_records_btn")
+	if _settings_fishguide_btn != null and LocalizationManager != null:
+		_settings_fishguide_btn.text = LocalizationManager.t("settings_fishguide_btn")
+	for sk in _settings_sec_labels.keys():
+		var slbl: Label = _settings_sec_labels[sk]
+		if is_instance_valid(slbl) and LocalizationManager != null:
+			slbl.text = LocalizationManager.t(String(sk))
+	_refresh_lobby_mode_desc()
 	for vk in _vol_labels.keys():
 		var lbl: Label = _vol_labels[vk]
 		if is_instance_valid(lbl) and LocalizationManager != null:
@@ -2400,6 +2691,10 @@ func _on_balances_updated(_g: int, _d: int, _t: int) -> void:
 
 
 func _on_protocol_error(code: String, message: String, _req_id: String) -> void:
+	if _ingame_hud_root.visible and _fishing_panel != null and _fishing_panel.has_method("show_rule_warning"):
+		if "RULE" in code or "ILLEGAL" in code or "BAIT" in code or "HOOK" in code or "LINE" in code or "ROD" in code or "FOUL" in code or "STATION" in code:
+			_fishing_panel.show_rule_warning(message)
+			return
 	_set_status_banner("[%s] %s" % [code, message])
 
 
@@ -2542,72 +2837,245 @@ func _refresh_lapak_recommendation() -> void:
 	_lapak_rec_card.visible = true
 
 
+func _close_tournament_schedule_modal() -> void:
+	if _sched_modal != null:
+		_sched_modal.visible = false
+	if _sched_backdrop != null:
+		_sched_backdrop.visible = false
+
+
 func _open_tournament_schedule_modal() -> void:
+	if _sched_modal != null and _sched_modal.visible:
+		_close_tournament_schedule_modal()
+		return
 	if _sched_modal == null:
+		_sched_backdrop = ColorRect.new()
+		_sched_backdrop.z_index = 140
+		_sched_backdrop.color = Color(0.02, 0.04, 0.08, 0.68)
+		_sched_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_sched_backdrop.gui_input.connect(func(ev: InputEvent):
+			if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+				_close_tournament_schedule_modal()
+		)
+		add_child(_sched_backdrop)
+
 		_sched_modal = PanelContainer.new()
-		_sched_modal.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.05, 0.10, 0.15, 0.97), 18, Color(0.98, 0.80, 0.24, 0.86), 2))
+		_sched_modal.z_index = 141
+		var msb := Widgets.make_glass_pill(Color(0.05, 0.09, 0.14, 0.98), 22, Color(0.98, 0.80, 0.25, 0.88), 2)
+		msb.content_margin_left = 20
+		msb.content_margin_right = 20
+		msb.content_margin_top = 16
+		msb.content_margin_bottom = 16
+		_sched_modal.add_theme_stylebox_override("panel", msb)
 		_sched_modal.set_anchors_preset(Control.PRESET_CENTER)
-		_sched_modal.offset_left = -290
-		_sched_modal.offset_top = -125
-		_sched_modal.offset_right = 290
-		_sched_modal.offset_bottom = 125
+		_sched_modal.offset_left = -355
+		_sched_modal.offset_top = -255
+		_sched_modal.offset_right = 355
+		_sched_modal.offset_bottom = 255
 		add_child(_sched_modal)
+
 		var sv := VBoxContainer.new()
-		sv.add_theme_constant_override("separation", 10)
+		sv.add_theme_constant_override("separation", 12)
 		_sched_modal.add_child(sv)
+
 		var sh := HBoxContainer.new()
+		sh.add_theme_constant_override("separation", 10)
 		sv.add_child(sh)
-		var st := Label.new()
-		st.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		st.add_theme_font_size_override("font_size", 15)
-		st.modulate = Color(1.0, 0.88, 0.42)
-		st.text = LocalizationManager.t("sched_modal_title") if LocalizationManager != null else "📅 JADWAL TURNAMEN AKBAR HARIAN (WIB)"
-		sh.add_child(st)
+		sh.add_child(Widgets.VectorIcon.new("trophy", Vector2(22, 22)))
+		_sched_title_lbl = Label.new()
+		_sched_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_sched_title_lbl.add_theme_font_size_override("font_size", 16)
+		_sched_title_lbl.modulate = Color(1.0, 0.90, 0.45)
+		sh.add_child(_sched_title_lbl)
+
+		var clk_pill := PanelContainer.new()
+		var csb := Widgets.make_glass_pill(Color(0.10, 0.18, 0.26, 0.94), 12, Color(0.45, 0.82, 0.98, 0.55), 1)
+		csb.content_margin_left = 10
+		csb.content_margin_right = 10
+		csb.content_margin_top = 4
+		csb.content_margin_bottom = 4
+		clk_pill.add_theme_stylebox_override("panel", csb)
+		sh.add_child(clk_pill)
+		_sched_clock_lbl = Label.new()
+		_sched_clock_lbl.add_theme_font_size_override("font_size", 11)
+		_sched_clock_lbl.modulate = Color(0.76, 0.94, 1.0)
+		_sched_clock_lbl.text = "🕒 WIB (UTC+7)"
+		clk_pill.add_child(_sched_clock_lbl)
+
 		var sc := Button.new()
 		sc.text = "✕"
-		sc.pressed.connect(func(): _sched_modal.visible = false)
+		sc.custom_minimum_size = Vector2(36, 36)
+		sc.add_theme_font_size_override("font_size", 15)
+		sc.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.18, 0.12, 0.14, 0.92), 18, Color(0.95, 0.45, 0.45, 0.55), 1))
+		sc.pressed.connect(func():
+			AudioManager.play_ui_tap()
+			_close_tournament_schedule_modal()
+		)
 		sh.add_child(sc)
+
+		var scroll := ScrollContainer.new()
+		scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		sv.add_child(scroll)
+		_sched_list_box = VBoxContainer.new()
+		_sched_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_sched_list_box.add_theme_constant_override("separation", 10)
+		scroll.add_child(_sched_list_box)
+
 		_sched_body_lbl = Label.new()
-		_sched_body_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_sched_body_lbl.add_theme_font_size_override("font_size", 12)
-		_sched_body_lbl.modulate = Color(0.92, 0.96, 1.0)
-		sv.add_child(_sched_body_lbl)
-	_sched_body_lbl.text = LocalizationManager.t("inspect_loading") if LocalizationManager != null else "Memuat jadwal dari server..."
+		_sched_body_lbl.modulate = Color(0.76, 0.86, 0.94)
+		_sched_list_box.add_child(_sched_body_lbl)
+
+	_sched_title_lbl.text = LocalizationManager.t("sched_modal_title") if LocalizationManager != null else "📅 JADWAL TURNAMEN AKBAR HARIAN (WIB)"
+	_sched_backdrop.visible = true
+	move_child(_sched_backdrop, get_child_count() - 1)
 	_sched_modal.visible = true
+	move_child(_sched_modal, get_child_count() - 1)
+
+	for ch in _sched_list_box.get_children():
+		ch.queue_free()
+	var load_l := Label.new()
+	load_l.add_theme_font_size_override("font_size", 12)
+	load_l.modulate = Color(0.76, 0.88, 0.96)
+	load_l.text = LocalizationManager.t("inspect_loading") if LocalizationManager != null else "Memuat jadwal dari server..."
+	_sched_list_box.add_child(load_l)
 
 	var req := HTTPRequest.new()
 	add_child(req)
 	req.request_completed.connect(func(_r: int, code: int, _h: PackedStringArray, body: PackedByteArray):
 		req.queue_free()
-		if code != 200 or not is_instance_valid(_sched_body_lbl):
+		if not is_instance_valid(_sched_list_box):
 			return
-		var parsed = JSON.parse_string(body.get_string_from_utf8())
-		if typeof(parsed) != TYPE_DICTIONARY:
-			return
-		var d: Dictionary = parsed
-		var tz := String(d.get("timezone", "WIB (UTC+7)"))
-		var srv_time := String(d.get("server_time_wib", ""))
-		var hdr := "Zona Waktu: %s" % tz
-		if not srv_time.is_empty():
-			hdr += "  •  Waktu Server: %s" % srv_time
-		var lines: PackedStringArray = [hdr, ""]
-		var slots = d.get("schedule", d.get("slots", []))
-		if typeof(slots) == TYPE_ARRAY and not slots.is_empty():
-			for sl in slots:
-				if typeof(sl) == TYPE_DICTIONARY:
-					var title_s := String(sl.get("title", "Turnamen Galatama"))
-					var hh: int = int(sl.get("start_hour_wib", 0))
-					var mm: int = int(sl.get("start_minute_wib", 0))
-					var dur_m: int = int(sl.get("duration_minutes", 45))
-					var pot: int = int(sl.get("bonus_gold_pot", 0))
-					var tix: int = int(sl.get("entry_ticket_cost", 1))
-					var live_tag := "  🔴 SEDANG BERLANGSUNG" if bool(sl.get("is_active", false)) else ""
-					lines.append("• %02d:%02d WIB (%dm) — %s\n   Hadiah Pot +%d Gold  •  Tiket: %d%s" % [hh, mm, dur_m, title_s, pot, tix, live_tag])
-		else:
-			lines.append("• 08:00 WIB — Galatama Pagi Subang Jaya")
-			lines.append("• 14:00 WIB — Galatama Siang Jakarta Lele")
-			lines.append("• 20:00 WIB — Turnamen Akbar Malam Bogor VIP")
-		_sched_body_lbl.text = "\n".join(lines)
+		var slots: Array = []
+		if code == 200:
+			var parsed = JSON.parse_string(body.get_string_from_utf8())
+			if typeof(parsed) == TYPE_DICTIONARY:
+				var d: Dictionary = parsed
+				var srv_time := String(d.get("server_time_wib", ""))
+				_sched_clock_lbl.text = "🕒 %s" % (srv_time if not srv_time.is_empty() else "WIB (UTC+7)")
+				var raw_s = d.get("schedule", d.get("slots", []))
+				if typeof(raw_s) == TYPE_ARRAY:
+					slots = raw_s
+		if slots.is_empty():
+			slots = [
+				{"start_hour_wib": 9, "start_minute_wib": 0, "duration_minutes": 120, "title": "Galatama Pagi Subang Jaya", "pond_id": "pond_subang", "bonus_gold_pot": 400, "entry_ticket_cost": 1, "is_active": false},
+				{"start_hour_wib": 16, "start_minute_wib": 0, "duration_minutes": 120, "title": "Galatama Sore Piala Jakarta", "pond_id": "pond_jakarta_lele", "bonus_gold_pot": 500, "entry_ticket_cost": 1, "is_active": false},
+				{"start_hour_wib": 19, "start_minute_wib": 30, "duration_minutes": 90, "title": "Galatama Akbar Indukan Bogor VIP", "pond_id": "pond_bogor_vip", "bonus_gold_pot": 800, "entry_ticket_cost": 1, "is_active": false},
+				{"start_hour_wib": 21, "start_minute_wib": 30, "duration_minutes": 120, "title": "Galatama Monster Malam Bekasi", "pond_id": "pond_bekasi", "bonus_gold_pot": 650, "entry_ticket_cost": 1, "is_active": false},
+			]
+		for ch in _sched_list_box.get_children():
+			ch.queue_free()
+		var pond_names := {
+			"pond_jakarta_lele": "Kolam Utama Galatama Lele Jakarta",
+			"pond_subang": "Kolam Pagi Subang Jaya",
+			"pond_bogor_vip": "Kolam VIP Indukan Bogor",
+			"pond_cikole": "Kolam Saung Sejuk Cikole",
+			"pond_bekasi": "Kolam Monster Malam Bekasi",
+		}
+		var pond_idx_map := {
+			"pond_jakarta_lele": 0, "pond_subang": 1, "pond_bogor_vip": 2, "pond_cikole": 3, "pond_bekasi": 4,
+		}
+		for sl_raw in slots:
+			if typeof(sl_raw) != TYPE_DICTIONARY:
+				continue
+			var sl: Dictionary = sl_raw
+			var is_act: bool = bool(sl.get("is_active", false))
+			var hh: int = int(sl.get("start_hour_wib", 0))
+			var mm: int = int(sl.get("start_minute_wib", 0))
+			var dur_m: int = int(sl.get("duration_minutes", 90))
+			var pot: int = int(sl.get("bonus_gold_pot", 500))
+			var tix: int = int(sl.get("entry_ticket_cost", 1))
+			var pid: String = String(sl.get("pond_id", "pond_jakarta_lele"))
+			var p_label: String = LocalizationManager.translate_pond_name(pid, String(pond_names.get(pid, pid))) if (LocalizationManager != null and LocalizationManager.has_method("translate_pond_name")) else String(pond_names.get(pid, pid))
+
+			var card := PanelContainer.new()
+			var c_bg := Color(0.14, 0.12, 0.06, 0.96) if is_act else Color(0.08, 0.13, 0.19, 0.94)
+			var c_bd := Color(0.98, 0.78, 0.24, 0.92) if is_act else Color(0.55, 0.75, 0.90, 0.26)
+			var cs := Widgets.make_glass_pill(c_bg, 16, c_bd, 2 if is_act else 1)
+			cs.content_margin_left = 12
+			cs.content_margin_right = 12
+			cs.content_margin_top = 10
+			cs.content_margin_bottom = 10
+			card.add_theme_stylebox_override("panel", cs)
+			_sched_list_box.add_child(card)
+
+			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", 12)
+			card.add_child(row)
+
+			# Left Time Badge Pill
+			var t_pill := PanelContainer.new()
+			t_pill.custom_minimum_size = Vector2(92, 56)
+			var t_bg := Color(0.55, 0.12, 0.14, 0.96) if is_act else Color(0.06, 0.17, 0.24, 0.95)
+			var t_bd := Color(1.0, 0.45, 0.40, 0.90) if is_act else Color(0.98, 0.80, 0.26, 0.55)
+			t_pill.add_theme_stylebox_override("panel", Widgets.make_glass_pill(t_bg, 12, t_bd, 1))
+			row.add_child(t_pill)
+			var tv := VBoxContainer.new()
+			tv.alignment = BoxContainer.ALIGNMENT_CENTER
+			tv.add_theme_constant_override("separation", 1)
+			t_pill.add_child(tv)
+			var tl := Label.new()
+			tl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			tl.add_theme_font_size_override("font_size", 16)
+			tl.modulate = Color(1.0, 0.92, 0.52)
+			tl.text = "%02d:%02d" % [hh, mm]
+			tv.add_child(tl)
+			var tw := Label.new()
+			tw.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			tw.add_theme_font_size_override("font_size", 10)
+			tw.modulate = Color(0.86, 0.92, 0.98)
+			tw.text = (LocalizationManager.t("sched_live_badge") if is_act else "WIB") if LocalizationManager != null else ("🔴 LIVE" if is_act else "WIB")
+			tv.add_child(tw)
+
+			# Center Event Info
+			var mid := VBoxContainer.new()
+			mid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			mid.alignment = BoxContainer.ALIGNMENT_CENTER
+			mid.add_theme_constant_override("separation", 3)
+			row.add_child(mid)
+			var ev_t := Label.new()
+			ev_t.add_theme_font_size_override("font_size", 14)
+			ev_t.modulate = Color.WHITE
+			ev_t.text = String(sl.get("title", "Turnamen Galatama"))
+			mid.add_child(ev_t)
+			var ev_p := Label.new()
+			ev_p.add_theme_font_size_override("font_size", 11)
+			ev_p.modulate = Color(0.68, 0.88, 0.96)
+			ev_p.text = "📍 " + p_label
+			mid.add_child(ev_p)
+			var ev_m := Label.new()
+			ev_m.add_theme_font_size_override("font_size", 11)
+			ev_m.modulate = Color(0.82, 0.88, 0.94)
+			ev_m.text = LocalizationManager.t("sched_dur_ticket_fmt", [dur_m, tix]) if LocalizationManager != null else ("⏱ %d Menit  •  🎫 %d Tiket" % [dur_m, tix])
+			mid.add_child(ev_m)
+
+			# Right Prize Pot + Jump Button
+			var rcol := VBoxContainer.new()
+			rcol.alignment = BoxContainer.ALIGNMENT_CENTER
+			rcol.add_theme_constant_override("separation", 6)
+			row.add_child(rcol)
+			var pot_l := Label.new()
+			pot_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			pot_l.add_theme_font_size_override("font_size", 13)
+			pot_l.modulate = Color(1.0, 0.86, 0.30)
+			pot_l.text = LocalizationManager.t("sched_pot_fmt", [pot]) if LocalizationManager != null else ("🏆 +%d Gold" % pot)
+			rcol.add_child(pot_l)
+			var pick_b := Button.new()
+			pick_b.custom_minimum_size = Vector2(114, 30)
+			pick_b.add_theme_font_size_override("font_size", 11)
+			pick_b.text = LocalizationManager.t("sched_pick_btn") if LocalizationManager != null else "Pilih Kolam →"
+			Art.primary(pick_b)
+			var target_idx: int = int(pond_idx_map.get(pid, 0))
+			pick_b.pressed.connect(func():
+				AudioManager.play_ui_tap()
+				_close_tournament_schedule_modal()
+				_venue_index = target_idx
+				_selected_mode_id = "tournament"
+				_style_lobby_mode_pills("tournament")
+				_refresh_lobby_pond_rules_preview()
+			)
+			rcol.add_child(pick_b)
 	)
 	req.request(NetworkManager.http_base_url + "/api/v1/tournaments/schedule")
 

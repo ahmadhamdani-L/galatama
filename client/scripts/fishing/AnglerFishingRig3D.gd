@@ -271,16 +271,52 @@ func set_starlight_active(enabled: bool) -> void:
 func set_starlight_style(style_id: String) -> void:
 	_starlight_style = style_id if not style_id.is_empty() else "starlight_green"
 	var col := Color(0.28, 1.0, 0.36)
+	var body_top := Color(0.95, 0.24, 0.14)
+	var body_bot := Color(0.96, 0.96, 0.94)
 	match _starlight_style:
 		"starlight_cyan":
 			col = Color(0.16, 0.94, 1.0)
+			body_top = Color(0.08, 0.66, 0.96)
+			body_bot = Color(0.10, 0.16, 0.26)
 		"starlight_gold":
 			col = Color(1.0, 0.84, 0.20)
+			body_top = Color(0.98, 0.76, 0.16)
+			body_bot = Color(0.58, 0.08, 0.12)
 	if _bobber_starlight_mat != null:
 		_bobber_starlight_mat.albedo_color = col
 		_bobber_starlight_mat.emission = col
 	if _bobber_starlight_omni != null:
 		_bobber_starlight_omni.light_color = col
+	# Also visibly update daytime 3D bobber hull colors so changing Pelampung is immediately noticeable day & night!
+	if _bobber_glb != null:
+		var top_m := StandardMaterial3D.new()
+		top_m.albedo_color = body_top
+		top_m.roughness = 0.24
+		top_m.metallic = 0.22
+		var bot_m := StandardMaterial3D.new()
+		bot_m.albedo_color = body_bot
+		bot_m.roughness = 0.28
+		bot_m.metallic = 0.18
+		for child in _bobber_glb.find_children("*", "MeshInstance3D", true, false):
+			var mi := child as MeshInstance3D
+			if mi == null or mi.mesh == null:
+				continue
+			for s in range(mi.mesh.get_surface_count()):
+				mi.set_surface_override_material(s, top_m if (s % 2 == 0) else bot_m)
+
+
+func set_line_style(line_id: String) -> void:
+	if _line_mat == null:
+		return
+	var low := line_id.to_lower()
+	if "pe" in low or "braid" in low:
+		_line_mat.albedo_color = Color(0.28, 0.94, 0.78, 0.94) # Braided PE Teal-Emerald
+	elif "fluoro" in low or "carbon" in low:
+		_line_mat.albedo_color = Color(0.84, 0.94, 1.0, 0.80) # Crystal Fluorocarbon
+	elif "neklin" in low or "steel" in low or "bawal" in low:
+		_line_mat.albedo_color = Color(0.68, 0.74, 0.82, 0.96) # Metallic Steel Anti-Bawal
+	else:
+		_line_mat.albedo_color = Color(0.92, 0.96, 1.0, 0.90) # Classic Monofilament
 
 
 func _refresh_rig_accessories() -> void:

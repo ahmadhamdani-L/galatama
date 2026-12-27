@@ -363,10 +363,10 @@ func apply_appearance(skin_id: String, hat_id: String, is_remote: bool = false, 
 				if bm != null and bm.resource_name.begins_with("Mat_Cap"):
 					cmi.set_surface_override_material(s, mc)
 
-	var use_caping := (hat_id == "caping_sunda") or (is_remote and not variant_key.is_empty() and (hash_v % 7 == 3))
-	var use_peci := (hat_id == "peci_jawara")
-	var use_bucket := (hat_id == "bucket_empang")
-	var use_glasses := (hat_id == "kacamata_pro")
+	var use_caping := false
+	var use_peci := false
+	var use_bucket := false
+	var use_glasses := false
 	if _caping_mesh != null:
 		_caping_mesh.visible = use_caping
 	if _peci_mesh != null:
@@ -449,13 +449,73 @@ func apply_rod_tier_visual(rod_id: String) -> void:
 		var mi := child as MeshInstance3D
 		if mi == null or mi.mesh == null:
 			continue
+		var m_low := mi.name.to_lower()
+		if "reel" in m_low or "spool" in m_low or "rotor" in m_low or "crank" in m_low or "bail" in m_low:
+			continue
 		for s in range(mi.mesh.get_surface_count()):
 			var bmat := mi.mesh.surface_get_material(s)
 			var rname := bmat.resource_name if bmat != null else ""
 			if "Blank" in rname or "Rod" in rname or "Shaft" in rname or s == 0:
 				mi.set_surface_override_material(s, blank_mat)
-			elif "Reel" in rname or "Guide" in rname or "Metal" in rname or "Accent" in rname:
+			elif "Guide" in rname or "Metal" in rname or "Accent" in rname:
 				mi.set_surface_override_material(s, acc_mat)
+
+
+func apply_reel_tier_visual(reel_id: String) -> void:
+	if _rod_instance == null:
+		return
+	var body_col := Color(0.24, 0.27, 0.31)
+	var spool_col := Color(0.76, 0.80, 0.86)
+	var metallic := 0.55
+	var rough := 0.34
+	var low := reel_id.to_lower()
+	if "stella" in low or "raja" in low or "master" in low:
+		body_col = Color(0.11, 0.12, 0.15)
+		spool_col = Color(0.98, 0.80, 0.22) # Obsidian + Championship Gold Spool!
+		metallic = 0.90
+		rough = 0.14
+	elif "shimano" in low or "pro" in low or "titan" in low or "babon" in low:
+		body_col = Color(0.18, 0.22, 0.28)
+		spool_col = Color(0.95, 0.72, 0.20) # Titanium + Anodized Gold Spool
+		metallic = 0.82
+		rough = 0.20
+	elif "daiwa" in low or "monster" in low or "toray" in low:
+		body_col = Color(0.56, 0.10, 0.14)
+		spool_col = Color(0.92, 0.84, 0.42) # Crimson Metal + Gold Spool
+		metallic = 0.80
+		rough = 0.22
+	elif "galatama" in low or "3000" in low or "subang" in low or "bogor" in low:
+		body_col = Color(0.14, 0.42, 0.52)
+		spool_col = Color(0.84, 0.92, 0.96) # Metallic Teal + Machined Silver Spool
+		metallic = 0.74
+		rough = 0.24
+	elif "harian" in low or "2000" in low:
+		body_col = Color(0.22, 0.34, 0.48)
+		spool_col = Color(0.78, 0.84, 0.90) # Steel Blue
+		metallic = 0.62
+		rough = 0.30
+
+	var body_mat := StandardMaterial3D.new()
+	body_mat.albedo_color = body_col
+	body_mat.metallic = metallic
+	body_mat.roughness = rough
+	var spool_mat := StandardMaterial3D.new()
+	spool_mat.albedo_color = spool_col
+	spool_mat.metallic = clampf(metallic + 0.10, 0.4, 0.96)
+	spool_mat.roughness = maxf(0.12, rough - 0.08)
+
+	for child in _rod_instance.find_children("*", "MeshInstance3D", true, false):
+		var mi := child as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		var m_low := mi.name.to_lower()
+		var is_reel_node := ("reel" in m_low or "spool" in m_low or "rotor" in m_low or "crank" in m_low or "bail" in m_low)
+		for s in range(mi.mesh.get_surface_count()):
+			var bmat := mi.mesh.surface_get_material(s)
+			var rname := (bmat.resource_name if bmat != null else "").to_lower()
+			if is_reel_node or "reel" in rname or "spool" in rname:
+				var use_spool := ("spool" in m_low or "spool" in rname or "bail" in m_low or "crank" in m_low or s == 1)
+				mi.set_surface_override_material(s, spool_mat if use_spool else body_mat)
 
 
 var _net_catch: Node3D

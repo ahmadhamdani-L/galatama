@@ -19,6 +19,12 @@ var _lb_submode: String = "standings"
 var _inspect_popup: PanelContainer
 var _inspect_title_lbl: Label
 var _inspect_body_lbl: Label
+var _shop_alert_backdrop: ColorRect
+var _shop_alert_popup: PanelContainer
+var _shop_alert_title_lbl: Label
+var _shop_alert_body_lbl: Label
+var _shop_alert_quests_btn: Button
+var _shop_alert_ok_btn: Button
 var _cached_achievements: Array = [] # standings | hall_of_fame | fishdex
 var _lb_sub_buttons: Dictionary = {}
 var _shop_filter: String = "all" # all | rod_reel | line_bait | ingredients
@@ -123,6 +129,9 @@ func setup(p_chat: Node, p_lb: Node, p_tourney: Node, _card_style: StyleBoxFlat,
 
 
 func open_tab(tab_idx: int) -> void:
+	z_index = 120
+	if get_parent() != null:
+		get_parent().move_child(self, get_parent().get_child_count() - 1)
 	visible = true
 	pivot_offset = size * 0.5
 	if _drawer_tween != null:
@@ -147,25 +156,36 @@ func _select_tab(idx: int) -> void:
 			nb.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.08, 0.13, 0.18, 0.86), 14, Color(0.55, 0.72, 0.84, 0.20), 1))
 			nb.modulate = Color(0.80, 0.88, 0.95)
 
+	var is_online: bool = NetworkManager.is_socket_authenticated()
+	if _feedback_lbl != null:
+		if is_online:
+			_feedback_lbl.text = LocalizationManager.t("server_synced_ok") if LocalizationManager != null else "Tersinkronisasi dengan server."
+		else:
+			_feedback_lbl.text = LocalizationManager.t("offline_mode_note") if LocalizationManager != null else "Mode Latihan Offline — Login untuk menyimpan progres & klaim hadiah online."
+
 	if idx == 0:
-		RoomManager.fetch_pond_records()
+		if is_online:
+			RoomManager.fetch_pond_records()
 		_refresh_page0()
 	elif idx == 2:
 		_rebuild_shop_tab()
-		InventoryController.fetch_shop_catalog()
-		InventoryController.fetch_inventory()
-		InventoryController.fetch_retention_status()
+		if is_online:
+			InventoryController.fetch_shop_catalog()
+			InventoryController.fetch_inventory()
+			InventoryController.fetch_retention_status()
 	elif idx == 3:
 		_rebuild_social_tab()
-		InventoryController.fetch_clan_war()
-		if chat_ctrl != null:
-			chat_ctrl.fetch_friends()
-			chat_ctrl.fetch_clans()
+		if is_online:
+			InventoryController.fetch_clan_war()
+			if chat_ctrl != null:
+				chat_ctrl.fetch_friends()
+				chat_ctrl.fetch_clans()
 	elif idx == 4:
 		_rebuild_quests_tab()
-		InventoryController.fetch_retention_status()
-		InventoryController.fetch_season_pass()
-		_fetch_my_achievements_async()
+		if is_online:
+			InventoryController.fetch_retention_status()
+			InventoryController.fetch_season_pass()
+			_fetch_my_achievements_async()
 	elif idx == 5:
 		_rebuild_guide_tab()
 
@@ -203,6 +223,154 @@ func _refresh_nav_tab_labels() -> void:
 func _set_feedback(msg: String) -> void:
 	if _feedback_lbl != null and not msg.is_empty():
 		_feedback_lbl.text = msg
+	var low := msg.to_lower()
+	if visible and _active_tab == 2 and ("insufficient" in low or "saldo" in low or "kurang" in low or "not enough" in low or "level" in low or "gagal" in low):
+		_show_shop_alert(
+			LocalizationManager.t("shop_err_gold_title") if LocalizationManager != null else "Transaksi Belum Dapat Diproses",
+			msg,
+			"gold" in low or "saldo" in low or "insufficient" in low or "funds" in low
+		)
+
+
+func _show_shop_alert(title_str: String, body_str: String, show_quests_cta: bool = true) -> void:
+	if _shop_alert_popup == null:
+		_shop_alert_backdrop = ColorRect.new()
+		_shop_alert_backdrop.top_level = true
+		_shop_alert_backdrop.z_index = 219
+		_shop_alert_backdrop.color = Color(0.02, 0.04, 0.08, 0.62)
+		_shop_alert_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_shop_alert_backdrop.gui_input.connect(func(ev: InputEvent):
+			if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+				_hide_shop_alert()
+		)
+		add_child(_shop_alert_backdrop)
+
+		_shop_alert_popup = PanelContainer.new()
+		_shop_alert_popup.top_level = true
+		_shop_alert_popup.z_index = 220
+		var asb := Widgets.make_glass_pill(Color(0.11, 0.07, 0.09, 0.98), 20, Color(0.98, 0.42, 0.30, 0.92), 2)
+		asb.content_margin_left = 20
+		asb.content_margin_right = 20
+		asb.content_margin_top = 18
+		asb.content_margin_bottom = 18
+		_shop_alert_popup.add_theme_stylebox_override("panel", asb)
+		_shop_alert_popup.set_anchors_preset(Control.PRESET_CENTER)
+		_shop_alert_popup.offset_left = -245
+		_shop_alert_popup.offset_top = -125
+		_shop_alert_popup.offset_right = 245
+		_shop_alert_popup.offset_bottom = 125
+		add_child(_shop_alert_popup)
+
+		var av := VBoxContainer.new()
+		av.add_theme_constant_override("separation", 12)
+		_shop_alert_popup.add_child(av)
+
+		var ah := HBoxContainer.new()
+		ah.add_theme_constant_override("separation", 10)
+		av.add_child(ah)
+		ah.add_child(Widgets.VectorIcon.new("warn", Vector2(26, 26)))
+		_shop_alert_title_lbl = Label.new()
+		_shop_alert_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_shop_alert_title_lbl.add_theme_font_size_override("font_size", 16)
+		_shop_alert_title_lbl.modulate = Color(1.0, 0.78, 0.36)
+		ah.add_child(_shop_alert_title_lbl)
+
+		var cx := Button.new()
+		cx.text = "✕"
+		cx.custom_minimum_size = Vector2(32, 32)
+		cx.pressed.connect(_hide_shop_alert)
+		ah.add_child(cx)
+
+		_shop_alert_body_lbl = Label.new()
+		_shop_alert_body_lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		_shop_alert_body_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_shop_alert_body_lbl.add_theme_font_size_override("font_size", 13)
+		_shop_alert_body_lbl.modulate = Color(0.95, 0.94, 0.96)
+		av.add_child(_shop_alert_body_lbl)
+
+		var btn_row := HBoxContainer.new()
+		btn_row.add_theme_constant_override("separation", 10)
+		av.add_child(btn_row)
+
+		_shop_alert_quests_btn = Button.new()
+		_shop_alert_quests_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_shop_alert_quests_btn.custom_minimum_size = Vector2(0, 38)
+		_shop_alert_quests_btn.add_theme_font_size_override("font_size", 12)
+		Style.primary(_shop_alert_quests_btn)
+		_shop_alert_quests_btn.pressed.connect(func():
+			AudioManager.play_ui_tap()
+			_hide_shop_alert()
+			_select_tab(4)
+		)
+		btn_row.add_child(_shop_alert_quests_btn)
+
+		_shop_alert_ok_btn = Button.new()
+		_shop_alert_ok_btn.custom_minimum_size = Vector2(108, 38)
+		_shop_alert_ok_btn.add_theme_font_size_override("font_size", 12)
+		_shop_alert_ok_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.14, 0.18, 0.24, 0.94), 12, Color(0.65, 0.80, 0.92, 0.38), 1))
+		_shop_alert_ok_btn.pressed.connect(func():
+			AudioManager.play_ui_tap()
+			_hide_shop_alert()
+		)
+		btn_row.add_child(_shop_alert_ok_btn)
+
+	_shop_alert_title_lbl.text = title_str
+	_shop_alert_body_lbl.text = body_str
+	_shop_alert_quests_btn.text = LocalizationManager.t("shop_err_goto_quests") if LocalizationManager != null else "🎯 Cari Gold di Misi & Absen →"
+	_shop_alert_quests_btn.visible = show_quests_cta
+	_shop_alert_ok_btn.text = LocalizationManager.t("shop_err_ok") if LocalizationManager != null else "Mengerti"
+	_shop_alert_backdrop.visible = true
+	_shop_alert_popup.visible = true
+	_shop_alert_popup.pivot_offset = Vector2(245, 125)
+	_shop_alert_popup.scale = Vector2(0.92, 0.92)
+	var tw := create_tween().set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(_shop_alert_popup, "scale", Vector2.ONE, 0.22)
+	if AudioManager.has_method("play_rule_violation"):
+		AudioManager.play_rule_violation()
+
+
+func _hide_shop_alert() -> void:
+	if _shop_alert_popup != null:
+		_shop_alert_popup.visible = false
+	if _shop_alert_backdrop != null:
+		_shop_alert_backdrop.visible = false
+
+
+func _validate_shop_purchase(item_name: String, currency: String, cost: int, min_lv: int = 1) -> bool:
+	if not NetworkManager.is_socket_authenticated():
+		_show_shop_alert(
+			LocalizationManager.t("shop_err_offline_title") if LocalizationManager != null else "Mode Latihan Offline",
+			LocalizationManager.t("shop_err_offline_body") if LocalizationManager != null else "Pembelian membutuhkan login akun online.",
+			false
+		)
+		return false
+	var cur_lv: int = int(AuthenticationManager.profile_data.get("level", 1))
+	if min_lv > cur_lv:
+		_show_shop_alert(
+			LocalizationManager.t("shop_err_lvl_title") if LocalizationManager != null else "Level Belum Cukup",
+			LocalizationManager.t("shop_err_lvl_body", [item_name, min_lv, cur_lv]) if LocalizationManager != null else ("Butuh minimal Lv.%d" % min_lv),
+			false
+		)
+		return false
+	if currency == "diamond":
+		var have_d: int = EconomyController.diamond_balance
+		if have_d < cost:
+			_show_shop_alert(
+				LocalizationManager.t("shop_err_dia_title") if LocalizationManager != null else "Saldo Berlian Belum Cukup",
+				LocalizationManager.t("shop_err_dia_body", [item_name, cost, have_d, cost - have_d]) if LocalizationManager != null else ("Kurang %d Berlian" % (cost - have_d)),
+				true
+			)
+			return false
+	else:
+		var have_g: int = EconomyController.gold_balance
+		if have_g < cost:
+			_show_shop_alert(
+				LocalizationManager.t("shop_err_gold_title") if LocalizationManager != null else "Saldo Gold Belum Cukup",
+				LocalizationManager.t("shop_err_gold_body", [item_name, Widgets.format_idr_number(cost), Widgets.format_idr_number(have_g), Widgets.format_idr_number(cost - have_g)]) if LocalizationManager != null else ("Kurang %s Gold" % Widgets.format_idr_number(cost - have_g)),
+				true
+			)
+			return false
+	return true
 
 
 func _refresh_wallet_chips() -> void:
@@ -239,7 +407,7 @@ func _build_drawer_layout() -> void:
 	_feedback_lbl = Label.new()
 	_feedback_lbl.add_theme_font_size_override("font_size", 11)
 	_feedback_lbl.modulate = Color(0.72, 0.88, 0.92)
-	_feedback_lbl.text = "Pilih perlengkapan seimbang sesuai bobot target indukan kolam"
+	_feedback_lbl.text = LocalizationManager.t("shop_hint_balance") if LocalizationManager != null else "Pilih perlengkapan seimbang sesuai bobot target indukan kolam"
 	title_v.add_child(_feedback_lbl)
 
 	_gold_chip_lbl = _add_mini_wallet_chip(top_bar, "gold", "500")
@@ -334,7 +502,7 @@ func _build_drawer_layout() -> void:
 	_tourney_lbl = Label.new()
 	_tourney_lbl.add_theme_font_size_override("font_size", 13)
 	_tourney_lbl.modulate = Color(0.96, 0.93, 0.78)
-	_tourney_lbl.text = "Klasemen Resmi Galatama — Hanya Tangkapan Sah Kail di Mulut"
+	_tourney_lbl.text = LocalizationManager.t("lb_official_hdr") if LocalizationManager != null else "Klasemen Resmi Galatama — Hanya Tangkapan Sah Kail di Mulut"
 	lb_banner.add_child(_tourney_lbl)
 
 	var lb_scroll := ScrollContainer.new()
@@ -585,7 +753,7 @@ func _build_global_rank_view() -> void:
 	if g_list.is_empty():
 		var empty_l := Label.new()
 		empty_l.modulate = Color(0.75, 0.85, 0.92)
-		empty_l.text = "Memuat papan peringkat global..."
+		empty_l.text = LocalizationManager.t("lb_global_loading") if LocalizationManager != null else "Memuat papan peringkat global..."
 		_lb_box.add_child(empty_l)
 		return
 	for item in g_list:
@@ -832,8 +1000,9 @@ func _inspect_player_profile(target_uid: String, fallback_name: String) -> void:
 			if typeof(a) == TYPE_DICTIONARY and bool(a.get("unlocked", false)):
 				unlocked_cnt += 1
 		var stats_line := LocalizationManager.t("inspect_stats_fmt", [lvl, tot_c, best_s]) if LocalizationManager != null else ("Level %d · Total: %d · Rekor: %s" % [lvl, tot_c, best_s])
-		var online_tag := "🟢 Online" if is_on else "⚪ Offline"
-		_inspect_body_lbl.text = "%s\n%s\n🏅 Achievements: %d / 3" % [online_tag, stats_line, unlocked_cnt]
+		var online_tag := (LocalizationManager.t("inspect_online") if is_on else LocalizationManager.t("inspect_offline")) if LocalizationManager != null else ("🟢 Online" if is_on else "⚪ Offline")
+		var ach_line := LocalizationManager.t("inspect_ach_fmt", [unlocked_cnt, 3]) if LocalizationManager != null else ("🏅 Pencapaian: %d / 3" % unlocked_cnt)
+		_inspect_body_lbl.text = "%s\n%s\n%s" % [online_tag, stats_line, ach_line]
 	)
 	var url := NetworkManager.http_base_url + "/api/v1/players/" + target_uid.uri_encode()
 	req.request(url)
@@ -907,9 +1076,11 @@ func _build_hall_of_fame_view() -> void:
 		if typeof(r_item) != TYPE_DICTIONARY:
 			continue
 		var rec: Dictionary = r_item
-		var sp_nm: String = String(rec.get("species_name", "Lele Galatama"))
-		var fam := "carp" if "mas" in sp_nm.to_lower() else ("pacu" if "bawal" in sp_nm.to_lower() else "catfish")
-		var is_cur_pond: bool = String(rec.get("pond_id", "")) == RoomManager.current_pond_id
+		var sp_nm_raw: String = String(rec.get("species_name", "Lele Galatama"))
+		var sp_nm: String = LocalizationManager.translate_species_name(sp_nm_raw) if (LocalizationManager != null and LocalizationManager.has_method("translate_species_name")) else sp_nm_raw
+		var sp_key := sp_nm_raw.to_lower()
+		var pid_rec: String = String(rec.get("pond_id", ""))
+		var is_cur_pond: bool = pid_rec == RoomManager.current_pond_id
 
 		var card := PanelContainer.new()
 		card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(
@@ -923,7 +1094,7 @@ func _build_hall_of_fame_view() -> void:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 12)
 		card.add_child(row)
-		row.add_child(Widgets.FishSilhouetteIcon.new(fam, true, true, Vector2(82, 50)))
+		row.add_child(Widgets.FishSilhouetteIcon.new(sp_key, true, true, Vector2(96, 60)))
 
 		var info_v := VBoxContainer.new()
 		info_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -932,7 +1103,8 @@ func _build_hall_of_fame_view() -> void:
 		var v_lbl := Label.new()
 		v_lbl.add_theme_font_size_override("font_size", 14)
 		v_lbl.modulate = Color(1.0, 0.92, 0.56) if is_cur_pond else Color(0.96, 0.98, 1.0)
-		v_lbl.text = String(rec.get("venue_name", rec.get("pond_id", "Kolam Galatama"))) + ((LocalizationManager.t("rec_active_pond") if LocalizationManager != null else "  •  KOLAM AKTIF") if is_cur_pond else "")
+		var v_name := LocalizationManager.translate_pond_name(pid_rec, String(rec.get("venue_name", pid_rec))) if (LocalizationManager != null and LocalizationManager.has_method("translate_pond_name")) else String(rec.get("venue_name", pid_rec))
+		v_lbl.text = v_name + ((LocalizationManager.t("rec_active_pond") if LocalizationManager != null else "  •  KOLAM AKTIF") if is_cur_pond else "")
 		info_v.add_child(v_lbl)
 		var h_lbl := Label.new()
 		h_lbl.add_theme_font_size_override("font_size", 12)
@@ -999,7 +1171,7 @@ func _build_fishdex_view() -> void:
 		var top := HBoxContainer.new()
 		top.add_theme_constant_override("separation", 10)
 		cv.add_child(top)
-		top.add_child(Widgets.FishSilhouetteIcon.new(fam, is_un, got_rib, Vector2(84, 52)))
+		top.add_child(Widgets.FishSilhouetteIcon.new(sid, is_un, got_rib, Vector2(96, 60)))
 
 		var tv := VBoxContainer.new()
 		tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1009,7 +1181,8 @@ func _build_fishdex_view() -> void:
 		var nm := Label.new()
 		nm.add_theme_font_size_override("font_size", 13)
 		nm.modulate = Color(1.0, 0.94, 0.72) if is_un else Color(0.75, 0.82, 0.88)
-		nm.text = String(sp["name"]) + (" 🎀" if got_rib else "")
+		var loc_sp := LocalizationManager.translate_species_name(sid) if (LocalizationManager != null and LocalizationManager.has_method("translate_species_name")) else String(sp["name"])
+		nm.text = loc_sp + (" 🎀" if got_rib else "")
 		tv.add_child(nm)
 
 		var st_lbl := Label.new()
@@ -1170,7 +1343,10 @@ func _rebuild_shop_tab() -> void:
 			LocalizationManager.t("shop_pass_tix_t") if LocalizationManager != null else "Tiket Turnamen",
 			LocalizationManager.t("shop_pass_tix_s") if LocalizationManager != null else "Akses 1 sesi turnamen resmi",
 			LocalizationManager.t("shop_pass_tix_b") if LocalizationManager != null else "150 Gold",
-			func(): InventoryController.buy_tickets(1, "gold")
+			func():
+				var t_nm := LocalizationManager.t("shop_pass_tix_t") if LocalizationManager != null else "Tiket Turnamen"
+				if _validate_shop_purchase(t_nm, "gold", 150, 1):
+					InventoryController.buy_tickets(1, "gold")
 		)
 		_add_featured_pass_card(
 			pass_grid,
@@ -1179,7 +1355,10 @@ func _rebuild_shop_tab() -> void:
 			LocalizationManager.t("shop_pass_vip_t") if LocalizationManager != null else "VIP Galatama 7 Hari",
 			LocalizationManager.t("shop_pass_vip_s") if LocalizationManager != null else "Lencana VIP & kolam Bogor VIP",
 			LocalizationManager.t("shop_pass_vip_b") if LocalizationManager != null else "50 Berlian",
-			func(): InventoryController.buy_vip(7)
+			func():
+				var v_nm := LocalizationManager.t("shop_pass_vip_t") if LocalizationManager != null else "VIP Galatama 7 Hari"
+				if _validate_shop_purchase(v_nm, "diamond", 50, 1):
+					InventoryController.buy_vip(7)
 		)
 		_add_featured_pass_card(
 			pass_grid,
@@ -1211,6 +1390,10 @@ func _rebuild_shop_tab() -> void:
 			if typeof(item) != TYPE_DICTIONARY:
 				continue
 			var cat: String = String(item.get("category", "")).to_lower()
+			var iid_low: String = String(item.get("id", "")).to_lower()
+			# Hats taken out cleanly per user UX direction!
+			if cat == "hat" or "hat_" in iid_low or "peci" in iid_low or "bucket" in iid_low or "caping" in iid_low or "kacamata" in iid_low:
+				continue
 			if _shop_filter == "rod_reel" and not (cat in ["rod", "reel"]):
 				continue
 			if _shop_filter == "line_cosmetic" and (cat in ["rod", "reel"]):
@@ -1316,7 +1499,8 @@ func _rebuild_shop_tab() -> void:
 				Style.primary(bbtn)
 				bbtn.pressed.connect(func():
 					AudioManager.play_ui_tap()
-					InventoryController.buy_ingredient(ing_id, 3)
+					if _validate_shop_purchase(iname.text, "gold", price_g * 3, 1):
+						InventoryController.buy_ingredient(ing_id, 3)
 				)
 				irow.add_child(bbtn)
 
@@ -1389,12 +1573,9 @@ func _add_featured_pass_card(parent: GridContainer, icon_kind: String, accent: C
 	card.add_child(v)
 
 	var h := HBoxContainer.new()
-	h.add_theme_constant_override("separation", 8)
+	h.add_theme_constant_override("separation", 10)
 	v.add_child(h)
-	if icon_kind == "ticket":
-		h.add_child(Widgets.VectorIcon.new("ticket", Vector2(28, 28)))
-	else:
-		h.add_child(Widgets.GearArtIcon.new(icon_kind, accent, Vector2(36, 36)))
+	h.add_child(Widgets.GearArtIcon.new(icon_kind, accent, Vector2(46, 46)))
 
 	var tv := VBoxContainer.new()
 	tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1461,7 +1642,7 @@ func _add_equipment_visual_card(parent: GridContainer, eq: Dictionary, owned_set
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 10)
 	v.add_child(top)
-	top.add_child(Widgets.GearArtIcon.new(cat, accent, Vector2(52, 52)))
+	top.add_child(Widgets.GearArtIcon.new(eq_id + "_" + cat, accent, Vector2(58, 58)))
 
 	var title_col := VBoxContainer.new()
 	title_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1522,14 +1703,16 @@ func _add_equipment_visual_card(parent: GridContainer, eq: Dictionary, owned_set
 		Style.primary(cta)
 		cta.pressed.connect(func():
 			AudioManager.play_ui_tap()
-			InventoryController.buy_equipment(eq_id, "diamond")
+			if _validate_shop_purchase(nm.text, "diamond", dia_p, min_lv):
+				InventoryController.buy_equipment(eq_id, "diamond")
 		)
 	else:
 		cta.text = LocalizationManager.t("shop_buy_gold_fmt", [Widgets.format_idr_number(gold_p)]) if LocalizationManager != null else ("Beli (%s Gold)" % Widgets.format_idr_number(gold_p))
 		Style.primary(cta)
 		cta.pressed.connect(func():
 			AudioManager.play_ui_tap()
-			InventoryController.buy_equipment(eq_id, "gold")
+			if _validate_shop_purchase(nm.text, "gold", gold_p, min_lv):
+				InventoryController.buy_equipment(eq_id, "gold")
 		)
 	cta_row.add_child(cta)
 	if is_owned and missing_dur > 0 and cat in ["rod", "reel", "line", "hook"]:
@@ -2206,35 +2389,42 @@ func _rebuild_guide_tab() -> void:
 	var entries: Array = []
 	if LocalizationManager != null:
 		entries = [
-			[LocalizationManager.t("guide_lele_t"), LocalizationManager.t("guide_lele_b")],
-			[LocalizationManager.t("guide_mas_t"), LocalizationManager.t("guide_mas_b")],
-			[LocalizationManager.t("guide_bawal_t"), LocalizationManager.t("guide_bawal_b")],
-			[LocalizationManager.t("guide_patin_t"), LocalizationManager.t("guide_patin_b")],
-			[LocalizationManager.t("guide_anti_t"), LocalizationManager.t("guide_anti_b")],
+			["lele_master", LocalizationManager.t("guide_lele_t"), LocalizationManager.t("guide_lele_b")],
+			["ikan_mas_babon", LocalizationManager.t("guide_mas_t"), LocalizationManager.t("guide_mas_b")],
+			["bawal", LocalizationManager.t("guide_bawal_t"), LocalizationManager.t("guide_bawal_b")],
+			["patin", LocalizationManager.t("guide_patin_t"), LocalizationManager.t("guide_patin_b")],
+			["", LocalizationManager.t("guide_anti_t"), LocalizationManager.t("guide_anti_b")],
 		]
 	else:
 		entries = [
-			["🐍 Lele Galatama Sangkuriang", "Amis Tajam + Mud Dive"],
-			["🐟 Ikan Mas & Babon", "Gurih Wangi + Bank Panic Surge"],
-			["🔥 Bawal Merah", "Kacang Mede + Gigi Tajam (PE / Neklin)"],
-			["🌊 Patin Jambal", "Roti Santan + Counter-Steer"],
-			["⚠ Anti-Zonk & Anti Joran Patah", "Seimbangkan joran & senar, hindari overdosis essen!"],
+			["lele_master", "Lele Galatama Sangkuriang", "Amis Tajam + Mud Dive"],
+			["ikan_mas_babon", "Ikan Mas & Babon", "Gurih Wangi + Bank Panic Surge"],
+			["bawal", "Bawal Merah", "Kacang Mede + Gigi Tajam (PE / Neklin)"],
+			["patin", "Patin Jambal", "Roti Santan + Counter-Steer"],
+			["", "⚠ Anti-Zonk & Anti Joran Patah", "Seimbangkan joran & senar, hindari overdosis essen!"],
 		]
 	for item in entries:
 		var card := PanelContainer.new()
 		card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.07, 0.12, 0.18, 0.93), 14, Color(0.55, 0.82, 0.95, 0.28), 1))
 		_guide_box.add_child(card)
+		var g_row := HBoxContainer.new()
+		g_row.add_theme_constant_override("separation", 12)
+		card.add_child(g_row)
+		var sp_icon_id := String(item[0])
+		if not sp_icon_id.is_empty():
+			g_row.add_child(Widgets.FishSilhouetteIcon.new(sp_icon_id, true, false, Vector2(104, 66)))
 		var gv := VBoxContainer.new()
+		gv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		gv.add_theme_constant_override("separation", 4)
-		card.add_child(gv)
+		g_row.add_child(gv)
 		var gt := Label.new()
 		gt.add_theme_font_size_override("font_size", 13)
-		gt.modulate = Color(1.0, 0.90, 0.48)
-		gt.text = String(item[0])
+		gt.modulate = Color(0.98, 0.86, 0.36)
+		gt.text = String(item[1])
 		gv.add_child(gt)
 		var gb := Label.new()
 		gb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		gb.add_theme_font_size_override("font_size", 12)
-		gb.modulate = Color(0.90, 0.96, 1.0)
-		gb.text = String(item[1])
+		gb.modulate = Color(0.88, 0.94, 0.98)
+		gb.text = String(item[2])
 		gv.add_child(gb)

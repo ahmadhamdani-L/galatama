@@ -404,6 +404,29 @@ func translate_equipment_name(eq_id: String, fallback: String) -> String:
 	return fallback
 
 
+func translate_species_name(species_id_or_raw: String) -> String:
+	var low := species_id_or_raw.to_lower()
+	if "lele" in low or "catfish" in low:
+		return t("sp_lele_master")
+	if "patin" in low or "jambal" in low or "pangasius" in low:
+		return t("sp_patin")
+	if "bawal" in low or "pacu" in low:
+		return t("sp_bawal")
+	if "babon" in low or "indukan" in low:
+		return t("sp_ikan_mas_babon")
+	if "ikan_mas" in low or "ikan mas" in low or "carp" in low:
+		return t("sp_ikan_mas")
+	return species_id_or_raw
+
+
+func translate_pond_name(pond_id: String, fallback: String = "") -> String:
+	var key := "pond_name_" + pond_id
+	var translated := t(key)
+	if translated != key:
+		return translated
+	return fallback if not fallback.is_empty() else pond_id
+
+
 func translate_pond_rules_summary(r: Dictionary) -> String:
 	var vname := String(r.get("venue_name", "Galatama Pond"))
 	var max_h: int = int(r.get("max_hooks_per_rig", 1))

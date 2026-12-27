@@ -54,13 +54,19 @@ func _on_local_inventory_synced(_inv: Dictionary, prof: Dictionary) -> void:
 	if _humanoid == null:
 		return
 	var rod_id := String(prof.get("equipped_rod_id", InventoryController.equipped_loadout.get("rod_id", "rod_bamboo_starter")))
+	var reel_id := String(prof.get("equipped_reel_id", InventoryController.equipped_loadout.get("reel_id", "reel_basic_1000")))
+	var line_id := String(prof.get("equipped_line_id", InventoryController.equipped_loadout.get("line_id", "line_mono_8lb")))
 	var skin := String(prof.get("character_skin", "angler_jacket_blue"))
-	var hat := String(prof.get("hat_cosmetic", "cap_galatama"))
 	var starlight_id := String(prof.get("starlight_cosmetic", "starlight_green"))
-	_humanoid.apply_appearance(skin, hat, false)
+	_humanoid.apply_appearance(skin, "", false)
 	_humanoid.apply_rod_tier_visual(rod_id)
-	if _fishing_rig != null and _fishing_rig.has_method("set_starlight_style"):
-		_fishing_rig.set_starlight_style(starlight_id)
+	if _humanoid.has_method("apply_reel_tier_visual"):
+		_humanoid.apply_reel_tier_visual(reel_id)
+	if _fishing_rig != null:
+		if _fishing_rig.has_method("set_starlight_style"):
+			_fishing_rig.set_starlight_style(starlight_id)
+		if _fishing_rig.has_method("set_line_style"):
+			_fishing_rig.set_line_style(line_id)
 
 
 func setup_local(p_name: String, pos: Vector3, yaw_rad: float, snap: Dictionary = {}) -> void:
@@ -83,15 +89,21 @@ func apply_cosmetics_and_bobber_from_snapshot(snap: Dictionary) -> void:
 	var app: Dictionary = snap.get("appearance", {})
 	var eq: Dictionary = snap.get("equipment", {})
 	var skin := String(app.get("character_skin", "angler_jacket_blue"))
-	var hat := String(app.get("hat_cosmetic", "cap_galatama"))
 	var starlight_id := String(app.get("starlight_cosmetic", "starlight_green"))
 	var rod_id := String(eq.get("rod_id", InventoryController.equipped_loadout.get("rod_id", "rod_bamboo_starter")))
+	var reel_id := String(eq.get("reel_id", InventoryController.equipped_loadout.get("reel_id", "reel_basic_1000")))
+	var line_id := String(eq.get("line_id", InventoryController.equipped_loadout.get("line_id", "line_mono_8lb")))
 	if _humanoid != null:
-		_humanoid.apply_appearance(skin, hat, false)
+		_humanoid.apply_appearance(skin, "", false)
 		_humanoid.apply_rod_tier_visual(rod_id)
+		if _humanoid.has_method("apply_reel_tier_visual"):
+			_humanoid.apply_reel_tier_visual(reel_id)
 		_humanoid.set_rod_visible(rod_equipped)
-	if _fishing_rig != null and _fishing_rig.has_method("set_starlight_style"):
-		_fishing_rig.set_starlight_style(starlight_id)
+	if _fishing_rig != null:
+		if _fishing_rig.has_method("set_starlight_style"):
+			_fishing_rig.set_starlight_style(starlight_id)
+		if _fishing_rig.has_method("set_line_style"):
+			_fishing_rig.set_line_style(line_id)
 
 	if bool(snap.get("has_bobber", false)) and _fishing_rig != null:
 		rod_equipped = true

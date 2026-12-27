@@ -42,22 +42,62 @@ static func make_glass_pill(bg: Color = Color(0.06, 0.09, 0.13, 0.84), radius: i
 
 
 # ==============================================================================
-# 1. ANGLER AVATAR PORTRAIT BADGE
+# 1. STYLIZED ANGLER AVATAR EMBLEM (Clean Vector Avatar — No Cropped Photo!)
 # ==============================================================================
-class AvatarBadge extends Panel:
+class AvatarBadge extends Control:
+	var accent_color: Color = Color(0.98, 0.80, 0.24)
+	var bg_top: Color = Color(0.08, 0.22, 0.30)
+	var bg_bot: Color = Color(0.04, 0.10, 0.16)
+
 	func _init() -> void:
-		custom_minimum_size = Vector2(48, 48)
+		custom_minimum_size = Vector2(46, 46)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
-		clip_children = CanvasItem.CLIP_CHILDREN_ONLY
-		var frame := StyleBoxFlat.new()
-		frame.set_corner_radius_all(14)
-		add_theme_stylebox_override("panel", frame)
-		var photo := TextureRect.new()
-		photo.texture = preload("res://assets/angler_portrait.png")
-		photo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		photo.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		add_child(photo)
-		photo.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	func _draw() -> void:
+		var c := size * 0.5
+		var r := minf(size.x, size.y) * 0.47
+		# Outer soft gold glow + dark medallion base
+		draw_circle(c, r + 1.5, Color(accent_color.r, accent_color.g, accent_color.b, 0.28))
+		draw_circle(c, r, bg_bot)
+		# Upper teal sheen arc
+		draw_circle(c + Vector2(0.0, -r * 0.16), r * 0.82, Color(bg_top.r, bg_top.g, bg_top.b, 0.88))
+		# Stylized Angler Shoulders (Jersey silhouette with gold collar trim)
+		var shoulders := PackedVector2Array([
+			c + Vector2(-r * 0.64, r * 0.72),
+			c + Vector2(-r * 0.48, r * 0.32),
+			c + Vector2(-r * 0.18, r * 0.22),
+			c + Vector2(0.0, r * 0.34),
+			c + Vector2(r * 0.18, r * 0.22),
+			c + Vector2(r * 0.48, r * 0.32),
+			c + Vector2(r * 0.64, r * 0.72),
+		])
+		draw_colored_polygon(shoulders, Color(0.14, 0.17, 0.22))
+		# Red/Gold V-neck jersey stripe
+		draw_line(c + Vector2(-r * 0.20, r * 0.24), c + Vector2(0.0, r * 0.44), Color(0.92, 0.26, 0.22), 2.0, true)
+		draw_line(c + Vector2(r * 0.20, r * 0.24), c + Vector2(0.0, r * 0.44), Color(0.92, 0.26, 0.22), 2.0, true)
+		# Stylized Head
+		draw_circle(c + Vector2(0.0, -r * 0.08), r * 0.30, Color(0.86, 0.66, 0.48))
+		# Stylized Fishing Cap (Crown + Brim + Gold emblem)
+		var cap_pts := PackedVector2Array([
+			c + Vector2(-r * 0.33, -r * 0.16),
+			c + Vector2(-r * 0.28, -r * 0.42),
+			c + Vector2(0.0, -r * 0.50),
+			c + Vector2(r * 0.28, -r * 0.42),
+			c + Vector2(r * 0.33, -r * 0.16),
+		])
+		draw_colored_polygon(cap_pts, Color(0.10, 0.14, 0.20))
+		# Cap visor brim
+		draw_line(c + Vector2(-r * 0.26, -r * 0.16), c + Vector2(r * 0.44, -r * 0.13), accent_color, 2.4, true)
+		# Subtle golden crest dot on cap
+		draw_circle(c + Vector2(0.0, -r * 0.30), r * 0.075, accent_color)
+		# Gold metallic double-ring frame
+		draw_arc(c, r - 0.5, 0.0, TAU, 36, accent_color, 2.2, true)
+		draw_arc(c, r - 3.2, 0.0, TAU, 32, Color(1.0, 0.94, 0.72, 0.35), 1.0, true)
+		# Mini golden fish crest badge at bottom-right
+		var bc := c + Vector2(r * 0.62, r * 0.60)
+		draw_circle(bc, r * 0.25, Color(0.06, 0.11, 0.16))
+		draw_arc(bc, r * 0.25, 0.0, TAU, 16, accent_color, 1.4, true)
+		draw_circle(bc, r * 0.10, accent_color)
 
 
 # ==============================================================================
@@ -495,92 +535,75 @@ class FloatingDistanceCapsule extends Control:
 
 
 # ==============================================================================
-# 8. ILLUSTRATED TACKLE & COSMETIC CARD ARTWORK FOR SHOP DRAWER
+# 8. PHOTOREALISTIC TACKLE & COSMETIC CARD ARTWORK FOR SHOP DRAWER
 # ==============================================================================
-class GearArtIcon extends Control:
-	var gear_kind: String = "rod" # rod | reel | line | bait | hat | skin | vip | ticket
+class GearArtIcon extends Panel:
+	const TEX_ROD_BAMBOO := preload("res://assets/icons/shop_rod_bamboo.png")
+	const TEX_ROD_CARBON := preload("res://assets/icons/shop_rod_carbon.png")
+	const TEX_REEL := preload("res://assets/icons/shop_reel.png")
+	const TEX_LINE := preload("res://assets/icons/shop_line.png")
+	const TEX_HOOK_BOBBER := preload("res://assets/icons/shop_hook_bobber.png")
+	const TEX_HAT_PECI := preload("res://assets/icons/shop_hat_peci.png")
+	const TEX_HAT_BUCKET := preload("res://assets/icons/shop_hat_bucket.png")
+	const TEX_SKIN_JERSEY := preload("res://assets/icons/shop_skin_jersey.png")
+	const TEX_VIP_TICKET := preload("res://assets/icons/shop_vip_ticket.png")
+	const TEX_TACKLE_SHEET := preload("res://assets/tackle.png")
+
+	var gear_kind: String = "rod"
 	var accent_col: Color = Color(0.96, 0.76, 0.22)
 
 	func _init(p_kind: String = "rod", p_accent: Color = Color(0.96, 0.76, 0.22), sz: Vector2 = Vector2(58, 58)) -> void:
-		gear_kind = p_kind
+		gear_kind = p_kind.to_lower()
 		accent_col = p_accent
 		custom_minimum_size = sz
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
 
-	func _draw() -> void:
-		var c := size * 0.5
-		var r := minf(size.x, size.y) * 0.44
-		draw_circle(c, r + 2.0, Color(0.05, 0.09, 0.13, 0.82))
-		draw_arc(c, r + 2.0, 0.0, TAU, 28, Color(accent_col.r, accent_col.g, accent_col.b, 0.42), 1.6, true)
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.055, 0.098, 0.141, 0.96)
+		sb.set_corner_radius_all(12)
+		sb.set_border_width_all(1)
+		sb.border_color = Color(accent_col.r, accent_col.g, accent_col.b, 0.55)
+		add_theme_stylebox_override("panel", sb)
 
-		match gear_kind:
-			"rod":
-				var p0 := c + Vector2(-r * 0.68, r * 0.68)
-				var p1 := c + Vector2(r * 0.68, -r * 0.68)
-				draw_line(p0, p0.lerp(p1, 0.34), Color(0.18, 0.20, 0.24), 5.2, true)
-				draw_line(p0.lerp(p1, 0.28), p0.lerp(p1, 0.36), accent_col, 5.4, true)
-				draw_line(p0.lerp(p1, 0.36), p1, Color(0.82, 0.88, 0.96), 2.4, true)
-				for gt in [0.52, 0.72, 0.90]:
-					var gp := p0.lerp(p1, gt) + Vector2(2.5, 2.5)
-					draw_arc(gp, 2.6, 0.0, TAU, 10, accent_col, 1.3, true)
-				draw_arc(p1 + Vector2(3, 6), 5.0, -PI * 0.7, PI * 0.4, 10, Color(0.62, 0.90, 1.0, 0.85), 1.3, true)
-			"reel":
-				var sheet := preload("res://assets/tackle.png")
-				var ext := Vector2.ONE * r * 1.45
-				draw_texture_rect_region(sheet, Rect2(c - ext * 0.5, ext), Rect2(0, 580, 600, 674))
-			"line":
-				draw_circle(c, r * 0.66, Color(0.16, 0.22, 0.28))
-				draw_arc(c, r * 0.54, 0.0, TAU, 24, Color(0.45, 0.88, 1.0), 4.8, true)
-				draw_arc(c, r * 0.42, 0.0, TAU, 20, Color(0.76, 0.96, 1.0), 2.2, true)
-				draw_circle(c, r * 0.24, Color(0.08, 0.11, 0.15))
-				draw_line(c + Vector2(r * 0.45, -r * 0.32), c + Vector2(r * 0.82, -r * 0.65), Color(0.82, 0.97, 1.0), 1.6, true)
-			"bait":
-				var sheet_b := preload("res://assets/tackle.png")
-				var ext_b := Vector2.ONE * r * 1.45
-				draw_texture_rect_region(sheet_b, Rect2(c - ext_b * 0.5, ext_b), Rect2(0, 0, 620, 580))
-			"hook":
-				var eye_pt := c + Vector2(-r * 0.16, -r * 0.56)
-				draw_arc(eye_pt, 3.4, 0.0, TAU, 12, Color(0.88, 0.93, 0.98), 1.8, true)
-				draw_line(eye_pt + Vector2(0, 3.4), c + Vector2(-r * 0.16, r * 0.22), Color(0.88, 0.93, 0.98), 2.6, true)
-				draw_arc(c + Vector2(r * 0.10, r * 0.22), r * 0.26, 0.0, PI, 14, Color(0.88, 0.93, 0.98), 2.6, true)
-				draw_line(c + Vector2(r * 0.36, r * 0.22), c + Vector2(r * 0.32, -r * 0.08), accent_col, 2.4, true)
-			"hat", "cosmetic":
-				draw_arc(c + Vector2(-2, 4), r * 0.52, PI, TAU, 18, accent_col, 9.0, true)
-				draw_colored_polygon(PackedVector2Array([
-					c + Vector2(-r * 0.58, 4),
-					c + Vector2(r * 0.42, 4),
-					c + Vector2(r * 0.82, 9),
-					c + Vector2(-r * 0.54, 9),
-				]), accent_col.darkened(0.22))
-			"skin":
-				var torso := PackedVector2Array([
-					c + Vector2(-r * 0.36, -r * 0.56),
-					c + Vector2(r * 0.36, -r * 0.56),
-					c + Vector2(r * 0.68, -r * 0.22),
-					c + Vector2(r * 0.50, -r * 0.02),
-					c + Vector2(r * 0.38, -r * 0.14),
-					c + Vector2(r * 0.38, r * 0.62),
-					c + Vector2(-r * 0.38, r * 0.62),
-					c + Vector2(-r * 0.38, -r * 0.14),
-					c + Vector2(-r * 0.50, -r * 0.02),
-					c + Vector2(-r * 0.68, -r * 0.22),
-				])
-				draw_colored_polygon(torso, Color(0.14, 0.16, 0.22))
-				draw_line(c + Vector2(-r * 0.34, -r * 0.10), c + Vector2(r * 0.34, r * 0.34), accent_col, 3.2, true)
-			"vip":
-				var crown := PackedVector2Array([
-					c + Vector2(-r * 0.62, r * 0.38),
-					c + Vector2(-r * 0.68, -r * 0.32),
-					c + Vector2(-r * 0.24, r * 0.02),
-					c + Vector2(0, -r * 0.52),
-					c + Vector2(r * 0.24, r * 0.02),
-					c + Vector2(r * 0.68, -r * 0.32),
-					c + Vector2(r * 0.62, r * 0.38),
-				])
-				draw_colored_polygon(crown, Color(0.98, 0.80, 0.20))
-				draw_rect(Rect2(c.x - r * 0.62, c.y + r * 0.42, r * 1.24, r * 0.16), Color(0.86, 0.60, 0.10), true)
-			_:
-				draw_circle(c, r * 0.52, accent_col)
+		var tex: Texture2D = _resolve_texture(gear_kind)
+		var tr := TextureRect.new()
+		tr.texture = tex
+		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tr.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		tr.offset_left = 2
+		tr.offset_top = 2
+		tr.offset_right = -2
+		tr.offset_bottom = -2
+		add_child(tr)
+
+	static func _resolve_texture(k: String) -> Texture2D:
+		if "bambu" in k or "bamboo" in k or "fiber" in k:
+			return TEX_ROD_BAMBOO
+		if "rod" in k or "joran" in k:
+			return TEX_ROD_CARBON
+		if "reel" in k:
+			return TEX_REEL
+		if "line" in k or "senar" in k or "leader" in k or "neklin" in k:
+			return TEX_LINE
+		if "hook" in k or "kail" in k or "starlight" in k or "bobber" in k or "float" in k:
+			return TEX_HOOK_BOBBER
+		if "peci" in k or "kopiah" in k:
+			return TEX_HAT_PECI
+		if "bucket" in k or "hat" in k or "caping" in k or "topi" in k or "cosmetic" in k:
+			return TEX_HAT_BUCKET
+		if "skin" in k or "jersey" in k or "batik" in k or "angler_" in k:
+			return TEX_SKIN_JERSEY
+		if "vip" in k or "ticket" in k or "tiket" in k or "pass" in k:
+			return TEX_VIP_TICKET
+		if "bait" in k or "umpan" in k:
+			var at := AtlasTexture.new()
+			at.atlas = TEX_TACKLE_SHEET
+			at.region = Rect2(0, 0, 620, 580)
+			return at
+		return TEX_ROD_CARBON
 
 
 # ==============================================================================
@@ -639,88 +662,72 @@ class SpoolAndFishDirWidget extends Control:
 
 
 # ==============================================================================
-# 10. ANATOMICAL SPECIES VECTOR ARTWORK FOR FISHDEX & HALL OF FAME
+# 10. PHOTOREALISTIC SPECIES PORTRAIT ARTWORK FOR FISHDEX, REKOR & PANDUAN
 # ==============================================================================
-class FishSilhouetteIcon extends Control:
-	var family: String = "catfish" # catfish | carp | pacu
+class FishSilhouetteIcon extends Panel:
+	const TEX_LELE := preload("res://assets/icons/fish_lele.png")
+	const TEX_IKAN_MAS := preload("res://assets/icons/fish_ikan_mas.png")
+	const TEX_BAWAL := preload("res://assets/icons/fish_bawal.png")
+	const TEX_PATIN := preload("res://assets/icons/fish_patin.png")
+
+	var species_key: String = "lele"
 	var unlocked: bool = true
 	var has_ribbon: bool = false
 
-	func _init(p_family: String = "catfish", p_unlocked: bool = true, p_ribbon: bool = false, sz: Vector2 = Vector2(76, 48)) -> void:
-		family = p_family
+	func _init(p_species: String = "lele", p_unlocked: bool = true, p_ribbon: bool = false, sz: Vector2 = Vector2(92, 58)) -> void:
+		species_key = p_species.to_lower()
 		unlocked = p_unlocked
 		has_ribbon = p_ribbon
 		custom_minimum_size = sz
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
 
-	func _draw() -> void:
-		var c := size * 0.5
-		var w := size.x * 0.42
-		var h := size.y * 0.36
-		draw_rect(Rect2(Vector2.ZERO, size), Color(0.05, 0.09, 0.13, 0.85), true)
-		var body_col := Color(0.16, 0.20, 0.26)
-		var belly_col := Color(0.20, 0.24, 0.30)
-		if unlocked:
-			if family == "carp":
-				body_col = Color(0.88, 0.54, 0.16)
-				belly_col = Color(0.98, 0.84, 0.42)
-			elif family == "pacu":
-				body_col = Color(0.32, 0.36, 0.40)
-				belly_col = Color(0.88, 0.30, 0.22)
-			else:
-				body_col = Color(0.28, 0.32, 0.28)
-				belly_col = Color(0.68, 0.66, 0.58)
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.051, 0.102, 0.149, 1.0)
+		sb.set_corner_radius_all(10)
+		sb.set_border_width_all(1)
+		sb.border_color = Color(0.98, 0.80, 0.28, 0.62) if unlocked else Color(0.45, 0.58, 0.70, 0.25)
+		add_theme_stylebox_override("panel", sb)
 
-		if family == "carp" or family == "pacu":
-			var hh := h * (1.18 if family == "pacu" else 0.92)
-			# Forked tail
-			draw_colored_polygon(PackedVector2Array([
-				c + Vector2(w * 0.52, 0),
-				c + Vector2(w * 0.96, -hh * 0.85),
-				c + Vector2(w * 0.76, 0),
-				c + Vector2(w * 0.96, hh * 0.85),
-			]), body_col.darkened(0.15))
-			# Dorsal hump body
-			draw_colored_polygon(PackedVector2Array([
-				c + Vector2(-w * 0.86, 0),
-				c + Vector2(-w * 0.35, -hh * 0.95),
-				c + Vector2(w * 0.22, -hh * 0.80),
-				c + Vector2(w * 0.62, 0),
-				c + Vector2(w * 0.18, hh * 0.82),
-				c + Vector2(-w * 0.42, hh * 0.76),
-			]), body_col)
-			draw_colored_polygon(PackedVector2Array([
-				c + Vector2(-w * 0.78, hh * 0.08),
-				c + Vector2(w * 0.46, hh * 0.08),
-				c + Vector2(w * 0.18, hh * 0.80),
-				c + Vector2(-w * 0.42, hh * 0.74),
-			]), belly_col)
-		else:
-			# Clarias Lele / Patin: sleek torpedo + paddle tail + ribbon dorsal + barbels!
-			draw_circle(c + Vector2(w * 0.76, 0), h * 0.48, body_col.darkened(0.15))
-			draw_colored_polygon(PackedVector2Array([
-				c + Vector2(-w * 0.32, -h * 0.52),
-				c + Vector2(w * 0.62, -h * 0.62),
-				c + Vector2(w * 0.66, -h * 0.28),
-				c + Vector2(-w * 0.32, -h * 0.28),
-			]), body_col.lightened(0.12))
-			draw_colored_polygon(PackedVector2Array([
-				c + Vector2(-w * 0.88, 0),
-				c + Vector2(-w * 0.54, -h * 0.52),
-				c + Vector2(w * 0.64, -h * 0.34),
-				c + Vector2(w * 0.72, 0),
-				c + Vector2(w * 0.58, h * 0.40),
-				c + Vector2(-w * 0.52, h * 0.52),
-			]), body_col)
-			draw_line(c + Vector2(-w * 0.86, 1), c + Vector2(-w * 1.04, -h * 0.45), body_col.lightened(0.25), 1.6, true)
-			draw_line(c + Vector2(-w * 0.86, 2), c + Vector2(-w * 1.06, h * 0.48), body_col.lightened(0.25), 1.6, true)
+		var tr := TextureRect.new()
+		tr.texture = _resolve_fish_texture(species_key)
+		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tr.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		if not unlocked:
+			tr.modulate = Color(0.14, 0.20, 0.26, 0.90)
+		add_child(tr)
 
-		if unlocked:
-			draw_circle(c + Vector2(-w * 0.62, -h * 0.14), 2.3, Color(0.98, 0.86, 0.28))
-			draw_circle(c + Vector2(-w * 0.62, -h * 0.14), 1.1, Color(0.05, 0.05, 0.06))
-			if has_ribbon:
-				draw_line(c + Vector2(-w * 0.12, -h * 0.72), c + Vector2(-w * 0.02, -h * 1.12), Color(0.95, 0.16, 0.18), 2.8, true)
-				draw_circle(c + Vector2(-w * 0.08, -h * 0.76), 2.2, Color(1.0, 0.84, 0.22))
-		else:
-			var font := ThemeDB.fallback_font
-			draw_string(font, Vector2(0, c.y + 5), "?", HORIZONTAL_ALIGNMENT_CENTER, size.x, 16, Color(0.68, 0.78, 0.88, 0.75))
+		if unlocked and has_ribbon:
+			var rib := Label.new()
+			rib.text = "🎀"
+			rib.add_theme_font_size_override("font_size", 12)
+			rib.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+			rib.offset_left = -22
+			rib.offset_top = 2
+			rib.offset_right = -2
+			rib.offset_bottom = 20
+			rib.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			add_child(rib)
+		elif not unlocked:
+			var ql := Label.new()
+			ql.text = "?"
+			ql.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			ql.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			ql.add_theme_font_size_override("font_size", 20)
+			ql.modulate = Color(0.75, 0.86, 0.96, 0.85)
+			ql.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			ql.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			add_child(ql)
+
+	static func _resolve_fish_texture(k: String) -> Texture2D:
+		if "lele" in k or "catfish" in k:
+			return TEX_LELE
+		if "patin" in k or "jambal" in k or "pangasius" in k:
+			return TEX_PATIN
+		if "bawal" in k or "pacu" in k:
+			return TEX_BAWAL
+		if "ikan_mas" in k or "ikan mas" in k or "carp" in k or "babon" in k:
+			return TEX_IKAN_MAS
+		return TEX_LELE
