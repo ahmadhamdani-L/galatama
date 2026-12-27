@@ -41,7 +41,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.24'
+          go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
 
       - name: Apply SQL migrations 000001..000008
@@ -77,15 +77,20 @@ jobs:
       - name: Verify 3D GLB, 26 Audio WAV & 5-Language Keys
         run: |
           python3 - <<'EOF'
-          import glob, os, sys
+          import glob, json, os, sys
           glbs = glob.glob("client/assets/models/**/*.glb", recursive=True)
           wavs = glob.glob("client/assets/audio/*.wav")
           print(f"Found {len(glbs)} GLB models and {len(wavs)} WAV audio assets")
           assert len(glbs) >= 21, f"Expected >=21 GLB models, got {len(glbs)}"
           assert len(wavs) >= 26, f"Expected >=26 WAV audio files, got {len(wavs)}"
-          with open("client/scripts/ui/LocalizationManager.gd", encoding="utf-8") as f:
-              txt = f.read()
-          for lang in ('"id": {', '"en": {', '"th": {', '"vi": {', '"pt": {'):
-              assert lang in txt, f"Missing language table {lang}"
-          print("CLIENT_INTEGRITY_OK")
+          locales = {}
+          for lang in ("id", "en", "th", "vi", "pt"):
+              lp = f"client/assets/locales/{lang}.json"
+              assert os.path.exists(lp), f"Missing locale file {lp}"
+              locales[lang] = json.load(open(lp, encoding="utf-8"))
+          base_keys = set(locales["id"].keys())
+          assert len(base_keys) >= 450, f"Too few locale keys: {len(base_keys)}"
+          for lang in ("en", "th", "vi", "pt"):
+              assert set(locales[lang].keys()) == base_keys, f"Locale key mismatch in {lang}.json"
+          print(f"CLIENT_INTEGRITY_OK ({len(base_keys)} keys x 5 languages)")
           EOF

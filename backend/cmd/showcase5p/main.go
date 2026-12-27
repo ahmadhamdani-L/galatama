@@ -240,7 +240,7 @@ func runPeer(ctx context.Context, httpBase, wsURL, roomID string, spec peerSpec,
 					} else if ev == "bite_missed" || ev == "line_snapped" || ev == "rod_snapped" || ev == "fish_escaped" || ev == "line_retrieved" {
 						if ev == "rod_snapped" {
 							go func() {
-								_, _ = httpJSON("POST", httpBase+"/api/v1/inventory/repair", token, map[string]any{"equipment_id": "rod_bamboo_starter"})
+								_, _ = httpJSON("POST", httpBase+"/api/v1/shop/repair-equipment", token, map[string]any{"equipment_id": "rod_bamboo_starter"})
 							}()
 						}
 						stateMu.Lock()

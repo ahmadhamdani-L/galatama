@@ -132,12 +132,13 @@ func _ready() -> void:
 
 	_prep_camera = Camera3D.new()
 	_prep_camera.fov = 44.0
-	var optics := CameraAttributesPractical.new()
-	optics.dof_blur_far_enabled = true
-	optics.dof_blur_far_distance = 0.86
-	optics.dof_blur_far_transition = 0.55
-	optics.dof_blur_amount = 0.13
-	_prep_camera.attributes = optics
+	if RenderingServer.get_current_rendering_method() != "gl_compatibility":
+		var optics := CameraAttributesPractical.new()
+		optics.dof_blur_far_enabled = true
+		optics.dof_blur_far_distance = 0.86
+		optics.dof_blur_far_transition = 0.55
+		optics.dof_blur_amount = 0.13
+		_prep_camera.attributes = optics
 	_prep_camera.near = 0.03
 	_prep_camera.position = Vector3(0.0, 0.34, 0.40)
 	add_child(_prep_camera)

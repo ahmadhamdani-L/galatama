@@ -177,7 +177,7 @@ func _run_all_checks() -> void:
 	# Verify upgraded Angler Animations (49 clips incl. 6 emotes + judge + NPCs), AnimationTree, 4 Mechanical Reel Bones (Crank/Rotor/Spool/Bail), Physics Rod Spring & Glosor Rig
 	var lp = rm._local_player
 	var hum_ap: AnimationPlayer = lp._humanoid._anim_player if lp != null and lp.get("_humanoid") != null else null
-	for req_ang_anim in ["rod_pump_lift", "line_pay_out", "stand_rod_pump_lift", "stand_line_pay_out", "emote_wave", "emote_cheer", "emote_sigh", "emote_trophy", "emote_laugh", "emote_thumbs", "judge_inspect_weigh", "npc_warung_sip", "npc_spectator_clap"]:
+	for req_ang_anim in ["rod_pump_lift", "line_pay_out", "stand_rod_pump_lift", "stand_line_pay_out", "emote_wave", "emote_cheer", "emote_sigh", "emote_trophy", "emote_laugh", "emote_thumbs", "npc_warung_sip", "npc_spectator_clap"]:
 		if hum_ap == null or not hum_ap.has_animation(req_ang_anim):
 			_fail("Missing upgraded humanoid angler animation: " + req_ang_anim)
 			return

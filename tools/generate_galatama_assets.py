@@ -157,7 +157,7 @@ def build_angler_humanoid():
 
     jersey = make_mat("Mat_IndonesianJersey", (1, 1, 1), roughness=0.8)
     print_node = jersey.node_tree.nodes.new("ShaderNodeTexImage")
-    print_node.image = bpy.data.images.load(os.path.join(os.path.dirname(__file__), "jersey.png"))
+    print_node.image = bpy.data.images.load(os.path.join(OUT_DIR, "angler_humanoid_jersey.png"))
     jersey.node_tree.links.new(print_node.outputs["Color"], jersey.node_tree.nodes.get("Principled BSDF").inputs["Base Color"])
     mat_ear = make_mat("Mat_Ear", (0.25, 0.084, 0.045), roughness=0.8)
     mat_lip = make_mat("Mat_Lip", (0.46, 0.21, 0.17), roughness=0.46)
@@ -449,7 +449,73 @@ def build_angler_humanoid():
     vg_cpg = caping_obj.vertex_groups.new(name="Head")
     vg_cpg.add(list(range(len(caping_obj.data.vertices))), 1.0, "REPLACE")
 
-    for child_mesh in (body_obj, cap_obj, caping_obj):
+    # Separate Real 3D Cosmetic Headgear: Peci Jawara, Bucket Hat Empang, Polarized Pro Glasses & Blinkable Eyelids!
+    mat_peci = make_mat("Mat_PeciVelvet", (0.025, 0.025, 0.032), roughness=0.88)
+    mat_peci_gold = make_mat("Mat_PeciGoldTrim", (0.90, 0.72, 0.20), roughness=0.28, metallic=0.72)
+    mat_bucket = make_mat("Mat_BucketCanvas", (0.26, 0.34, 0.22), roughness=0.82)
+    mat_glasses_frame = make_mat("Mat_GlassesFrame", (0.06, 0.07, 0.09), roughness=0.26, metallic=0.55)
+    mat_glasses_lens = make_mat("Mat_GlassesLens", (0.06, 0.32, 0.42), roughness=0.08, metallic=0.68, alpha=0.86)
+    all_mats.extend([mat_peci, mat_peci_gold, mat_bucket, mat_glasses_frame, mat_glasses_lens])
+    idx_peci = len(all_mats) - 5
+    idx_peci_g = len(all_mats) - 4
+    idx_bucket = len(all_mats) - 3
+    idx_gframe = len(all_mats) - 2
+    idx_glens = len(all_mats) - 1
+
+    # 1) Authentic Indonesian Black Velvet Peci (Songkok Jawara)
+    bm_peci = bmesh.new()
+    loft(bm_peci, [
+        (1.652, 0, -0.008, 0.090, 0.114),
+        (1.695, 0, -0.008, 0.088, 0.113),
+        (1.748, 0, -0.008, 0.084, 0.109),
+        (1.766, 0, -0.008, 0.078, 0.102),
+    ], idx_peci, 28)
+    loft(bm_peci, [
+        (1.656, 0, -0.008, 0.0915, 0.1155),
+        (1.664, 0, -0.008, 0.0915, 0.1155),
+    ], idx_peci_g, 28)
+    peci_obj = finalize_mesh("HatPeciMesh", bm_peci, all_mats)
+    vg_peci = peci_obj.vertex_groups.new(name="Head")
+    vg_peci.add(list(range(len(peci_obj.data.vertices))), 1.0, "REPLACE")
+
+    # 2) Authentic Wide-Brim Outdoor Bucket Hat Empang
+    bm_bucket = bmesh.new()
+    loft(bm_bucket, [
+        (1.648, 0, -0.008, 0.095, 0.114),
+        (1.695, 0, -0.008, 0.091, 0.109),
+        (1.745, 0, -0.006, 0.080, 0.096),
+        (1.756, 0, -0.006, 0.068, 0.082),
+    ], idx_bucket, 28)
+    loft(bm_bucket, [
+        (1.654, 0, -0.008, 0.094, 0.113),
+        (1.630, 0, -0.010, 0.160, 0.180),
+        (1.624, 0, -0.010, 0.162, 0.182),
+        (1.648, 0, -0.008, 0.093, 0.112),
+    ], idx_bucket, 28)
+    bucket_obj = finalize_mesh("HatBucketMesh", bm_bucket, all_mats)
+    vg_bkt = bucket_obj.vertex_groups.new(name="Head")
+    vg_bkt.add(list(range(len(bucket_obj.data.vertices))), 1.0, "REPLACE")
+
+    # 3) Sleek 3D Polarized Fishing Glasses (Kacamata Pro)
+    bm_gls = bmesh.new()
+    add_part_box(bm_gls, (0.0, -0.120, 1.638), (0.024, 0.006, 0.006), mat_idx=idx_gframe)
+    for sx in (-1.0, 1.0):
+        add_part_box(bm_gls, (sx * 0.036, -0.119, 1.636), (0.044, 0.008, 0.026), mat_idx=idx_gframe)
+        add_part_box(bm_gls, (sx * 0.036, -0.122, 1.636), (0.038, 0.004, 0.020), mat_idx=idx_glens)
+        add_part_Limb(bm_gls, (sx * 0.058, -0.116, 1.639), (sx * 0.086, -0.010, 1.626), 0.0035, 0.0030, segments=6, mat_idx=idx_gframe)
+    glasses_obj = finalize_mesh("AccessoryGlassesMesh", bm_gls, all_mats)
+    vg_gls = glasses_obj.vertex_groups.new(name="Head")
+    vg_gls.add(list(range(len(glasses_obj.data.vertices))), 1.0, "REPLACE")
+
+    # 4) Blinkable 3D Eyelid Shutters (toggled briefly every 3-5s by HumanoidAnglerVisual for real eye blinks!)
+    bm_lid = bmesh.new()
+    for sx in (-1.0, 1.0):
+        add_part_sphere(bm_lid, (sx * 0.032, -0.105, 1.635), (0.0165, 0.0082, 0.0086), segments=12, ring_count=8, mat_idx=0)
+    eyelid_obj = finalize_mesh("EyelidBlinkMesh", bm_lid, all_mats)
+    vg_lid = eyelid_obj.vertex_groups.new(name="Head")
+    vg_lid.add(list(range(len(eyelid_obj.data.vertices))), 1.0, "REPLACE")
+
+    for child_mesh in (body_obj, cap_obj, caping_obj, peci_obj, bucket_obj, glasses_obj, eyelid_obj):
         child_mesh.parent = arm_obj
         mod = child_mesh.modifiers.new(name="Armature", type="ARMATURE")
         mod.object = arm_obj
@@ -953,32 +1019,6 @@ def _author_humanoid_animations(arm_obj):
     _key_pose(arm_obj, 10, th2)
     _key_pose(arm_obj, 20, th1)
     _push_action_to_nla(arm_obj, "emote_thumbs", 20)
-
-    # 24. judge_inspect_weigh (Natural relaxed Panitia Official standing beside scale: left hand holds clipboard at waist, right hand gestures calmly toward fish & nods)
-    _new_action(arm_obj, "judge_inspect_weigh")
-    jg1 = {
-        "Spine": (2, 0, -4), "Chest": (2, 0, -3), "Head": (4, 0, 6),
-        "UpperArm.R": (16, 0, 10), "ForeArm.R": (34, -4, 12), "Hand.R": (-6, 0, -8),
-        "UpperArm.L": (18, 0, -14), "ForeArm.L": (64, 10, -18), "Hand.L": (-10, 0, 14),
-        "UpperLeg.R": (3, 0, -4), "UpperLeg.L": (-2, 0, 4),
-    }
-    jg2 = {
-        "Spine": (4, 0, -6), "Chest": (4, 0, -4), "Head": (8, 0, 10),
-        "UpperArm.R": (26, 0, 14), "ForeArm.R": (44, -6, 14), "Hand.R": (-4, 0, -6),
-        "UpperArm.L": (20, 0, -16), "ForeArm.L": (68, 12, -20), "Hand.L": (-12, 0, 16),
-        "UpperLeg.R": (3, 0, -4), "UpperLeg.L": (-2, 0, 4),
-    }
-    jg3 = {
-        "Spine": (1, 0, -2), "Chest": (1, 0, -2), "Head": (-2, 0, 4),
-        "UpperArm.R": (12, 0, 8), "ForeArm.R": (26, -2, 8), "Hand.R": (-4, 0, -6),
-        "UpperArm.L": (16, 0, -14), "ForeArm.L": (60, 10, -16), "Hand.L": (-10, 0, 14),
-        "UpperLeg.R": (3, 0, -4), "UpperLeg.L": (-2, 0, 4),
-    }
-    _key_pose(arm_obj, 1, jg1)
-    _key_pose(arm_obj, 16, jg2)
-    _key_pose(arm_obj, 30, jg3)
-    _key_pose(arm_obj, 44, jg1)
-    _push_action_to_nla(arm_obj, "judge_inspect_weigh", 44)
 
     # 25-26. Living Venue NPC Clips (Warung Kopi sipping & Spectator clapping on Babon catch)
     _new_action(arm_obj, "npc_warung_sip")
@@ -2407,13 +2447,16 @@ def build_bait_prep_and_venue_extras():
                 nail_plates.append((tip_f + Vector((-sgn * 0.001, 0.0038, r_base * 0.46)), (0.0042, 0.0050, 0.0013)))
 
         hand = finalize_mesh(hname, bm_h, [m_skin, m_nail, m_cuff, m_cuff_red])
-        # 1) Fuse ONLY the organic skin into one seamless smooth mesh
+        # 1) Fuse ONLY the organic skin into one seamless smooth mobile-optimized mesh (4mm voxel + clean decimate!)
         bpy.context.view_layer.objects.active = hand
         remesh = hand.modifiers.new("SkinContinuity", "REMESH")
         remesh.mode = "VOXEL"
-        remesh.voxel_size = 0.0016
+        remesh.voxel_size = 0.0040
         remesh.use_smooth_shade = True
         bpy.ops.object.modifier_apply(modifier=remesh.name)
+        dec = hand.modifiers.new("MobileDecimate", "DECIMATE")
+        dec.ratio = 0.36
+        bpy.ops.object.modifier_apply(modifier=dec.name)
 
         # 2) Append smooth curved anatomical fingernail domes & tailored jersey sleeve cuff AFTER remesh (crisp clean borders!)
         bm_extra = bmesh.new()

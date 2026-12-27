@@ -486,7 +486,7 @@ func (s *PostgresStore) RecordLandedCatch(ctx context.Context, attempt FishingAt
 func upsertPgAchievement(ctx context.Context, tx pgx.Tx, userID, code string, progress, target int64) error {
 	_, err := tx.Exec(ctx, `
 		INSERT INTO achievements (user_id, achievement_code, progress_value, target_value, unlocked_at)
-		VALUES ($1, $2, $3, $4, CASE WHEN $3 >= $4 THEN NOW() ELSE NULL END)
+		VALUES ($1, $2, $3::int, $4::int, CASE WHEN $3::int >= $4::int THEN NOW() ELSE NULL END)
 		ON CONFLICT (user_id, achievement_code) DO UPDATE SET
 			progress_value = GREATEST(achievements.progress_value, EXCLUDED.progress_value),
 			unlocked_at = COALESCE(achievements.unlocked_at, CASE WHEN GREATEST(achievements.progress_value, EXCLUDED.progress_value) >= achievements.target_value THEN NOW() ELSE NULL END)

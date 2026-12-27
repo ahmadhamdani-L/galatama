@@ -10,7 +10,7 @@ signal protocol_error(code: String, message: String, req_id: String)
 signal latency_updated(rtt_ms: int)
 
 const PROTOCOL_VERSION: int = 1
-const CLIENT_VERSION: String = "0.1.0"
+const CLIENT_VERSION: String = "0.5.0"
 const PING_INTERVAL_SEC: float = 3.0
 const MAX_RECONNECT_DELAY_SEC: float = 12.0
 

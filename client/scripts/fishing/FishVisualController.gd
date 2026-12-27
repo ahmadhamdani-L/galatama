@@ -283,22 +283,23 @@ static func _make_jackpot_ribbon_tag() -> Node3D:
 	gold_mat.roughness = 0.25
 
 	var knot := MeshInstance3D.new()
-	var ks := SphereMesh.new()
-	ks.radius = 0.016
-	ks.height = 0.032
+	var ks := CylinderMesh.new()
+	ks.top_radius = 0.012
+	ks.bottom_radius = 0.014
+	ks.height = 0.022
 	ks.material = gold_mat
 	knot.mesh = ks
 	tag_root.add_child(knot)
 
 	for side in [-1.0, 1.0]:
-		var tail := MeshInstance3D.new()
-		var tb := BoxMesh.new()
-		tb.size = Vector3(0.014, 0.095, 0.026)
-		tb.material = red_mat
-		tail.mesh = tb
-		tail.position = Vector3(side * 0.024, 0.042, -0.025)
-		tail.rotation_degrees = Vector3(-24.0, 0.0, side * -32.0)
-		tag_root.add_child(tail)
+		var streamer := MeshInstance3D.new()
+		var pm := PrismMesh.new()
+		pm.size = Vector3(0.024, 0.125, 0.005)
+		pm.material = red_mat
+		streamer.mesh = pm
+		streamer.position = Vector3(side * 0.028, 0.056, -0.028)
+		streamer.rotation_degrees = Vector3(-28.0, side * 14.0, side * -34.0)
+		tag_root.add_child(streamer)
 	tag_root.visible = false
 	return tag_root
 
@@ -309,7 +310,7 @@ func update_active_fight_fish(world_pos: Vector3, angler_pos: Vector3, size_tier
 		return
 	_fight_active = true
 	_fight_foul = (hook_location != "" and hook_location != "mouth")
-	_fight_fish_root.visible = distance_m < 17.5
+	_fight_fish_root.visible = distance_m < 24.5
 
 	var skey := resolve_species_key(fish_family)
 	for k in _fight_fish_models.keys():

@@ -13,7 +13,7 @@ config_version=5
 config/name="Galatama Indonesia Online"
 config/icon="res://assets/models/angler_humanoid_jersey.png"
 config/description="True Authoritative Realtime Multiplayer Fishing Game (Godot 4 + Go + WebSocket)"
-config/version="0.1.0"
+config/version="0.5.0"
 run/main_scene="res://scenes/main/Main.tscn"
 config/features=PackedStringArray("4.3", "Mobile")
 

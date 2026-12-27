@@ -76,6 +76,10 @@ var _anim_player: AnimationPlayer
 var _body_mesh: MeshInstance3D
 var _cap_mesh: Node3D
 var _caping_mesh: Node3D
+var _peci_mesh: Node3D
+var _bucket_mesh: Node3D
+var _glasses_mesh: Node3D
+var _eyelid_mesh: Node3D
 
 var _rod_grip_attach: BoneAttachment3D
 var _rod_instance: Node3D
@@ -101,9 +105,21 @@ func _ready() -> void:
 	_body_mesh = _humanoid_root.get_node_or_null("AnglerRig/Skeleton3D/AnglerBodyMesh") as MeshInstance3D
 	_cap_mesh = _humanoid_root.get_node_or_null("AnglerRig/Skeleton3D/HatCapMesh") as Node3D
 	_caping_mesh = _humanoid_root.get_node_or_null("AnglerRig/Skeleton3D/HatCapingMesh") as Node3D
+	_peci_mesh = _humanoid_root.get_node_or_null("AnglerRig/Skeleton3D/HatPeciMesh") as Node3D
+	_bucket_mesh = _humanoid_root.get_node_or_null("AnglerRig/Skeleton3D/HatBucketMesh") as Node3D
+	_glasses_mesh = _humanoid_root.get_node_or_null("AnglerRig/Skeleton3D/AccessoryGlassesMesh") as Node3D
+	_eyelid_mesh = _humanoid_root.get_node_or_null("AnglerRig/Skeleton3D/EyelidBlinkMesh") as Node3D
+	if _peci_mesh != null:
+		_peci_mesh.visible = false
+	if _bucket_mesh != null:
+		_bucket_mesh.visible = false
+	if _glasses_mesh != null:
+		_glasses_mesh.visible = false
+	if _eyelid_mesh != null:
+		_eyelid_mesh.visible = false
 
-	for part in [_body_mesh,_cap_mesh]:
-		if part is MeshInstance3D:
+	for part in [_body_mesh, _cap_mesh, _eyelid_mesh]:
+		if part is MeshInstance3D and part.mesh != null:
 			for index in part.mesh.get_surface_count():
 				var base = part.mesh.surface_get_material(index)
 				if base is StandardMaterial3D and base.resource_name in ["Mat_Skin","Mat_Hair","Mat_Cap"]:
@@ -348,16 +364,26 @@ func apply_appearance(skin_id: String, hat_id: String, is_remote: bool = false, 
 					cmi.set_surface_override_material(s, mc)
 
 	var use_caping := (hat_id == "caping_sunda") or (is_remote and not variant_key.is_empty() and (hash_v % 7 == 3))
+	var use_peci := (hat_id == "peci_jawara")
+	var use_bucket := (hat_id == "bucket_empang")
+	var use_glasses := (hat_id == "kacamata_pro")
 	if _caping_mesh != null:
 		_caping_mesh.visible = use_caping
+	if _peci_mesh != null:
+		_peci_mesh.visible = use_peci
+	if _bucket_mesh != null:
+		_bucket_mesh.visible = use_bucket
+	if _glasses_mesh != null:
+		_glasses_mesh.visible = use_glasses
 	if _cap_mesh != null:
-		_cap_mesh.visible = not use_caping
-		if hat_id == "peci_jawara":
-			_cap_mesh.scale = Vector3(0.96, 1.18, 0.88)
-		elif hat_id == "bucket_empang":
-			_cap_mesh.scale = Vector3(1.16, 0.96, 1.16)
-		else:
-			_cap_mesh.scale = Vector3.ONE
+		_cap_mesh.visible = (not use_caping and not use_peci and not use_bucket)
+		_cap_mesh.scale = Vector3.ONE
+	if _eyelid_mesh is MeshInstance3D and (_eyelid_mesh as MeshInstance3D).mesh != null:
+		var lid_sh := ShaderMaterial.new()
+		lid_sh.shader = preload("res://shaders/angler_surface.gdshader")
+		lid_sh.set_shader_parameter("pigment", skin_col)
+		lid_sh.set_shader_parameter("surface_kind", 0)
+		(_eyelid_mesh as MeshInstance3D).set_surface_override_material(0, lid_sh)
 
 
 func set_rod_visible(vis: bool) -> void:
@@ -543,18 +569,17 @@ func _process(delta: float) -> void:
 				_anim_tree.active = false
 		_anim_tree.set("parameters/UpperBlend/blend_amount", _upper_emote_blend)
 
-	# Natural periodic human eye-blink / subtle head micro-life (#9)
+	# Real 3D Eyelid Blink shutter every 2.8-5.4 seconds (replaces head-nod stub!)
 	_blink_timer -= delta
 	if _blink_timer <= 0.0:
-		_blink_timer = randf_range(2.6, 5.4)
-		_blink_dur = 0.14
+		_blink_timer = randf_range(2.8, 5.4)
+		_blink_dur = 0.13
 	if _blink_dur > 0.0:
 		_blink_dur = maxf(0.0, _blink_dur - delta)
-		if _skeleton != null:
-			var h_idx := _skeleton.find_bone("Head")
-			if h_idx >= 0 and _current_anim in ["idle_standing", "sitting_lapak", "waiting_bite", "bobber_observation"]:
-				var blink_nod := sin((_blink_dur / 0.14) * PI) * 0.018
-				_skeleton.set_bone_pose_rotation(h_idx, _skeleton.get_bone_pose_rotation(h_idx) * Quaternion(Vector3.RIGHT, blink_nod))
+		if _eyelid_mesh != null:
+			_eyelid_mesh.visible = (_blink_dur > 0.02)
+	elif _eyelid_mesh != null and _eyelid_mesh.visible:
+		_eyelid_mesh.visible = false
 
 	if _rod_skeleton != null and crank_bone >= 0:
 		var is_reeling_anim := _current_anim in ["reeling", "retrieve_line"]

@@ -15,7 +15,11 @@ var fishing_ctrl: Node = null
 
 var _drawer_tween: Tween
 var _active_tab: int = 0
-var _lb_submode: String = "standings" # standings | hall_of_fame | fishdex
+var _lb_submode: String = "standings"
+var _inspect_popup: PanelContainer
+var _inspect_title_lbl: Label
+var _inspect_body_lbl: Label
+var _cached_achievements: Array = [] # standings | hall_of_fame | fishdex
 var _lb_sub_buttons: Dictionary = {}
 var _shop_filter: String = "all" # all | rod_reel | line_bait | ingredients
 
@@ -161,6 +165,7 @@ func _select_tab(idx: int) -> void:
 		_rebuild_quests_tab()
 		InventoryController.fetch_retention_status()
 		InventoryController.fetch_season_pass()
+		_fetch_my_achievements_async()
 	elif idx == 5:
 		_rebuild_guide_tab()
 
@@ -755,6 +760,101 @@ func _render_standings_and_categories(mode: String, entries: Array, cats: Dictio
 		pts_l.modulate = Color(0.55, 0.94, 0.72)
 		pts_l.text = LocalizationManager.t("lb_pts_fmt", [int(e.get("tournament_points", 0))]) if LocalizationManager != null else ("%d Poin" % int(e.get("tournament_points", 0)))
 		score_v.add_child(pts_l)
+
+		var target_uid := String(e.get("player_id", ""))
+		if not target_uid.is_empty() and target_uid != "offline_local":
+			var insp_btn := Button.new()
+			insp_btn.custom_minimum_size = Vector2(62, 30)
+			insp_btn.add_theme_font_size_override("font_size", 11)
+			insp_btn.text = LocalizationManager.t("inspect_btn") if LocalizationManager != null else "Profil"
+			insp_btn.pressed.connect(func():
+				AudioManager.play_ui_tap()
+				_inspect_player_profile(target_uid, String(e.get("display_name", "Angler")))
+			)
+			row.add_child(insp_btn)
+
+
+func _inspect_player_profile(target_uid: String, fallback_name: String) -> void:
+	if _inspect_popup == null:
+		_inspect_popup = PanelContainer.new()
+		_inspect_popup.top_level = true
+		_inspect_popup.z_index = 200
+		_inspect_popup.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.05, 0.10, 0.16, 0.98), 16, Color(0.98, 0.80, 0.24, 0.90), 2))
+		_inspect_popup.set_anchors_preset(Control.PRESET_CENTER)
+		_inspect_popup.offset_left = -230
+		_inspect_popup.offset_top = -95
+		_inspect_popup.offset_right = 230
+		_inspect_popup.offset_bottom = 95
+		add_child(_inspect_popup)
+		var iv := VBoxContainer.new()
+		iv.add_theme_constant_override("separation", 10)
+		_inspect_popup.add_child(iv)
+		var ih := HBoxContainer.new()
+		iv.add_child(ih)
+		_inspect_title_lbl = Label.new()
+		_inspect_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_inspect_title_lbl.add_theme_font_size_override("font_size", 15)
+		_inspect_title_lbl.modulate = Color(1.0, 0.88, 0.42)
+		ih.add_child(_inspect_title_lbl)
+		var ic := Button.new()
+		ic.text = "✕"
+		ic.pressed.connect(func(): _inspect_popup.visible = false)
+		ih.add_child(ic)
+		_inspect_body_lbl = Label.new()
+		_inspect_body_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_inspect_body_lbl.add_theme_font_size_override("font_size", 13)
+		_inspect_body_lbl.modulate = Color(0.92, 0.96, 1.0)
+		iv.add_child(_inspect_body_lbl)
+
+	_inspect_title_lbl.text = "%s · %s" % [LocalizationManager.t("inspect_title") if LocalizationManager != null else "PROFIL PEMANCING", fallback_name]
+	_inspect_body_lbl.text = LocalizationManager.t("inspect_loading") if LocalizationManager != null else "Memuat profil dari server..."
+	_inspect_popup.visible = true
+
+	var req := HTTPRequest.new()
+	add_child(req)
+	req.request_completed.connect(func(_r: int, code: int, _h: PackedStringArray, body: PackedByteArray):
+		req.queue_free()
+		if code != 200 or not is_instance_valid(_inspect_body_lbl):
+			return
+		var parsed = JSON.parse_string(body.get_string_from_utf8())
+		if typeof(parsed) != TYPE_DICTIONARY:
+			return
+		var d: Dictionary = parsed
+		var prof: Dictionary = d.get("profile", {}) if typeof(d.get("profile")) == TYPE_DICTIONARY else {}
+		var is_on: bool = bool(d.get("online", false))
+		var lvl: int = int(prof.get("level", 1))
+		var tot_c: int = int(prof.get("total_catches", 0))
+		var best_kg: float = float(prof.get("heaviest_catch_kg", 0.0))
+		var best_s := LocalizationManager.format_weight_kg(best_kg, false) if LocalizationManager != null else ("%.2f kg" % best_kg).replace(".", ",")
+		var achs: Array = d.get("achievements", []) if typeof(d.get("achievements")) == TYPE_ARRAY else []
+		var unlocked_cnt: int = 0
+		for a in achs:
+			if typeof(a) == TYPE_DICTIONARY and bool(a.get("unlocked", false)):
+				unlocked_cnt += 1
+		var stats_line := LocalizationManager.t("inspect_stats_fmt", [lvl, tot_c, best_s]) if LocalizationManager != null else ("Level %d · Total: %d · Rekor: %s" % [lvl, tot_c, best_s])
+		var online_tag := "🟢 Online" if is_on else "⚪ Offline"
+		_inspect_body_lbl.text = "%s\n%s\n🏅 Achievements: %d / 3" % [online_tag, stats_line, unlocked_cnt]
+	)
+	var url := NetworkManager.http_base_url + "/api/v1/players/" + target_uid.uri_encode()
+	req.request(url)
+
+
+func _fetch_my_achievements_async() -> void:
+	if AuthenticationManager.player_id.is_empty():
+		return
+	var req := HTTPRequest.new()
+	add_child(req)
+	req.request_completed.connect(func(_r: int, code: int, _h: PackedStringArray, body: PackedByteArray):
+		req.queue_free()
+		if code != 200:
+			return
+		var parsed = JSON.parse_string(body.get_string_from_utf8())
+		if typeof(parsed) == TYPE_DICTIONARY and typeof(parsed.get("achievements")) == TYPE_ARRAY:
+			_cached_achievements = parsed["achievements"]
+			if visible and _active_tab == 4:
+				_rebuild_quests_tab()
+	)
+	req.request(NetworkManager.http_base_url + "/api/v1/players/" + AuthenticationManager.player_id.uri_encode())
 
 
 func _add_category_podium_card(parent: GridContainer, title_str: String, winner: Dictionary, is_total: bool, accent: Color) -> void:
@@ -2042,6 +2142,52 @@ func _rebuild_quests_tab() -> void:
 			InventoryController.claim_season_pass_tier(t_num, "vip")
 		)
 		v_row.add_child(vb)
+
+	# 4. Angler Achievements Section (wired directly to backend achievements table via GET /api/v1/players/{id}!)
+	var ach_hdr := Label.new()
+	ach_hdr.add_theme_font_size_override("font_size", 14)
+	ach_hdr.modulate = Color(0.42, 0.96, 0.76)
+	ach_hdr.text = LocalizationManager.t("ach_section_hdr") if LocalizationManager != null else "🏅 PENCAPAIAN PEMANCING (ACHIEVEMENTS)"
+	_quests_box.add_child(ach_hdr)
+
+	var ach_map: Dictionary = {}
+	for a_raw in _cached_achievements:
+		if typeof(a_raw) == TYPE_DICTIONARY:
+			ach_map[String(a_raw.get("achievement_code", ""))] = a_raw
+	var ach_specs := [
+		["first_catch", "ach_first_catch", 1],
+		["master_10_catches", "ach_master_10_catches", 10],
+		["babon_hunter_5kg", "ach_babon_hunter_5kg", 1],
+	]
+	for sp_a in ach_specs:
+		var code_a := String(sp_a[0])
+		var lkey := String(sp_a[1])
+		var def_tgt := int(sp_a[2])
+		var rec: Dictionary = ach_map.get(code_a, {})
+		var cur_v: int = int(rec.get("progress_value", 0))
+		var tgt_v: int = maxi(1, int(rec.get("target_value", def_tgt)))
+		var is_unl: bool = bool(rec.get("unlocked", cur_v >= tgt_v))
+		var acard := PanelContainer.new()
+		acard.add_theme_stylebox_override("panel", Widgets.make_glass_pill(
+			Color(0.08, 0.22, 0.18, 0.92) if is_unl else Color(0.06, 0.10, 0.14, 0.88),
+			12,
+			Color(0.32, 0.96, 0.62, 0.75) if is_unl else Color(0.50, 0.68, 0.80, 0.25),
+			1
+		))
+		_quests_box.add_child(acard)
+		var arow := HBoxContainer.new()
+		arow.add_theme_constant_override("separation", 10)
+		acard.add_child(arow)
+		var albl := Label.new()
+		albl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		albl.add_theme_font_size_override("font_size", 12)
+		albl.text = LocalizationManager.t(lkey) if LocalizationManager != null else code_a
+		arow.add_child(albl)
+		var ast := Label.new()
+		ast.add_theme_font_size_override("font_size", 12)
+		ast.modulate = Color(0.40, 1.0, 0.68) if is_unl else Color(0.86, 0.88, 0.92)
+		ast.text = (LocalizationManager.t("ach_unlocked") if LocalizationManager != null else "✓ TERBUKA") if is_unl else ("%d / %d" % [mini(cur_v, tgt_v), tgt_v])
+		arow.add_child(ast)
 
 
 func _rebuild_guide_tab() -> void:

@@ -114,6 +114,35 @@ func runPersistenceAndGlobalRankSuite(t *testing.T, store database.Store, coord 
 		t.Fatalf("expected watched_toward_next=1 persisted after restart, got %+v", adStOut.AdTicketStatus)
 	}
 
+	// Record a real 14.2 kg trophy catch so this player ranks deterministically in Top 50 even on a populated Postgres DB,
+	// and also verifies Achievements + Public Player Profile inspection across server restarts.
+	encID := "enc_persist_" + uid
+	_, _, _, _, err = store.RecordLandedCatch(context.Background(), database.FishingAttempt{
+		EncounterID:     encID,
+		UserID:          uid,
+		PondID:          "pond_jakarta_lele",
+		StationNumber:   14,
+		RodID:           "rod_bambu_basic",
+		Outcome:         "landed",
+		SpeciesID:       "lele_master",
+		WeightKg:        14.20,
+		FightDurationMs: 12400,
+	}, database.CatchRecord{
+		EncounterID: encID,
+		UserID:      uid,
+		PondID:      "pond_jakarta_lele",
+		SpeciesID:   "lele_master",
+		Rarity:      "rare",
+		WeightKg:    14.20,
+		LengthCm:    88.0,
+		IsTrophy:    true,
+		GoldAwarded: 560,
+		XPAwarded:   120,
+	}, "idemp_catch_"+uid)
+	if err != nil {
+		t.Fatalf("RecordLandedCatch failed: %v", err)
+	}
+
 	// Verify GET /api/v1/leaderboard/global returns our renamed player & valid RankTier
 	lbResp, err := http.Get(ts2.URL + "/api/v1/leaderboard/global")
 	if err != nil || lbResp.StatusCode != http.StatusOK {

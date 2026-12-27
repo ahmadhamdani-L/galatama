@@ -35,6 +35,9 @@ var _lobby_bag_btn: Button
 var _lobby_rec_btn: Button
 var _lobby_quest_btn: Button
 var _lobby_guide_btn: Button
+var _lobby_sched_btn: Button
+var _sched_modal: PanelContainer
+var _sched_body_lbl: Label
 var _hud_chat_badge_pill: PanelContainer
 var _hud_chat_badge_lbl: Label
 var _unread_chat_count: int = 0
@@ -288,6 +291,8 @@ func _open_racik_umpan_scene() -> void:
 	_ingame_hud_root.visible = false
 	_fishing_panel.visible = false
 	_trophy_banner.hide()
+	if _lapak_rec_card != null:
+		_lapak_rec_card.visible = false
 	_racik_overlay.open_racik_mode(_fishing_ctrl_ref)
 
 
@@ -1583,9 +1588,9 @@ func _build_venue_browser() -> void:
 	lt_row.add_child(_lobby_tix_lbl)
 
 	var lob_bag_btn := Button.new()
-	lob_bag_btn.text = "Tas & Toko Alat"
-	lob_bag_btn.custom_minimum_size = Vector2(128, 34)
-	lob_bag_btn.add_theme_font_size_override("font_size", 12)
+	lob_bag_btn.text = "Tas & Toko"
+	lob_bag_btn.custom_minimum_size = Vector2(96, 34)
+	lob_bag_btn.add_theme_font_size_override("font_size", 11)
 	Art.primary(lob_bag_btn)
 	lob_bag_btn.pressed.connect(func():
 		AudioManager.play_ui_tap()
@@ -1595,9 +1600,9 @@ func _build_venue_browser() -> void:
 	_lobby_bag_btn = lob_bag_btn
 
 	var lob_rec_btn := Button.new()
-	lob_rec_btn.text = "Rekor & Fishdex"
-	lob_rec_btn.custom_minimum_size = Vector2(124, 34)
-	lob_rec_btn.add_theme_font_size_override("font_size", 12)
+	lob_rec_btn.text = "Rekor"
+	lob_rec_btn.custom_minimum_size = Vector2(84, 34)
+	lob_rec_btn.add_theme_font_size_override("font_size", 11)
 	lob_rec_btn.pressed.connect(func():
 		AudioManager.play_ui_tap()
 		_drawer_modal._lb_submode = "hall_of_fame"
@@ -1608,8 +1613,8 @@ func _build_venue_browser() -> void:
 
 	var lob_quest_btn := Button.new()
 	lob_quest_btn.text = "Misi"
-	lob_quest_btn.custom_minimum_size = Vector2(74, 34)
-	lob_quest_btn.add_theme_font_size_override("font_size", 12)
+	lob_quest_btn.custom_minimum_size = Vector2(58, 34)
+	lob_quest_btn.add_theme_font_size_override("font_size", 11)
 	lob_quest_btn.pressed.connect(func():
 		AudioManager.play_ui_tap()
 		_drawer_modal.open_tab(4)
@@ -1619,8 +1624,8 @@ func _build_venue_browser() -> void:
 
 	var lob_guide_btn := Button.new()
 	lob_guide_btn.text = "Panduan"
-	lob_guide_btn.custom_minimum_size = Vector2(82, 34)
-	lob_guide_btn.add_theme_font_size_override("font_size", 12)
+	lob_guide_btn.custom_minimum_size = Vector2(68, 34)
+	lob_guide_btn.add_theme_font_size_override("font_size", 11)
 	lob_guide_btn.pressed.connect(func():
 		AudioManager.play_ui_tap()
 		_drawer_modal.open_tab(5)
@@ -1628,10 +1633,21 @@ func _build_venue_browser() -> void:
 	lt_row.add_child(lob_guide_btn)
 	_lobby_guide_btn = lob_guide_btn
 
+	var lob_sched_btn := Button.new()
+	lob_sched_btn.text = LocalizationManager.t("lobby_sched_btn") if LocalizationManager != null else "📅 Jadwal"
+	lob_sched_btn.custom_minimum_size = Vector2(78, 34)
+	lob_sched_btn.add_theme_font_size_override("font_size", 11)
+	lob_sched_btn.pressed.connect(func():
+		AudioManager.play_ui_tap()
+		_open_tournament_schedule_modal()
+	)
+	lt_row.add_child(lob_sched_btn)
+	_lobby_sched_btn = lob_sched_btn
+
 	_lang_btn_lobby = Button.new()
-	_lang_btn_lobby.custom_minimum_size = Vector2(96, 34)
-	_lang_btn_lobby.add_theme_font_size_override("font_size", 12)
-	_lang_btn_lobby.text = LocalizationManager.get_current_badge() if LocalizationManager != null else "ID"
+	_lang_btn_lobby.custom_minimum_size = Vector2(56, 34)
+	_lang_btn_lobby.add_theme_font_size_override("font_size", 11)
+	_lang_btn_lobby.text = LocalizationManager.current_lang.to_upper() if LocalizationManager != null else "ID"
 	_lang_btn_lobby.pressed.connect(func():
 		AudioManager.play_ui_tap()
 		if LocalizationManager != null:
@@ -1905,7 +1921,7 @@ func _apply_localized_ui_texts() -> void:
 	if _lang_btn_auth != null:
 		_lang_btn_auth.text = badge
 	if _lang_btn_lobby != null:
-		_lang_btn_lobby.text = badge
+		_lang_btn_lobby.text = "🌐 " + LocalizationManager.current_lang.to_upper()
 	if _settings_lang_btn != null:
 		_settings_lang_btn.text = LocalizationManager.t("settings_lang") + ": " + badge
 	if _auth_subtitle_lbl != null:
@@ -1928,6 +1944,8 @@ func _apply_localized_ui_texts() -> void:
 		_lobby_quest_btn.text = LocalizationManager.t("lobby_quest_btn")
 	if _lobby_guide_btn != null:
 		_lobby_guide_btn.text = LocalizationManager.t("lobby_guide_btn")
+	if _lobby_sched_btn != null:
+		_lobby_sched_btn.text = LocalizationManager.t("lobby_sched_btn")
 	if _lobby_enter_btn != null:
 		_lobby_enter_btn.text = LocalizationManager.t("lobby_enter_btn")
 	if _lobby_draw_btn != null:
@@ -2197,6 +2215,8 @@ func _on_room_joined(_info: Dictionary) -> void:
 	_auth_panel.visible = false
 	_lobby_panel.visible = false
 	_drawer_modal.visible = false
+	if _sched_modal != null:
+		_sched_modal.visible = false
 	_ingame_hud_root.visible = true
 	AudioManager.set_lobby_bgm_active(false)
 	AudioManager.set_pond_ambience_active(true)
@@ -2520,6 +2540,76 @@ func _refresh_lapak_recommendation() -> void:
 	_lapak_rec_sit_btn.text = LocalizationManager.t("lapak_sit_rec_btn", [_lapak_rec_target_id]) if LocalizationManager != null else ("⭐ Duduk Lapak #%d" % _lapak_rec_target_id)
 	_lapak_rec_map_btn.text = LocalizationManager.t("lapak_map_btn") if LocalizationManager != null else "🗺 Pilih Lapak"
 	_lapak_rec_card.visible = true
+
+
+func _open_tournament_schedule_modal() -> void:
+	if _sched_modal == null:
+		_sched_modal = PanelContainer.new()
+		_sched_modal.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.05, 0.10, 0.15, 0.97), 18, Color(0.98, 0.80, 0.24, 0.86), 2))
+		_sched_modal.set_anchors_preset(Control.PRESET_CENTER)
+		_sched_modal.offset_left = -290
+		_sched_modal.offset_top = -125
+		_sched_modal.offset_right = 290
+		_sched_modal.offset_bottom = 125
+		add_child(_sched_modal)
+		var sv := VBoxContainer.new()
+		sv.add_theme_constant_override("separation", 10)
+		_sched_modal.add_child(sv)
+		var sh := HBoxContainer.new()
+		sv.add_child(sh)
+		var st := Label.new()
+		st.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		st.add_theme_font_size_override("font_size", 15)
+		st.modulate = Color(1.0, 0.88, 0.42)
+		st.text = LocalizationManager.t("sched_modal_title") if LocalizationManager != null else "📅 JADWAL TURNAMEN AKBAR HARIAN (WIB)"
+		sh.add_child(st)
+		var sc := Button.new()
+		sc.text = "✕"
+		sc.pressed.connect(func(): _sched_modal.visible = false)
+		sh.add_child(sc)
+		_sched_body_lbl = Label.new()
+		_sched_body_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_sched_body_lbl.add_theme_font_size_override("font_size", 12)
+		_sched_body_lbl.modulate = Color(0.92, 0.96, 1.0)
+		sv.add_child(_sched_body_lbl)
+	_sched_body_lbl.text = LocalizationManager.t("inspect_loading") if LocalizationManager != null else "Memuat jadwal dari server..."
+	_sched_modal.visible = true
+
+	var req := HTTPRequest.new()
+	add_child(req)
+	req.request_completed.connect(func(_r: int, code: int, _h: PackedStringArray, body: PackedByteArray):
+		req.queue_free()
+		if code != 200 or not is_instance_valid(_sched_body_lbl):
+			return
+		var parsed = JSON.parse_string(body.get_string_from_utf8())
+		if typeof(parsed) != TYPE_DICTIONARY:
+			return
+		var d: Dictionary = parsed
+		var tz := String(d.get("timezone", "WIB (UTC+7)"))
+		var srv_time := String(d.get("server_time_wib", ""))
+		var hdr := "Zona Waktu: %s" % tz
+		if not srv_time.is_empty():
+			hdr += "  •  Waktu Server: %s" % srv_time
+		var lines: PackedStringArray = [hdr, ""]
+		var slots = d.get("schedule", d.get("slots", []))
+		if typeof(slots) == TYPE_ARRAY and not slots.is_empty():
+			for sl in slots:
+				if typeof(sl) == TYPE_DICTIONARY:
+					var title_s := String(sl.get("title", "Turnamen Galatama"))
+					var hh: int = int(sl.get("start_hour_wib", 0))
+					var mm: int = int(sl.get("start_minute_wib", 0))
+					var dur_m: int = int(sl.get("duration_minutes", 45))
+					var pot: int = int(sl.get("bonus_gold_pot", 0))
+					var tix: int = int(sl.get("entry_ticket_cost", 1))
+					var live_tag := "  🔴 SEDANG BERLANGSUNG" if bool(sl.get("is_active", false)) else ""
+					lines.append("• %02d:%02d WIB (%dm) — %s\n   Hadiah Pot +%d Gold  •  Tiket: %d%s" % [hh, mm, dur_m, title_s, pot, tix, live_tag])
+		else:
+			lines.append("• 08:00 WIB — Galatama Pagi Subang Jaya")
+			lines.append("• 14:00 WIB — Galatama Siang Jakarta Lele")
+			lines.append("• 20:00 WIB — Turnamen Akbar Malam Bogor VIP")
+		_sched_body_lbl.text = "\n".join(lines)
+	)
+	req.request(NetworkManager.http_base_url + "/api/v1/tournaments/schedule")
 
 
 func _open_lapak_map_modal() -> void:

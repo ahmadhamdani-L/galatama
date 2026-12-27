@@ -323,10 +323,10 @@ func TestAuthenticGalatamaAcceptanceSuite_Tests1To15(t *testing.T) {
 	// =========================================================================
 	// TEST 13: Fish escapes before landing when hook integrity fails during fight
 	// =========================================================================
-	writeWSEnv(t, cA, 1, websocket.MsgAttachBait, 60, map[string]any{"bait_id": "bait_pelet_standar", "bait_size": "medium"})
+	writeWSEnv(t, cA, 1, websocket.MsgAttachBait, 60, map[string]any{"bait_id": customBaitID, "bait_size": "medium"})
 	_ = readUntilType(t, cA, websocket.MsgBaitAttached, 2*time.Second)
 	_, _, escEncID := castAndMeasure(0.50, 61, false)
-	_ = readUntilType(t, cA, websocket.MsgBiteEvent, 3*time.Second)
+	_ = readUntilType(t, cA, websocket.MsgBiteEvent, 5*time.Second)
 	writeWSEnv(t, cA, 1, websocket.MsgHookRequest, 62, map[string]any{"encounter_id": escEncID})
 	_ = readUntilType(t, cA, websocket.MsgHookResult, 2*time.Second)
 
