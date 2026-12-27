@@ -775,6 +775,9 @@ func _process(delta: float) -> void:
 			AudioManager.play_rule_violation()
 			_end_practice_loss("bait_dissolved")
 			return
+		if _practice_cast_elapsed >= 28.0 and _practice_cue_stage < 3 and _practice_wait_total >= 26.0:
+			_practice_cue_stage = 3
+			feeding_cue_received.emit("bait_unsuitable_30s", "waiting_slow", current_bait_condition)
 		var prog := clampf(_practice_cast_elapsed / maxf(0.5, _practice_wait_total), 0.0, 1.0)
 		var b_style := "carp_lift" if active_fish_family == "carp" else ("bawal_snap" if active_fish_family == "bawal" else ("patin_steady" if active_fish_family == "patin" else "catfish_slide"))
 		if prog >= 0.30 and _practice_cue_stage < 1:

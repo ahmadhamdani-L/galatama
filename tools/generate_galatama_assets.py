@@ -138,8 +138,8 @@ def export_glb(filename, animations=False):
 def build_angler_humanoid():
     reset_scene()
 
-    mat_skin = make_mat("Mat_Skin", (0.48, 0.245, 0.128), roughness=0.60)
-    mat_hair = make_mat("Mat_Hair", (0.015, 0.012, 0.01), roughness=0.72)
+    mat_skin = make_mat("Mat_Skin", (0.56, 0.36, 0.24), roughness=0.54)
+    mat_hair = make_mat("Mat_Hair", (0.025, 0.022, 0.020), roughness=0.66)
     # Sleek Black & Crimson-Red Indonesian Galatama Tournament Jersey (matching reference image!)
     mat_shirt = make_mat("Mat_ShirtPrimary", (0.11, 0.12, 0.15), roughness=0.62)
     mat_accent = make_mat("Mat_ShirtAccent", (0.82, 0.14, 0.15), roughness=0.52)
@@ -302,11 +302,11 @@ def build_angler_humanoid():
     for side in (-1,1):
         def detail(pos,scale,mat):
             record("Head",add_part_sphere(bm,(side*pos[0],pos[1],pos[2]),scale,mat_idx=mat))
-        # Sclera, dark iris/pupil, subtle upper eyelid fold, sculpted brow, nostril & ear helix
-        detail((.033,-.103,1.636),(.0135,.0065,.0055),6)
-        detail((.033,-.109,1.636),(.0055,.0025,.0052),7)
-        detail((.033,-.104,1.641),(.015,.0075,.0032),0)
-        detail((.035,-.111,1.652),(.021,.0042,.0038),1)
+        # Realistic proportional Sclera, rich dark-brown iris/pupil, sculpted upper lid crease, expressive arched brow, nostril & ear helix
+        detail((.032,-.101,1.635),(.0150,.0072,.0078),6)
+        detail((.032,-.1075,1.635),(.0076,.0034,.0072),7)
+        detail((.032,-.103,1.642),(.0165,.0082,.0036),0)
+        detail((.033,-.109,1.652),(.0235,.0048,.0042),1)
         detail((.009,-.118,1.597),(.006,.0055,.005),0)
         detail((.084,-.002,1.603),(.012,.018,.032),0)
         detail((.094,-.004,1.604),(.003,.010,.018),11)
@@ -671,28 +671,28 @@ def _author_humanoid_animations(arm_obj):
     _key_pose(arm_obj, 30, p_bo, seated_hips)
     _push_action_to_nla(arm_obj, "bobber_observation", 30)
 
-    # 11. hook_setting (sharp upward strike sweep with anticipation & dampened whip follow-through - SENTAK KAIL!)
+    # 11. hook_setting (explosive upward strike sweep with anticipation & athletic pull-back - SENTAK KAIL!)
     _new_action(arm_obj, "hook_setting")
     p_hs_ant = dict(p_bo)
-    p_hs_ant["Spine"] = (13, 0, 2)
-    p_hs_ant["UpperArm.R"] = (42, 0, 24)
+    p_hs_ant["Spine"] = (15, 0, 3)
+    p_hs_ant["UpperArm.R"] = (38, 0, 24)
     p_hs_peak = dict(seated_legs)
     p_hs_peak.update({
-        "Spine": (-11, 0, -5),
-        "Chest": (-15, 0, -7),
-        "Head": (10, 0, 5),
-        "UpperArm.R": (80, 0, 20),
-        "ForeArm.R": (30, -8, 12),
-        "Hand.R": (-20, 6, -30),
-        "UpperArm.L": (78, 0, -26),
-        "ForeArm.L": (34, 10, -18),
+        "Spine": (-16, 0, -8),
+        "Chest": (-18, 0, -10),
+        "Head": (12, 0, 7),
+        "UpperArm.R": (88, 0, 18),
+        "ForeArm.R": (26, -8, 12),
+        "Hand.R": (-24, 6, -30),
+        "UpperArm.L": (84, 0, -24),
+        "ForeArm.L": (32, 10, -18),
     })
     p_hs = p_hs_peak
     p_hs_settle = dict(p_hs_peak)
-    p_hs_settle["Spine"] = (-7, 0, -3)
-    p_hs_settle["Chest"] = (-10, 0, -4)
-    p_hs_settle["UpperArm.R"] = (70, 0, 22)
-    p_hs_settle["UpperArm.L"] = (68, 0, -28)
+    p_hs_settle["Spine"] = (-10, 0, -5)
+    p_hs_settle["Chest"] = (-12, 0, -6)
+    p_hs_settle["UpperArm.R"] = (74, 0, 21)
+    p_hs_settle["UpperArm.L"] = (70, 0, -27)
     _key_pose(arm_obj, 1, p_bo, seated_hips)
     _key_pose(arm_obj, 3, p_hs_ant, seated_hips)
     _key_pose(arm_obj, 8, p_hs_peak, seated_hips)
@@ -700,40 +700,40 @@ def _author_humanoid_animations(arm_obj):
     _key_pose(arm_obj, 18, p_hs_settle, seated_hips)
     _push_action_to_nla(arm_obj, "hook_setting", 18)
 
-    # 12. fish_fight (dynamic two-handed rhythmic rod pumping & torso bracing against live fish)
+    # 12. fish_fight (warm, intense two-handed rhythmic tug-of-war rod pumping & torso bracing against live fish!)
     _new_action(arm_obj, "fish_fight")
     p_ff1 = dict(seated_legs)
     p_ff1.update({
-        "Spine": (-7, 0, -4),
-        "Chest": (-10, 0, -5),
-        "Head": (5, 0, 3),
-        "UpperArm.R": (64, 0, 22),
-        "ForeArm.R": (34, -8, 14),
-        "Hand.R": (-14, 6, -32),
-        "UpperArm.L": (62, 0, -28),
-        "ForeArm.L": (38, 10, -20),
+        "Spine": (-12, 0, -7),
+        "Chest": (-14, 0, -8),
+        "Head": (8, 0, 5),
+        "UpperArm.R": (70, 0, 20),
+        "ForeArm.R": (32, -8, 14),
+        "Hand.R": (-16, 6, -32),
+        "UpperArm.L": (68, 0, -26),
+        "ForeArm.L": (36, 10, -20),
     })
     p_ff_mid = dict(seated_legs)
     p_ff_mid.update({
-        "Spine": (-1, 0, 2),
-        "Chest": (-2, 0, 3),
-        "Head": (-2, 0, -3),
-        "UpperArm.R": (56, 0, 25),
+        "Spine": (-2, 0, 3),
+        "Chest": (-3, 0, 4),
+        "Head": (-2, 0, -4),
+        "UpperArm.R": (58, 0, 25),
         "ForeArm.R": (36, -6, 15),
-        "Hand.R": (-9, 6, -33),
-        "UpperArm.L": (52, 0, -33),
-        "ForeArm.L": (40, 11, -20),
+        "Hand.R": (-10, 6, -33),
+        "UpperArm.L": (54, 0, -33),
+        "ForeArm.L": (42, 11, -20),
     })
     p_ff2 = dict(seated_legs)
     p_ff2.update({
-        "Spine": (6, 0, 2),
-        "Chest": (5, 0, 0),
-        "Head": (-4, 0, 2),
-        "UpperArm.R": (48, 0, 24),
+        "Spine": (8, 0, 4),
+        "Chest": (7, 0, 2),
+        "Head": (-6, 0, 3),
+        "UpperArm.R": (46, 0, 24),
         "ForeArm.R": (32, -8, 14),
         "Hand.R": (-6, 6, -34),
-        "UpperArm.L": (44, 0, -38),
-        "ForeArm.L": (42, 12, -20),
+        "UpperArm.L": (42, 0, -38),
+        "ForeArm.L": (44, 12, -20),
     })
     _key_pose(arm_obj, 1, p_ff1, seated_hips)
     _key_pose(arm_obj, 8, p_ff_mid, seated_hips)
@@ -807,16 +807,16 @@ def _author_humanoid_animations(arm_obj):
     _key_pose(arm_obj, 16, p_rl1, seated_hips)
     _push_action_to_nla(arm_obj, "reeling", 16)
 
-    # 14. rod_bending_heavy (deep two-handed lean-back against monster Babon run)
+    # 14. rod_bending_heavy (dramatic deep two-handed lean-back bracing against monster Babon run!)
     _new_action(arm_obj, "rod_bending_heavy")
     p_rb1 = dict(p_ff1)
-    p_rb1["Spine"] = (-10, 0, -5)
-    p_rb1["Chest"] = (-12, 0, -6)
-    p_rb1["UpperArm.R"] = (68, 0, 24)
-    p_rb1["UpperArm.L"] = (66, 0, -30)
+    p_rb1["Spine"] = (-16, 0, -8)
+    p_rb1["Chest"] = (-16, 0, -9)
+    p_rb1["UpperArm.R"] = (74, 0, 22)
+    p_rb1["UpperArm.L"] = (72, 0, -28)
     p_rb2 = dict(p_rb1)
-    p_rb2["Chest"] = (-9, 0, -3)
-    p_rb2["Head"] = (6, 0, 4)
+    p_rb2["Chest"] = (-12, 0, -4)
+    p_rb2["Head"] = (8, 0, 5)
     _key_pose(arm_obj, 1, p_rb1, seated_hips)
     _key_pose(arm_obj, 10, p_rb2, seated_hips)
     _key_pose(arm_obj, 20, p_rb1, seated_hips)
@@ -954,16 +954,31 @@ def _author_humanoid_animations(arm_obj):
     _key_pose(arm_obj, 20, th1)
     _push_action_to_nla(arm_obj, "emote_thumbs", 20)
 
-    # 24. judge_inspect_weigh (Panitia Judge leaning in to inspect hook location & nodding official weight)
+    # 24. judge_inspect_weigh (Natural relaxed Panitia Official standing beside scale: left hand holds clipboard at waist, right hand gestures calmly toward fish & nods)
     _new_action(arm_obj, "judge_inspect_weigh")
-    jg1 = {"Spine": (10, 0, 8), "Chest": (10, 0, 6), "Head": (12, 0, -4), "UpperArm.R": (66, 0, -14), "ForeArm.R": (54, 0, 10), "UpperArm.L": (46, 0, -20), "ForeArm.L": (76, 0, -16)}
-    jg2 = {"Spine": (14, 0, 12), "Chest": (12, 0, 8), "Head": (18, 0, -8), "UpperArm.R": (78, 0, -22), "ForeArm.R": (36, 0, 14), "UpperArm.L": (48, 0, -18), "ForeArm.L": (82, 0, -14)}
-    jg3 = {"Spine": (4, 0, 2), "Chest": (2, 0, 0), "Head": (-4, 0, 0), "UpperArm.R": (56, 0, -6), "ForeArm.R": (74, 0, 18), "UpperArm.L": (50, 0, -16), "ForeArm.L": (84, 0, -12)}
+    jg1 = {
+        "Spine": (2, 0, -4), "Chest": (2, 0, -3), "Head": (4, 0, 6),
+        "UpperArm.R": (16, 0, 10), "ForeArm.R": (34, -4, 12), "Hand.R": (-6, 0, -8),
+        "UpperArm.L": (18, 0, -14), "ForeArm.L": (64, 10, -18), "Hand.L": (-10, 0, 14),
+        "UpperLeg.R": (3, 0, -4), "UpperLeg.L": (-2, 0, 4),
+    }
+    jg2 = {
+        "Spine": (4, 0, -6), "Chest": (4, 0, -4), "Head": (8, 0, 10),
+        "UpperArm.R": (26, 0, 14), "ForeArm.R": (44, -6, 14), "Hand.R": (-4, 0, -6),
+        "UpperArm.L": (20, 0, -16), "ForeArm.L": (68, 12, -20), "Hand.L": (-12, 0, 16),
+        "UpperLeg.R": (3, 0, -4), "UpperLeg.L": (-2, 0, 4),
+    }
+    jg3 = {
+        "Spine": (1, 0, -2), "Chest": (1, 0, -2), "Head": (-2, 0, 4),
+        "UpperArm.R": (12, 0, 8), "ForeArm.R": (26, -2, 8), "Hand.R": (-4, 0, -6),
+        "UpperArm.L": (16, 0, -14), "ForeArm.L": (60, 10, -16), "Hand.L": (-10, 0, 14),
+        "UpperLeg.R": (3, 0, -4), "UpperLeg.L": (-2, 0, 4),
+    }
     _key_pose(arm_obj, 1, jg1)
-    _key_pose(arm_obj, 14, jg2)
-    _key_pose(arm_obj, 26, jg3)
-    _key_pose(arm_obj, 38, jg1)
-    _push_action_to_nla(arm_obj, "judge_inspect_weigh", 38)
+    _key_pose(arm_obj, 16, jg2)
+    _key_pose(arm_obj, 30, jg3)
+    _key_pose(arm_obj, 44, jg1)
+    _push_action_to_nla(arm_obj, "judge_inspect_weigh", 44)
 
     # 25-26. Living Venue NPC Clips (Warung Kopi sipping & Spectator clapping on Babon catch)
     _new_action(arm_obj, "npc_warung_sip")
@@ -1438,12 +1453,12 @@ def build_galatama_fish_models():
     # rounded paddle caudal tail, and 5 fluid traveling-wave NLA animations!
     reset_scene()
 
-    m_back = make_mat("Mat_LeleBodyWet", (0.24, 0.25, 0.18), roughness=0.14, metallic=0.06)
-    m_lip = make_mat("Mat_LeleMouth", (0.56, 0.40, 0.37), roughness=0.22)
-    m_fin = make_mat("Mat_LeleFin", (0.28, 0.24, 0.19), roughness=0.20)
-    m_barbel = make_mat("Mat_LeleBarbel", (0.22, 0.17, 0.15), roughness=0.22)
-    m_eye_gold = make_mat("Mat_LeleIris", (0.86, 0.70, 0.24), roughness=0.12, metallic=0.25)
-    m_pupil = make_mat("Mat_LelePupil", (0.03, 0.03, 0.04), roughness=0.06)
+    m_back = make_mat("Mat_LeleBodyWet", (0.11, 0.12, 0.09), roughness=0.12, metallic=0.06)
+    m_lip = make_mat("Mat_LeleMouth", (0.44, 0.30, 0.28), roughness=0.22)
+    m_fin = make_mat("Mat_LeleFin", (0.14, 0.14, 0.11), roughness=0.18)
+    m_barbel = make_mat("Mat_LeleBarbel", (0.12, 0.11, 0.09), roughness=0.20)
+    m_eye_gold = make_mat("Mat_LeleIris", (0.78, 0.62, 0.20), roughness=0.10, metallic=0.28)
+    m_pupil = make_mat("Mat_LelePupil", (0.02, 0.02, 0.03), roughness=0.04)
     mats = [m_back, m_lip, m_fin, m_barbel, m_eye_gold, m_pupil]
 
     arm_data = bpy.data.armatures.new("LeleArmature")
@@ -1531,16 +1546,17 @@ def build_galatama_fish_models():
         for si in range(ring_segs):
             sn = (si + 1) % ring_segs
             ang_mid = ((si + 0.5) / float(ring_segs)) * math.tau
-            f = bm.faces.new((r0[si], r0[sn], r1[sn], r1[si]))
+            # Outward-facing quad winding: (r0[si], r1[si], r1[sn], r0[sn]) -> +Z dorsal / +X flank outward!
+            f = bm.faces.new((r0[si], r1[si], r1[sn], r0[sn]))
             f.smooth = True
             f.material_index = 1 if (y_mid < 0.008 and abs(math.sin(ang_mid)) < 0.42) else 0
 
-    # Recessed dark mouth cleft at snout tip
+    # Recessed dark mouth cleft at snout tip (outward -Y)
     mouth_in = bm.verts.new((0.0, -0.012, -0.003))
     rec_smooth([mouth_in], -0.02)
     for si in range(ring_segs):
         sn = (si + 1) % ring_segs
-        f = bm.faces.new((mouth_in, rings_verts[0][sn], rings_verts[0][si]))
+        f = bm.faces.new((mouth_in, rings_verts[0][si], rings_verts[0][sn]))
         f.smooth = True
         f.material_index = 1
 
@@ -1549,7 +1565,7 @@ def build_galatama_fish_models():
     last_r = rings_verts[-1]
     for si in range(ring_segs):
         sn = (si + 1) % ring_segs
-        f = bm.faces.new((last_r[si], last_r[sn], tail_cap))
+        f = bm.faces.new((last_r[si], tail_cap, last_r[sn]))
         f.smooth = True
         f.material_index = 0
 
@@ -1607,12 +1623,12 @@ def build_galatama_fish_models():
         rec_smooth(add_part_sphere(bm, (sx * 0.094, 0.052, 0.025), (0.013, 0.015, 0.013), segments=14, ring_count=10, mat_idx=4), 0.05)
         rec_smooth(add_part_sphere(bm, (sx * 0.101, 0.051, 0.026), (0.0075, 0.009, 0.0085), segments=12, ring_count=8, mat_idx=5), 0.05)
 
-        # 4 pairs of graceful curved 4-segment barbels (Maxillary, Nasal, Outer & Inner Mandibular)
+        # 4 pairs of realistic wet drooping swept catfish barbels (natural Clarias sweep back along cheeks!)
         barbel_curves = [
-            [(sx * 0.088, -0.008, -0.002), (sx * 0.155, 0.032, -0.014), (sx * 0.215, 0.115, -0.034), (sx * 0.252, 0.225, -0.058), 0.0062],
-            [(sx * 0.050, 0.014, 0.022), (sx * 0.086, 0.048, 0.052), (sx * 0.116, 0.098, 0.064), (sx * 0.132, 0.145, 0.060), 0.0040],
-            [(sx * 0.064, 0.002, -0.016), (sx * 0.108, 0.058, -0.046), (sx * 0.138, 0.132, -0.068), (sx * 0.150, 0.195, -0.080), 0.0045],
-            [(sx * 0.032, 0.006, -0.018), (sx * 0.052, 0.054, -0.048), (sx * 0.066, 0.112, -0.068), (sx * 0.072, 0.152, -0.076), 0.0036],
+            [(sx * 0.088, -0.006, -0.003), (sx * 0.145, 0.048, -0.016), (sx * 0.188, 0.145, -0.036), (sx * 0.205, 0.255, -0.056), 0.0056],
+            [(sx * 0.048, 0.016, 0.020), (sx * 0.076, 0.054, 0.028), (sx * 0.098, 0.112, 0.022), (sx * 0.112, 0.168, 0.012), 0.0036],
+            [(sx * 0.062, 0.002, -0.016), (sx * 0.100, 0.062, -0.042), (sx * 0.125, 0.138, -0.060), (sx * 0.136, 0.202, -0.072), 0.0042],
+            [(sx * 0.032, 0.006, -0.018), (sx * 0.050, 0.056, -0.044), (sx * 0.064, 0.114, -0.062), (sx * 0.070, 0.156, -0.070), 0.0032],
         ]
         for pts_b in barbel_curves:
             r_start = pts_b[4]
@@ -1712,7 +1728,7 @@ def build_galatama_fish_models():
         r0, r1 = c_rings[ri], c_rings[ri + 1]
         for si in range(26):
             sn = (si + 1) % 26
-            f = cbm.faces.new((r0[si], r0[sn], r1[sn], r1[si]))
+            f = cbm.faces.new((r0[si], r1[si], r1[sn], r0[sn]))
             f.smooth = True
             f.material_index = 0
 
@@ -1720,7 +1736,7 @@ def build_galatama_fish_models():
     crec_smooth([c_nose], -0.02)
     for si in range(26):
         sn = (si + 1) % 26
-        f = cbm.faces.new((c_nose, c_rings[0][sn], c_rings[0][si]))
+        f = cbm.faces.new((c_nose, c_rings[0][si], c_rings[0][sn]))
         f.smooth = True
         f.material_index = 0
 
@@ -1728,7 +1744,7 @@ def build_galatama_fish_models():
     crec_smooth([c_tail], 0.85)
     for si in range(26):
         sn = (si + 1) % 26
-        f = cbm.faces.new((c_rings[-1][si], c_rings[-1][sn], c_tail))
+        f = cbm.faces.new((c_rings[-1][si], c_tail, c_rings[-1][sn]))
         f.smooth = True
         f.material_index = 0
 
@@ -1860,21 +1876,21 @@ def build_galatama_fish_models():
         r0, r1 = p_rings[ri], p_rings[ri + 1]
         for si in range(26):
             sn = (si + 1) % 26
-            f = pbm.faces.new((r0[si], r0[sn], r1[sn], r1[si]))
+            f = pbm.faces.new((r0[si], r1[si], r1[sn], r0[sn]))
             f.smooth = True
             f.material_index = 0
     p_nose = pbm.verts.new((0.0, -0.030, -0.006))
     prec_smooth([p_nose], -0.02)
     for si in range(26):
         sn = (si + 1) % 26
-        f = pbm.faces.new((p_nose, p_rings[0][sn], p_rings[0][si]))
+        f = pbm.faces.new((p_nose, p_rings[0][si], p_rings[0][sn]))
         f.smooth = True
         f.material_index = 0
     p_tail = pbm.verts.new((0.0, 0.885, 0.0))
     prec_smooth([p_tail], 0.88)
     for si in range(26):
         sn = (si + 1) % 26
-        f = pbm.faces.new((p_rings[-1][si], p_rings[-1][sn], p_tail))
+        f = pbm.faces.new((p_rings[-1][si], p_tail, p_rings[-1][sn]))
         f.smooth = True
         f.material_index = 0
 
@@ -2027,21 +2043,21 @@ def build_galatama_fish_models():
         r0, r1 = b_rings[ri], b_rings[ri + 1]
         for si in range(26):
             sn = (si + 1) % 26
-            f = bbm.faces.new((r0[si], r0[sn], r1[sn], r1[si]))
+            f = bbm.faces.new((r0[si], r1[si], r1[sn], r0[sn]))
             f.smooth = True
             f.material_index = 0
     b_nose = bbm.verts.new((0.0, -0.024, -0.002))
     brec_smooth([b_nose], -0.02)
     for si in range(26):
         sn = (si + 1) % 26
-        f = bbm.faces.new((b_nose, b_rings[0][sn], b_rings[0][si]))
+        f = bbm.faces.new((b_nose, b_rings[0][si], b_rings[0][sn]))
         f.smooth = True
         f.material_index = 0
     b_tail = bbm.verts.new((0.0, 0.792, 0.0))
     brec_smooth([b_tail], 0.79)
     for si in range(26):
         sn = (si + 1) % 26
-        f = bbm.faces.new((b_rings[-1][si], b_rings[-1][sn], b_tail))
+        f = bbm.faces.new((b_rings[-1][si], b_tail, b_rings[-1][sn]))
         f.smooth = True
         f.material_index = 0
 

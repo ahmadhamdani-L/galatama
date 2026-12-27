@@ -46,6 +46,33 @@ var _drag_pct_lbl: Label
 var _updating_drag_slider: bool = false
 var _fight_hint_pill: PanelContainer
 var _fight_hint_lbl: Label
+var _duel_tug_panel: PanelContainer
+var _duel_fish_lbl: Label
+var _duel_you_lbl: Label
+var _duel_stam_lbl: Label
+var _duel_track: Control
+var _duel_fill_fish: ColorRect
+var _duel_fill_you: ColorRect
+var _duel_marker: ColorRect
+var _duel_balance: float = 0.5
+
+var _strike_timing_panel: PanelContainer
+var _strike_prompt_lbl: Label
+var _strike_track: Control
+var _strike_cursor: ColorRect
+var _bite_window_sec: float = 2.0
+var _bite_elapsed_sec: float = 0.0
+
+var _wait_elapsed_sec: float = 0.0
+var _wait_30s_alert_shown: bool = false
+
+var _event_alert_card: PanelContainer
+var _event_alert_title: Label
+var _event_alert_body: Label
+var _event_alert_btn: Button
+var _event_alert_timer: float = 0.0
+var _event_alert_action: Callable = Callable()
+
 var _pump_rod_btn: Button
 var _steer_left_btn: Button
 var _steer_right_btn: Button
@@ -495,6 +522,275 @@ func _build_hud_elements() -> void:
 
 	# 6. Official Galatama Judge Weigh-In & Hook-Location Validation Card
 	_build_judge_weigh_card()
+	# 7. Skill-Based Strike Timing Sweet-Spot Bar, Tug-of-War Fight Duel Meter & Premium Event Alert Card
+	_build_strike_duel_and_alert_ui()
+
+
+func _build_strike_duel_and_alert_ui() -> void:
+	# A) Strike Timing Sweet-Spot Bar (appears during BITING so player must time Sentak in Green/Gold sweet spot!)
+	_strike_timing_panel = PanelContainer.new()
+	var st_sb := Widgets.make_glass_pill(Color(0.06, 0.09, 0.14, 0.94), 16, Color(1.0, 0.84, 0.24, 0.92), 2)
+	st_sb.content_margin_left = 14
+	st_sb.content_margin_right = 14
+	st_sb.content_margin_top = 8
+	st_sb.content_margin_bottom = 10
+	_strike_timing_panel.add_theme_stylebox_override("panel", st_sb)
+	_strike_timing_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_strike_timing_panel.offset_left = -215
+	_strike_timing_panel.offset_top = -152
+	_strike_timing_panel.offset_right = 215
+	_strike_timing_panel.offset_bottom = -82
+	_strike_timing_panel.visible = false
+	add_child(_strike_timing_panel)
+
+	var st_vb := VBoxContainer.new()
+	st_vb.add_theme_constant_override("separation", 6)
+	_strike_timing_panel.add_child(st_vb)
+
+	_strike_prompt_lbl = Label.new()
+	_strike_prompt_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_strike_prompt_lbl.add_theme_font_size_override("font_size", 13)
+	_strike_prompt_lbl.modulate = Color(1.0, 0.94, 0.56)
+	_strike_prompt_lbl.text = LocalizationManager.t("strike_bar_prompt") if LocalizationManager != null else "⚡ SENTAK TEPAT DI ZONA HIJAU/EMAS!"
+	st_vb.add_child(_strike_prompt_lbl)
+
+	_strike_track = Control.new()
+	_strike_track.custom_minimum_size = Vector2(396, 18)
+	st_vb.add_child(_strike_track)
+
+	var st_bg := ColorRect.new()
+	st_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	st_bg.color = Color(0.14, 0.17, 0.22, 0.95)
+	_strike_track.add_child(st_bg)
+
+	# Sweet spot 0%..68% (Gold peak 15%..55%, Emerald edges, Red late danger 68%..100%)
+	var sweet_green := ColorRect.new()
+	sweet_green.anchor_left = 0.0
+	sweet_green.anchor_right = 0.68
+	sweet_green.anchor_top = 0.0
+	sweet_green.anchor_bottom = 1.0
+	sweet_green.color = Color(0.16, 0.86, 0.46, 0.85)
+	_strike_track.add_child(sweet_green)
+
+	var sweet_gold := ColorRect.new()
+	sweet_gold.anchor_left = 0.14
+	sweet_gold.anchor_right = 0.52
+	sweet_gold.anchor_top = 0.0
+	sweet_gold.anchor_bottom = 1.0
+	sweet_gold.color = Color(1.0, 0.84, 0.22, 0.94)
+	_strike_track.add_child(sweet_gold)
+
+	var late_red := ColorRect.new()
+	late_red.anchor_left = 0.68
+	late_red.anchor_right = 1.0
+	late_red.anchor_top = 0.0
+	late_red.anchor_bottom = 1.0
+	late_red.color = Color(0.92, 0.22, 0.22, 0.88)
+	_strike_track.add_child(late_red)
+
+	_strike_cursor = ColorRect.new()
+	_strike_cursor.color = Color(1.0, 1.0, 1.0, 0.98)
+	_strike_cursor.size = Vector2(8, 22)
+	_strike_cursor.position = Vector2(0, -2)
+	_strike_track.add_child(_strike_cursor)
+
+	# B) Warm Tug-of-War Fight Duel Meter (above _fight_hint_pill during FISH_FIGHT!)
+	_duel_tug_panel = PanelContainer.new()
+	var dt_sb := Widgets.make_glass_pill(Color(0.05, 0.09, 0.14, 0.90), 14, Color(0.98, 0.72, 0.24, 0.62), 1)
+	dt_sb.content_margin_left = 12
+	dt_sb.content_margin_right = 12
+	dt_sb.content_margin_top = 5
+	dt_sb.content_margin_bottom = 7
+	_duel_tug_panel.add_theme_stylebox_override("panel", dt_sb)
+	_duel_tug_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_duel_tug_panel.offset_left = -250
+	_duel_tug_panel.offset_top = -168
+	_duel_tug_panel.offset_right = 250
+	_duel_tug_panel.offset_bottom = -120
+	_duel_tug_panel.visible = false
+	add_child(_duel_tug_panel)
+
+	var dt_vb := VBoxContainer.new()
+	dt_vb.add_theme_constant_override("separation", 4)
+	_duel_tug_panel.add_child(dt_vb)
+
+	var dt_hdr := HBoxContainer.new()
+	dt_vb.add_child(dt_hdr)
+
+	_duel_fish_lbl = Label.new()
+	_duel_fish_lbl.add_theme_font_size_override("font_size", 11)
+	_duel_fish_lbl.modulate = Color(1.0, 0.56, 0.42)
+	_duel_fish_lbl.text = LocalizationManager.t("duel_tug_fish") if LocalizationManager != null else "🐟 IKAN LARI"
+	dt_hdr.add_child(_duel_fish_lbl)
+
+	_duel_stam_lbl = Label.new()
+	_duel_stam_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_duel_stam_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_duel_stam_lbl.add_theme_font_size_override("font_size", 11)
+	_duel_stam_lbl.modulate = Color(1.0, 0.90, 0.48)
+	_duel_stam_lbl.text = "Tenaga Ikan: 100%"
+	dt_hdr.add_child(_duel_stam_lbl)
+
+	_duel_you_lbl = Label.new()
+	_duel_you_lbl.add_theme_font_size_override("font_size", 11)
+	_duel_you_lbl.modulate = Color(0.42, 0.98, 0.72)
+	_duel_you_lbl.text = LocalizationManager.t("duel_tug_you") if LocalizationManager != null else "KAMU TARIK 🎣"
+	dt_hdr.add_child(_duel_you_lbl)
+
+	_duel_track = Control.new()
+	_duel_track.custom_minimum_size = Vector2(468, 12)
+	dt_vb.add_child(_duel_track)
+
+	var dt_bg := ColorRect.new()
+	dt_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dt_bg.color = Color(0.10, 0.14, 0.19, 0.95)
+	_duel_track.add_child(dt_bg)
+
+	_duel_fill_fish = ColorRect.new()
+	_duel_fill_fish.anchor_left = 0.0
+	_duel_fill_fish.anchor_right = 0.5
+	_duel_fill_fish.anchor_top = 0.0
+	_duel_fill_fish.anchor_bottom = 1.0
+	_duel_fill_fish.color = Color(0.95, 0.34, 0.22, 0.90)
+	_duel_track.add_child(_duel_fill_fish)
+
+	_duel_fill_you = ColorRect.new()
+	_duel_fill_you.anchor_left = 0.5
+	_duel_fill_you.anchor_right = 1.0
+	_duel_fill_you.anchor_top = 0.0
+	_duel_fill_you.anchor_bottom = 1.0
+	_duel_fill_you.color = Color(0.18, 0.88, 0.56, 0.90)
+	_duel_track.add_child(_duel_fill_you)
+
+	_duel_marker = ColorRect.new()
+	_duel_marker.color = Color(1.0, 0.96, 0.70, 1.0)
+	_duel_marker.size = Vector2(8, 16)
+	_duel_marker.position = Vector2(230, -2)
+	_duel_track.add_child(_duel_marker)
+
+	# C) Premium Top-Center Informative Event Alert Card (30s Unsuitable Bait, Babon Hooked, Rod Snap, Line Snap, Late Strike, Mocel, Zonk!)
+	_event_alert_card = PanelContainer.new()
+	var ea_sb := Widgets.make_glass_pill(Color(0.05, 0.09, 0.14, 0.95), 16, Color(0.98, 0.78, 0.24, 0.90), 2)
+	ea_sb.content_margin_left = 16
+	ea_sb.content_margin_right = 14
+	ea_sb.content_margin_top = 10
+	ea_sb.content_margin_bottom = 10
+	_event_alert_card.add_theme_stylebox_override("panel", ea_sb)
+	_event_alert_card.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_event_alert_card.offset_left = -265
+	_event_alert_card.offset_top = 112
+	_event_alert_card.offset_right = 265
+	_event_alert_card.offset_bottom = 204
+	_event_alert_card.visible = false
+	add_child(_event_alert_card)
+
+	var ea_row := HBoxContainer.new()
+	ea_row.add_theme_constant_override("separation", 10)
+	_event_alert_card.add_child(ea_row)
+
+	var ea_vb := VBoxContainer.new()
+	ea_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ea_vb.add_theme_constant_override("separation", 4)
+	ea_row.add_child(ea_vb)
+
+	_event_alert_title = Label.new()
+	_event_alert_title.add_theme_font_size_override("font_size", 14)
+	_event_alert_title.modulate = Color(1.0, 0.90, 0.44)
+	ea_vb.add_child(_event_alert_title)
+
+	_event_alert_body = Label.new()
+	_event_alert_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_event_alert_body.add_theme_font_size_override("font_size", 12)
+	_event_alert_body.modulate = Color(0.92, 0.95, 0.98)
+	ea_vb.add_child(_event_alert_body)
+
+	var ea_right := VBoxContainer.new()
+	ea_right.alignment = BoxContainer.ALIGNMENT_CENTER
+	ea_right.add_theme_constant_override("separation", 6)
+	ea_row.add_child(ea_right)
+
+	var ea_close := Button.new()
+	ea_close.flat = true
+	ea_close.text = "✕"
+	ea_close.add_theme_font_size_override("font_size", 13)
+	ea_close.pressed.connect(func():
+		_event_alert_card.visible = false
+		_event_alert_timer = 0.0
+	)
+	ea_right.add_child(ea_close)
+
+	_event_alert_btn = Button.new()
+	_event_alert_btn.custom_minimum_size = Vector2(130, 32)
+	_event_alert_btn.add_theme_font_size_override("font_size", 12)
+	_event_alert_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.88, 0.62, 0.14, 0.96), 12, Color(1.0, 0.92, 0.48, 0.92), 1))
+	_event_alert_btn.visible = false
+	_event_alert_btn.pressed.connect(func():
+		_event_alert_card.visible = false
+		_event_alert_timer = 0.0
+		if _event_alert_action.is_valid():
+			_event_alert_action.call()
+	)
+	ea_right.add_child(_event_alert_btn)
+
+
+func _show_event_alert(title: String, body: String, accent: Color, duration_sec: float = 6.2, action_text: String = "", action_cb: Callable = Callable()) -> void:
+	if _event_alert_card == null:
+		return
+	var sb := Widgets.make_glass_pill(Color(0.05, 0.09, 0.14, 0.96), 16, accent, 2)
+	sb.content_margin_left = 16
+	sb.content_margin_right = 14
+	sb.content_margin_top = 10
+	sb.content_margin_bottom = 10
+	_event_alert_card.add_theme_stylebox_override("panel", sb)
+	_event_alert_title.text = title
+	_event_alert_title.modulate = accent.lightened(0.24)
+	_event_alert_body.text = body
+	_event_alert_action = action_cb
+	if not action_text.is_empty() and action_cb.is_valid():
+		_event_alert_btn.text = action_text
+		_event_alert_btn.visible = true
+	else:
+		_event_alert_btn.visible = false
+	_event_alert_card.visible = true
+	_event_alert_card.modulate.a = 0.0
+	var tw := create_tween()
+	tw.tween_property(_event_alert_card, "modulate:a", 1.0, 0.16)
+	_event_alert_timer = duration_sec
+
+
+func show_strike_timing_preview(progress_ratio: float = 0.34) -> void:
+	if _strike_timing_panel == null or _strike_track == null or _strike_cursor == null:
+		return
+	_strike_timing_panel.visible = true
+	var tw := maxf(360.0, _strike_track.size.x)
+	_strike_cursor.position.x = clampf(progress_ratio, 0.0, 0.98) * (tw - _strike_cursor.size.x)
+
+
+func show_demo_event_alert(kind: String) -> void:
+	match kind:
+		"bait_30s":
+			_show_event_alert(
+				LocalizationManager.t("alert_30s_title") if LocalizationManager != null else "⚠️ Umpan Tidak Cocok!",
+				LocalizationManager.t("alert_30s_body") if LocalizationManager != null else "30 detik berlalu tanpa sambaran — racik ulang umpanmu!",
+				Color(1.0, 0.72, 0.22, 0.95),
+				8.0,
+				LocalizationManager.t("alert_30s_btn") if LocalizationManager != null else "🥣 Racik Ulang Umpan",
+				func(): open_racik_umpan_requested.emit()
+			)
+		"babon":
+			_show_event_alert(
+				LocalizationManager.t("alert_babon_title") if LocalizationManager != null else "🚨 TANGKAPAN SANGAT BESAR (BABON)!",
+				LocalizationManager.t("alert_babon_body") if LocalizationManager != null else "Tarikan sangat berat! Jangan paksa gulung saat ikan lari — mainkan Drag & Tarik-Ulur!",
+				Color(1.0, 0.80, 0.20, 0.96),
+				8.0
+			)
+		"rod_snap":
+			_show_event_alert(
+				LocalizationManager.t("alert_rod_snap_title") if LocalizationManager != null else "💥 JORAN PATAH!",
+				LocalizationManager.t("alert_rod_snap_body_fmt", [85, 6.5]) if LocalizationManager != null else "Beban tarikan melebihi kekuatan joran (Drag 85%, Kapasitas 6.5 kg).",
+				Color(1.0, 0.28, 0.26, 0.96),
+				8.0
+			)
 
 
 func _build_judge_weigh_card() -> void:
@@ -629,6 +925,12 @@ func _apply_hud_localization() -> void:
 		_weigh_spin_hint_lbl.text = LocalizationManager.t("weigh_spin_hint")
 	if _photo_btn != null:
 		_photo_btn.text = LocalizationManager.t("weigh_photo_btn")
+	if _strike_prompt_lbl != null:
+		_strike_prompt_lbl.text = LocalizationManager.t("strike_bar_prompt")
+	if _duel_fish_lbl != null:
+		_duel_fish_lbl.text = LocalizationManager.t("duel_tug_fish")
+	if _duel_you_lbl != null:
+		_duel_you_lbl.text = LocalizationManager.t("duel_tug_you")
 	_refresh_chum_button()
 	_refresh_rig_stoper_buttons()
 	_refresh_rod_durability_badge()
@@ -843,6 +1145,24 @@ func _process(delta: float) -> void:
 		if _weigh_timer <= 0.0:
 			_dismiss_weigh_card()
 
+	if _event_alert_timer > 0.0:
+		_event_alert_timer -= delta
+		if _event_alert_timer <= 0.0 and _event_alert_card != null:
+			_event_alert_card.visible = false
+
+	if _phase_mode == "waiting":
+		_wait_elapsed_sec += delta
+		if _wait_elapsed_sec >= 30.0 and not _wait_30s_alert_shown:
+			_wait_30s_alert_shown = true
+			_trigger_30s_unsuitable_bait_alert()
+	elif _phase_mode == "biting":
+		_bite_elapsed_sec += delta
+		if _strike_timing_panel != null and _strike_timing_panel.visible and _strike_track != null and _strike_cursor != null:
+			var frac: float = clampf(_bite_elapsed_sec / maxf(0.4, _bite_window_sec), 0.0, 1.0)
+			var tw: float = maxf(360.0, _strike_track.size.x)
+			_strike_cursor.position.x = frac * (tw - _strike_cursor.size.x)
+			_strike_cursor.color = Color(1.0, 0.32, 0.28) if frac > 0.68 else Color(1.0, 0.98, 0.80)
+
 	if not visible:
 		if _distance_capsule != null:
 			_distance_capsule.visible = false
@@ -1018,6 +1338,10 @@ func _apply_phase_ui() -> void:
 	if _steer_right_btn != null:
 		_steer_right_btn.visible = is_fight
 	_fight_hint_pill.visible = is_fight
+	if _duel_tug_panel != null:
+		_duel_tug_panel.visible = is_fight
+	if _strike_timing_panel != null:
+		_strike_timing_panel.visible = is_bite
 	_btn_umpan.visible = not is_fight
 	_btn_serok.visible = true
 	_btn_reel.visible = true
@@ -1084,11 +1408,25 @@ func _on_cast_accepted(pid: String, _bpos: Vector3, _enc_id: String, dist_m: flo
 	if pid != AuthenticationManager.player_id and pid != "offline_local":
 		return
 	_phase_mode = "waiting"
+	_wait_elapsed_sec = 0.0
+	_wait_30s_alert_shown = false
 	_wait_top_lbl.text = LocalizationManager.t("hud_waiting_top") if LocalizationManager != null else "Menunggu ikan makan..."
 	var is_glosor := fishing_ctrl != null and String(fishing_ctrl.current_rig_type) == "glosor"
 	var rig_cue := (LocalizationManager.t("hud_wait_glosor") if is_glosor else LocalizationManager.t("hud_wait_float")) if LocalizationManager != null else ("Perhatikan ujung joran & lonceng Glosor!" if is_glosor else "Perhatikan gerakan pelampung!")
 	_wait_bottom_lbl.text = "%s (%.1f m)" % [rig_cue, dist_m]
 	_apply_phase_ui()
+
+
+func _trigger_30s_unsuitable_bait_alert() -> void:
+	AudioManager.play_rule_violation()
+	var title := LocalizationManager.t("alert_30s_title") if LocalizationManager != null else "⚠️ Wah, Sepertinya Umpanmu Tidak Cocok!"
+	var body := LocalizationManager.t("alert_30s_body") if LocalizationManager != null else "Sudah 30 detik tidak dimakan ikan! Coba racik ulang umpan yang lebih sesuai dengan selera kolam ini."
+	var btn_txt := LocalizationManager.t("alert_30s_btn") if LocalizationManager != null else "🥣 Racik Ulang Umpan"
+	_show_event_alert(title, body, Color(1.0, 0.72, 0.22, 0.96), 8.5, btn_txt, func():
+		if fishing_ctrl != null and _phase_mode == "waiting":
+			fishing_ctrl.request_cancel_cast()
+		open_racik_umpan_requested.emit()
+	)
 
 
 func _on_cast_tactical_feedback(payload: Dictionary) -> void:
@@ -1120,6 +1458,11 @@ func _on_feeding_cue(cue: String, _ai_st: String, bait_cond: float) -> void:
 		"fish_rejected_bait":
 			_wait_top_lbl.text = LocalizationManager.t("hud_cue_rej_t") if LocalizationManager != null else "Ikan menolak & menjauh..."
 			_wait_bottom_lbl.text = LocalizationManager.t("hud_cue_rej_b", [cond_pct]) if LocalizationManager != null else ("Umpan diabaikan ikan (Sisa %d%%)" % cond_pct)
+		"bait_unsuitable_30s":
+			_wait_30s_alert_shown = true
+			_wait_top_lbl.text = LocalizationManager.t("alert_30s_title") if LocalizationManager != null else "⚠️ Umpan kurang diminati ikan..."
+			_wait_bottom_lbl.text = LocalizationManager.t("alert_30s_body") if LocalizationManager != null else "Sudah ~30 detik tanpa sambaran — racik ulang umpanmu!"
+			_trigger_30s_unsuitable_bait_alert()
 		"bait_dissolved":
 			_phase_mode = "idle"
 			_wait_bottom_lbl.text = LocalizationManager.t("hud_cue_dissolve") if LocalizationManager != null else "Umpan hancur di air — tambah Tepung agar lebih kalis!"
@@ -1127,11 +1470,23 @@ func _on_feeding_cue(cue: String, _ai_st: String, bait_cond: float) -> void:
 		"fish_rejected_bait_empty":
 			_phase_mode = "idle"
 			_wait_bottom_lbl.text = LocalizationManager.t("hud_cue_zonk") if LocalizationManager != null else "ZONK! Ikan menolak pergi — racikan tidak sesuai selera spesies!"
+			_show_event_alert(
+				LocalizationManager.t("alert_zonk_title") if LocalizationManager != null else "🐟 ZONK! Umpan Ditolak Ikan!",
+				LocalizationManager.t("alert_zonk_body") if LocalizationManager != null else "Ikan mencium umpanmu lalu pergi. Sesuaikan aroma & tekstur dengan ikan target!",
+				Color(1.0, 0.56, 0.24, 0.94),
+				6.5,
+				LocalizationManager.t("alert_30s_btn") if LocalizationManager != null else "🥣 Racik Ulang Umpan",
+				func(): open_racik_umpan_requested.emit()
+			)
 			_apply_phase_ui()
 
 
-func _on_bite_detected(_enc_id: String, intensity: String, _win_ms: int) -> void:
+func _on_bite_detected(_enc_id: String, intensity: String, win_ms: int) -> void:
 	_phase_mode = "biting"
+	_bite_window_sec = clampf(float(win_ms) / 1000.0, 1.1, 3.5)
+	_bite_elapsed_sec = 0.0
+	if _strike_cursor != null:
+		_strike_cursor.position.x = 0.0
 	_wait_top_lbl.text = LocalizationManager.t("hud_bite_top") if LocalizationManager != null else "Umpan disambar!"
 	_wait_bottom_lbl.text = LocalizationManager.t("hud_bite_bottom") if LocalizationManager != null else "Sentak sekarang agar kail terkait di mulut!"
 	_apply_phase_ui()
@@ -1142,12 +1497,42 @@ func _on_hook_resolved(pid: String, hooked: bool, reason: String, h_loc: String,
 		return
 	if hooked:
 		_phase_mode = "fighting"
+		_duel_balance = 0.46
 		_arc_gauge.title_text = LocalizationManager.t("hud_tension_title") if LocalizationManager != null else "Tegangan"
 		if is_foul:
 			_fight_telemetry_lbl.text = LocalizationManager.t("hud_foul_warn", [h_loc.to_upper()]) if LocalizationManager != null else ("PERINGATAN: Gerakan ikan miring (%s)!" % h_loc.to_upper())
+		var stier: String = String(fishing_ctrl.active_size_tier) if fishing_ctrl != null else "medium"
+		if stier == "babon" or stier == "rare_trophy":
+			_show_event_alert(
+				LocalizationManager.t("alert_babon_title") if LocalizationManager != null else "🚨 WAH! TANGKAPANMU SEPERTINYA SANGAT BESAR!",
+				LocalizationManager.t("alert_babon_body") if LocalizationManager != null else "Tarikan super berat terdeteksi! Jangan paksa gulung saat ikan lari — mainkan Drag & Tarik-Ulur agar joran tidak patah!",
+				Color(1.0, 0.82, 0.22, 0.98),
+				6.0
+			)
+		elif stier == "large":
+			_show_event_alert(
+				LocalizationManager.t("alert_large_title") if LocalizationManager != null else "⚡ Tarikan Ikan Besar!",
+				LocalizationManager.t("alert_large_body") if LocalizationManager != null else "Ikan perlawanan kuat tersangkut — jaga irama pompa & ulur senar!",
+				Color(0.38, 0.94, 0.72, 0.94),
+				4.5
+			)
 	else:
 		_phase_mode = "idle"
 		_wait_bottom_lbl.text = LocalizationManager.t("hud_hook_miss", [reason]) if LocalizationManager != null else ("Kail lepas (%s) — Pasang umpan kembali." % reason)
+		if reason in ["early_strike", "false_rub_missed"]:
+			_show_event_alert(
+				LocalizationManager.t("alert_early_strike_title") if LocalizationManager != null else "⚡ Sentakan Terlalu Cepat!",
+				LocalizationManager.t("alert_early_strike_body") if LocalizationManager != null else "Ikan belum menelan umpan penuh! Tunggu pelampung tenggelam mantap baru tekan SENTAK.",
+				Color(1.0, 0.64, 0.24, 0.94),
+				5.2
+			)
+		elif reason in ["late_strike", "late_strike_spit"]:
+			_show_event_alert(
+				LocalizationManager.t("alert_late_strike_title") if LocalizationManager != null else "⏱ Sentakan Terlambat!",
+				LocalizationManager.t("alert_late_strike_body") if LocalizationManager != null else "Ikan sudah memuntahkan umpan! Sentak lebih cepat saat indikator di zona hijau/emas.",
+				Color(1.0, 0.42, 0.30, 0.94),
+				5.2
+			)
 		_update_live_cast_preview(true)
 	_apply_phase_ui()
 
@@ -1212,6 +1597,24 @@ func _on_fight_state_updated(st: Dictionary) -> void:
 		_spool_dir_widget.fish_pull_dir = float(st.get("fish_pull_dir", 0.0))
 		_spool_dir_widget.fight_phase = f_phase
 		_spool_dir_widget.queue_redraw()
+	if _duel_tug_panel != null and _duel_track != null:
+		var target_bal: float = 0.50
+		if net_ok:
+			target_bal = 0.90
+		elif f_phase == "fish_run" or out_spd > 0.15:
+			target_bal = clampf(0.28 - out_spd * 0.08 - tens * 0.10, 0.08, 0.36)
+		elif f_phase == "mud_dive":
+			target_bal = 0.34 if rod_ang < 56.0 else 0.62
+		else:
+			var dist_prog: float = clampf(1.0 - dist / maxf(8.0, fishing_ctrl.last_cast_distance_m if fishing_ctrl != null else 14.0), 0.0, 1.0)
+			target_bal = clampf(0.48 + dist_prog * 0.34 + (0.08 if _holding_reel else -0.06), 0.18, 0.88)
+		_duel_balance = lerpf(_duel_balance, target_bal, 0.24)
+		_duel_fill_fish.anchor_right = _duel_balance
+		_duel_fill_you.anchor_left = _duel_balance
+		var dtw: float = maxf(420.0, _duel_track.size.x)
+		_duel_marker.position.x = clampf(_duel_balance * dtw - _duel_marker.size.x * 0.5, 0.0, dtw - _duel_marker.size.x)
+		var stam_pct: int = clampi(int(round(stam * 100.0)), 0, 100)
+		_duel_stam_lbl.text = LocalizationManager.t("duel_stamina_fmt", [stam_pct]) if LocalizationManager != null else ("Tenaga Ikan: %d%%" % stam_pct)
 	if _drag_slider != null and not _drag_slider.has_focus():
 		_updating_drag_slider = true
 		_drag_slider.value = drag_v
@@ -1222,10 +1625,13 @@ func _on_fight_state_updated(st: Dictionary) -> void:
 
 func _on_fight_event(ev: String, payload: Dictionary) -> void:
 	var pid := String(payload.get("player_id", ""))
-	if pid != AuthenticationManager.player_id:
+	if pid != AuthenticationManager.player_id and pid != "offline_local":
 		return
 	if ev in ["line_snapped", "rod_snapped", "fish_escaped"]:
 		var reason := String(payload.get("reason", ""))
+		var drag_pct: int = int(payload.get("drag_pct", int(round((fight_ctrl.current_drag if fight_ctrl != null else 0.5) * 100.0))))
+		var rod_kg: float = float(payload.get("rod_power_kg", 6.5))
+		var line_kg: float = float(payload.get("line_power_kg", 8.0))
 		_phase_mode = "idle"
 		_holding_reel = false
 		_wait_bottom_pill.visible = true
@@ -1235,12 +1641,38 @@ func _on_fight_event(ev: String, payload: Dictionary) -> void:
 			_wait_bottom_lbl.text = LocalizationManager.t("hud_err_rod_snap", [dur_txt]) if LocalizationManager != null else ("KRAK! JORAN PATAH%s — Perbaiki atau upgrade joran!" % dur_txt)
 			if rem_dur >= 0:
 				_update_rod_durability_visual(rem_dur)
+			_show_event_alert(
+				LocalizationManager.t("alert_rod_snap_title") if LocalizationManager != null else "💥 JORAN PATAH!",
+				LocalizationManager.t("alert_rod_snap_body_fmt", [drag_pct, rod_kg]) if LocalizationManager != null else ("Beban tarikan melebihi kapasitas joran (Drag %d%%, Joran %.1f kg). Turunkan drag atau perbaiki joran!" % [drag_pct, rod_kg]),
+				Color(1.0, 0.26, 0.24, 0.98),
+				7.5,
+				LocalizationManager.t("hud_rod_broken") if LocalizationManager != null else "🔧 Perbaiki",
+				_on_hud_rod_repair_pressed
+			)
 		elif ev == "line_snapped" and reason == "bawal_teeth_cut":
 			_wait_bottom_lbl.text = LocalizationManager.t("hud_err_bawal_cut") if LocalizationManager != null else "PUTUS DIGIGIT BAWAL! Gunakan senar PE / Fluorocarbon / Neklin!"
+			_show_event_alert(
+				LocalizationManager.t("alert_bawal_cut_title") if LocalizationManager != null else "🦷 PUTUS DIGIGIT BAWAL!",
+				LocalizationManager.t("alert_bawal_cut_body") if LocalizationManager != null else "Gigi tajam Bawal memotong senar biasa! Gunakan senar PE / Fluorocarbon / Neklin di Toko.",
+				Color(1.0, 0.34, 0.24, 0.96),
+				7.0
+			)
 		elif ev == "line_snapped":
 			_wait_bottom_lbl.text = LocalizationManager.t("hud_err_line_snap") if LocalizationManager != null else "SENAR PUTUS! Ulur saat lari atau upgrade senar di Toko!"
+			_show_event_alert(
+				LocalizationManager.t("alert_line_snap_title") if LocalizationManager != null else "✂️ SENAR PUTUS!",
+				LocalizationManager.t("alert_line_snap_body_fmt", [line_kg]) if LocalizationManager != null else ("Tegangan melebihi daya tahan senar (%.1f kg). Lepas gulungan saat ikan lari & mainkan Drag!" % line_kg),
+				Color(1.0, 0.32, 0.24, 0.96),
+				7.0
+			)
 		else:
 			_wait_bottom_lbl.text = LocalizationManager.t("hud_err_escaped") if LocalizationManager != null else "IKAN LEPAS (Mocel)! Jaga ketegangan senar."
+			_show_event_alert(
+				LocalizationManager.t("alert_mocel_title") if LocalizationManager != null else "💨 IKAN LEPAS (MOCEL)!",
+				LocalizationManager.t("alert_mocel_body") if LocalizationManager != null else "Senar terlalu kendur sehingga kail terlepas. Jaga tegangan tetap stabil saat bertarung!",
+				Color(1.0, 0.62, 0.24, 0.94),
+				6.0
+			)
 		_apply_phase_ui()
 		_update_live_cast_preview(true)
 
@@ -1248,6 +1680,13 @@ func _on_fight_event(ev: String, payload: Dictionary) -> void:
 func _on_line_cleared(pid: String, reason: String) -> void:
 	if pid != AuthenticationManager.player_id and pid != "offline_local":
 		return
+	if reason == "bite_missed":
+		_show_event_alert(
+			LocalizationManager.t("alert_late_strike_title") if LocalizationManager != null else "⏱ Sambaran Terlewat!",
+			LocalizationManager.t("alert_late_strike_body") if LocalizationManager != null else "Kamu terlambat menyentak! Segera tekan SENTAK saat bar timing di zona hijau/emas.",
+			Color(1.0, 0.44, 0.28, 0.95),
+			5.5
+		)
 	if reason in ["bite_missed", "line_retrieved", "line_snapped", "rod_snapped", "fish_escaped"]:
 		_holding_reel = false
 		_phase_mode = "idle"

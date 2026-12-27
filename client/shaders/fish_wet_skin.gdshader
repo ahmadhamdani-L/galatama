@@ -87,39 +87,40 @@ void fragment() {
 
 	if (species_kind == 0) {
 		// === CLARIAS GARIEPINUS (LELE SANGKURIANG / BABON GALATAMA) ===
-		vec2 skin_uv = vec2(body_u * 8.5, v_local_pos.y * 13.0 + abs(v_local_pos.x) * 5.5);
+		vec2 skin_uv = vec2(body_u * 10.5, v_local_pos.y * 16.0 + abs(v_local_pos.x) * 7.0);
 		float mottle_a = fbm(skin_uv);
-		float mottle_b = noise2(skin_uv * 3.1 + vec2(4.2, -1.8));
-		float blotch = smoothstep(0.32, 0.72, mottle_a * 0.70 + mottle_b * 0.35);
+		float mottle_b = noise2(skin_uv * 2.8 + vec2(4.2, -1.8));
+		float blotch = smoothstep(0.30, 0.68, mottle_a * 0.68 + mottle_b * 0.38);
 
-		// Deep realistic marbled olive-charcoal & muted bronze-brown catfish flank pattern
-		vec3 dorsal_dark = primary_tint * (0.68 + 0.24 * mottle_b);
-		vec3 flank_marble = mix(primary_tint * 0.92, secondary_tint * 0.95, blotch);
-		float dorsal_mask = smoothstep(-0.08, 0.56, up_dot);
-		float belly_mask = smoothstep(-0.06, -0.58, up_dot) * (1.0 - smoothstep(0.68, 0.96, body_u) * 0.58);
+		// Authentic dark charcoal-olive marbled Clarias dorsal back + mottled bronze-grey flanks + pale belly ONLY below!
+		vec3 dorsal_dark = primary_tint * (0.48 + 0.30 * mottle_b);
+		vec3 flank_marble = mix(primary_tint * 0.68, secondary_tint * 0.92, blotch);
+		float dorsal_mask = smoothstep(-0.04, 0.48, up_dot);
+		float belly_mask = smoothstep(-0.22, -0.72, up_dot) * (1.0 - smoothstep(0.65, 0.94, body_u) * 0.65);
 
 		col = mix(flank_marble, dorsal_dark, dorsal_mask);
-		col = mix(col, belly_tint * 0.80, belly_mask);
+		col = mix(col, belly_tint * 0.84, belly_mask);
 
 		// Subtle fleshy rosy lip & gill-plate margin near head
-		float snout_mask = (1.0 - smoothstep(0.0, 0.08, body_u)) * (1.0 - dorsal_mask * 0.65);
-		col = mix(col, vec3(0.42, 0.28, 0.26), snout_mask * 0.52);
+		float snout_mask = (1.0 - smoothstep(0.0, 0.075, body_u)) * (1.0 - dorsal_mask * 0.72);
+		col = mix(col, vec3(0.34, 0.22, 0.20), snout_mask * 0.48);
 		float operculum = exp(-pow((body_u - 0.19) * 28.0, 2.0)) * side_amt;
-		col *= (1.0 - operculum * 0.32);
+		col *= (1.0 - operculum * 0.42);
 
-		// Distinct anatomical Lateral Line ("Gurat Sisi") + subtle pale sensory pores along mid-flank
+		// Distinct anatomical Lateral Line ("Gurat Sisi") + fine sensory pores along mid-flank
 		float lat_y = 0.012 - body_u * 0.010;
 		float lat_dist = abs(v_local_pos.y - lat_y);
-		float lat_band = exp(-lat_dist * 130.0) * smoothstep(0.18, 0.24, body_u) * (1.0 - smoothstep(0.88, 0.96, body_u)) * side_amt;
+		float lat_band = exp(-lat_dist * 145.0) * smoothstep(0.18, 0.24, body_u) * (1.0 - smoothstep(0.88, 0.96, body_u)) * side_amt;
 		float pores = step(0.68, sin(body_u * 210.0));
-		col = mix(col, mix(col * 0.68, belly_tint * 0.72, pores * 0.52), lat_band * 0.68);
+		col = mix(col, mix(col * 0.60, belly_tint * 0.66, pores * 0.48), lat_band * 0.72);
 
 		// Fine wet catfish skin micro-bump
 		float p1 = noise2(skin_uv * 6.5);
 		float p2 = noise2((skin_uv + vec2(0.03, 0.0)) * 6.5);
 		float p3 = noise2((skin_uv + vec2(0.0, 0.03)) * 6.5);
-		n_perturb = vec3(p1 - p2, p1 - p3, 0.0) * 0.32;
-		metal = 0.05;
+		n_perturb = vec3(p1 - p2, p1 - p3, 0.0) * 0.36;
+		metal = 0.08;
+		rough = mix(0.28, 0.11, wetness);
 	} else if (species_kind == 1) {
 		// === CYPRINUS CARPIO (IKAN MAS INDUKAN / BAWAL) ===
 		// Fine organic imbricated overlapping fish scales (no chunky pillows!)

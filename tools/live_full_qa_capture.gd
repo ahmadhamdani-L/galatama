@@ -161,10 +161,29 @@ func _run_live_qa() -> void:
 	await _pause(0.25)
 
 	# ---------------------------------------------------------
-	# PHASE 5: LIVE FIGHT HUD + ROD-SNAP DANGER WARNING + DURABILITY 18%
+	# PHASE 5: LIVE FIGHT HUD + TUG-OF-WAR DUEL BAR + BABON ALERT + ROD-SNAP WARNING
 	# ---------------------------------------------------------
 	var hud = ui._fishing_panel
+	# Capture 50-Lapak Interactive Pond Map Modal first!
+	ui._open_lapak_map_modal()
+	await _pause(0.28)
+	await _snap("qa_live_26_lapak_map_50.png")
+	if ui._lapak_map_modal != null:
+		ui._lapak_map_modal.visible = false
+
+	# Capture Strike Timing Sweet-Spot Bar + 30s Unsuitable Bait Alert Card!
+	hud.show_strike_timing_preview(0.36)
+	hud.show_demo_event_alert("bait_30s")
+	await _pause(0.25)
+	await _snap("qa_live_27_strike_timing_and_30s_alert.png")
+	if hud._strike_timing_panel != null:
+		hud._strike_timing_panel.visible = false
+	if hud._event_alert_card != null:
+		hud._event_alert_card.visible = false
+
+	# Capture Warm Fight Duel (Tug-of-War Bar + Babon Hooked Alert + Rod-Snap Danger + Durability 18%)
 	hud._update_rod_durability_visual(18)
+	hud.show_demo_event_alert("babon")
 	hud._on_fight_state_updated({
 		"distance_m": 8.6,
 		"tension": 0.91,
@@ -182,6 +201,8 @@ func _run_live_qa() -> void:
 	})
 	await _pause(0.25)
 	await _snap("qa_live_11_fight_rod_snap_warning.png")
+	if hud._event_alert_card != null:
+		hud._event_alert_card.visible = false
 	hud._on_line_cleared(auth.player_id, "line_retrieved")
 	hud._update_rod_durability_visual(100)
 
@@ -318,5 +339,5 @@ func _run_live_qa() -> void:
 				p.stop()
 	main_node.queue_free()
 	await _pause(0.15)
-	print("LIVE_QA_ALL_25_SCREENSHOTS_COMPLETE")
+	print("LIVE_QA_ALL_27_SCREENSHOTS_COMPLETE")
 	quit(0)

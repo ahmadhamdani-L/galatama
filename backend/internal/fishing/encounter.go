@@ -275,6 +275,7 @@ type Encounter struct {
 	LastCueState      fishai.BehaviorState `json:"-"`
 	FalseRubDone      bool                 `json:"-"`
 	FalseRubUntil     time.Time            `json:"-"`
+	UnsuitableWarned  bool                 `json:"-"`
 	PendingRejection  bool                 `json:"-"`
 	RejectionCount    int                  `json:"-"`
 	RunBurstTimer     float64              `json:"-"`
@@ -430,6 +431,13 @@ func (e *Encounter) Step(now time.Time, dtSec float64, rng *mrand.Rand) StepEven
 				e.FalseRubDone = true
 				e.FalseRubUntil = now.Add(650 * time.Millisecond)
 				return StepEvent{Type: "feeding_cue", Cue: "false_line_rub"}
+			}
+
+			// Authentic 30-second quiet-water bait suitability warning:
+			// if bait doesn't fit pond species/conditions and angler waits >= 28s, alert them!
+			if !e.UnsuitableWarned && e.Rolled.BiteDelaySec >= 24.0 && now.Sub(e.CastAt).Seconds() >= 28.0 {
+				e.UnsuitableWarned = true
+				return StepEvent{Type: "feeding_cue", Cue: "bait_unsuitable_30s"}
 			}
 
 			// Emit subtle anticipation cues as fish approaches & nibbles
@@ -875,29 +883,29 @@ func (e *Encounter) AttemptHookWithRng(now time.Time, rng *mrand.Rand) (bool, ru
 
 	crossAngleFactor := clamp01(e.LateralDriftM / 6.5) + math.Abs(e.Rolled.ApproachAngleRad)*0.35
 
-	// Case A: Prompt & clean strike within active bite window [0.00 .. 0.76] -> clean MOUTH hook ("Sah Makan")
-	if u <= 0.76 {
+	// Case A: Clean strike within sweet-spot window [0.00 .. 0.68] -> clean MOUTH hook ("Sah Makan")
+	if u <= 0.68 {
 		if rng != nil && crossAngleFactor > 0.85 && roll > 0.94 {
 			return e.engageHook(now, rules.HookGill, "foul_hook_gill")
 		}
 		return e.engageHook(now, rules.HookMouth, "hooked_mouth")
 	}
 
-	// Case B: Late reaction (0.76 .. 1.00] — fish is spitting bait & turning its body/tail away!
+	// Case B: Late reaction (0.68 .. 1.00] — fish is spitting bait & turning away (high miss/foul risk!)
 	if rng != nil {
-		if roll < 0.25 {
+		if roll < 0.45 {
 			e.AIState = fishai.StateEscaping
 			e.FightPhase = PhaseResolved
-			e.ResultState = "hook_slipped"
-			return false, rules.HookNone, "hook_slipped_late"
+			e.ResultState = "missed_hook"
+			return false, rules.HookNone, "late_strike_spit"
 		}
-		if roll < 0.52 {
+		if roll < 0.65 {
 			return e.engageHook(now, rules.HookBody, "foul_hook_body")
 		}
-		if roll < 0.72 {
+		if roll < 0.82 {
 			return e.engageHook(now, rules.HookTail, "foul_hook_tail")
 		}
-		if roll < 0.86 {
+		if roll < 0.94 {
 			return e.engageHook(now, rules.HookFin, "foul_hook_fin")
 		}
 	}

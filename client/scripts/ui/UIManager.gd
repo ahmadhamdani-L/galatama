@@ -112,6 +112,17 @@ var _spectate_cam: Camera3D
 var _spectate_target_pid: String = ""
 var _spectate_angle: float = 0.0
 var _event_reminded_key: String = ""
+var _lapak_rec_card: PanelContainer
+var _lapak_rec_title_lbl: Label
+var _lapak_rec_desc_lbl: Label
+var _lapak_rec_sit_btn: Button
+var _lapak_rec_map_btn: Button
+var _lapak_rec_target_id: int = 14
+var _lapak_map_modal: PanelContainer
+var _lapak_map_title_lbl: Label
+var _lapak_map_grid_a: GridContainer
+var _lapak_map_grid_b: GridContainer
+var _lapak_pick_btn: Button
 
 # Auth & Lobby inputs
 var _server_input: LineEdit
@@ -578,6 +589,104 @@ func _build_ui() -> void:
 	_spectate_back_btn.pressed.connect(_stop_spectating)
 	sp_row.add_child(_spectate_back_btn)
 
+	# Smart Lapak Recommendation Banner (Shows who is sitting where + 1-Tap Sit at Recommended Lapak!)
+	_lapak_rec_card = PanelContainer.new()
+	_lapak_rec_card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.06, 0.13, 0.19, 0.94), 16, Color(0.98, 0.80, 0.24, 0.82), 2))
+	_lapak_rec_card.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_lapak_rec_card.offset_left = -335
+	_lapak_rec_card.offset_top = 66
+	_lapak_rec_card.offset_right = 335
+	_lapak_rec_card.offset_bottom = 146
+	_lapak_rec_card.visible = false
+	add_child(_lapak_rec_card)
+	var lr_row := HBoxContainer.new()
+	lr_row.add_theme_constant_override("separation", 10)
+	_lapak_rec_card.add_child(lr_row)
+	var lr_v := VBoxContainer.new()
+	lr_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lr_v.add_theme_constant_override("separation", 2)
+	lr_row.add_child(lr_v)
+	_lapak_rec_title_lbl = Label.new()
+	_lapak_rec_title_lbl.add_theme_font_size_override("font_size", 13)
+	_lapak_rec_title_lbl.modulate = Color(1.0, 0.88, 0.36)
+	lr_v.add_child(_lapak_rec_title_lbl)
+	_lapak_rec_desc_lbl = Label.new()
+	_lapak_rec_desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lapak_rec_desc_lbl.add_theme_font_size_override("font_size", 12)
+	_lapak_rec_desc_lbl.modulate = Color(0.90, 0.96, 1.0)
+	lr_v.add_child(_lapak_rec_desc_lbl)
+	var lr_btns := VBoxContainer.new()
+	lr_btns.add_theme_constant_override("separation", 4)
+	lr_row.add_child(lr_btns)
+	_lapak_rec_sit_btn = Button.new()
+	_lapak_rec_sit_btn.custom_minimum_size = Vector2(154, 30)
+	_lapak_rec_sit_btn.add_theme_font_size_override("font_size", 12)
+	Art.primary(_lapak_rec_sit_btn)
+	_lapak_rec_sit_btn.pressed.connect(func():
+		AudioManager.play_ui_tap()
+		_lapak_rec_card.visible = false
+		RoomManager.request_sit_station(_lapak_rec_target_id)
+	)
+	lr_btns.add_child(_lapak_rec_sit_btn)
+	_lapak_rec_map_btn = Button.new()
+	_lapak_rec_map_btn.custom_minimum_size = Vector2(154, 26)
+	_lapak_rec_map_btn.add_theme_font_size_override("font_size", 11)
+	_lapak_rec_map_btn.pressed.connect(_open_lapak_map_modal)
+	lr_btns.add_child(_lapak_rec_map_btn)
+
+	# Interactive 50-Lapak Pond Map Modal (#1-#25 North Bank, #26-#50 South Bank)
+	_lapak_map_modal = PanelContainer.new()
+	_lapak_map_modal.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.05, 0.09, 0.14, 0.96), 18, Color(0.98, 0.80, 0.26, 0.78), 2))
+	_lapak_map_modal.set_anchors_preset(Control.PRESET_CENTER)
+	_lapak_map_modal.offset_left = -430
+	_lapak_map_modal.offset_top = -235
+	_lapak_map_modal.offset_right = 430
+	_lapak_map_modal.offset_bottom = 235
+	_lapak_map_modal.visible = false
+	add_child(_lapak_map_modal)
+	var lm_v := VBoxContainer.new()
+	lm_v.add_theme_constant_override("separation", 8)
+	_lapak_map_modal.add_child(lm_v)
+	var lm_hdr := HBoxContainer.new()
+	lm_v.add_child(lm_hdr)
+	_lapak_map_title_lbl = Label.new()
+	_lapak_map_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lapak_map_title_lbl.add_theme_font_size_override("font_size", 14)
+	_lapak_map_title_lbl.modulate = Color(1.0, 0.90, 0.44)
+	lm_hdr.add_child(_lapak_map_title_lbl)
+	var lm_cls := Button.new()
+	lm_cls.text = "✕"
+	lm_cls.custom_minimum_size = Vector2(36, 30)
+	lm_cls.pressed.connect(func(): _lapak_map_modal.visible = false)
+	lm_hdr.add_child(lm_cls)
+	var lm_scroll := ScrollContainer.new()
+	lm_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	lm_v.add_child(lm_scroll)
+	var lm_inner := VBoxContainer.new()
+	lm_inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lm_inner.add_theme_constant_override("separation", 8)
+	lm_scroll.add_child(lm_inner)
+	var wa_lbl := Label.new()
+	wa_lbl.add_theme_font_size_override("font_size", 12)
+	wa_lbl.modulate = Color(0.54, 0.96, 0.76)
+	wa_lbl.text = "DERET UTARA — WILAYAH A (#1–#25)"
+	lm_inner.add_child(wa_lbl)
+	_lapak_map_grid_a = GridContainer.new()
+	_lapak_map_grid_a.columns = 5
+	_lapak_map_grid_a.add_theme_constant_override("h_separation", 6)
+	_lapak_map_grid_a.add_theme_constant_override("v_separation", 6)
+	lm_inner.add_child(_lapak_map_grid_a)
+	var wb_lbl := Label.new()
+	wb_lbl.add_theme_font_size_override("font_size", 12)
+	wb_lbl.modulate = Color(0.54, 0.84, 1.0)
+	wb_lbl.text = "DERET SELATAN — WILAYAH B (#26–#50)"
+	lm_inner.add_child(wb_lbl)
+	_lapak_map_grid_b = GridContainer.new()
+	_lapak_map_grid_b.columns = 5
+	_lapak_map_grid_b.add_theme_constant_override("h_separation", 6)
+	_lapak_map_grid_b.add_theme_constant_override("v_separation", 6)
+	lm_inner.add_child(_lapak_map_grid_b)
+
 	# Drawer Modal & Pond Rules Modal
 	_drawer_modal = SocialShopModalScript.new()
 	_drawer_modal.set_anchors_preset(Control.PRESET_CENTER)
@@ -900,7 +1009,7 @@ func _build_bottom_left_joystick_and_location() -> void:
 	loc_pill.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	loc_pill.offset_left = 16
 	loc_pill.offset_top = -66
-	loc_pill.offset_right = 342
+	loc_pill.offset_right = 428
 	loc_pill.offset_bottom = -16
 	_ingame_hud_root.add_child(loc_pill)
 
@@ -935,6 +1044,15 @@ func _build_bottom_left_joystick_and_location() -> void:
 	_kocok_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.16, 0.24, 0.14, 0.90), 14, Color(0.98, 0.82, 0.28, 0.65), 1))
 	_kocok_btn.pressed.connect(func(): RoomManager.request_draw_lapak())
 	l_row.add_child(_kocok_btn)
+
+	_lapak_pick_btn = Button.new()
+	_lapak_pick_btn.text = "🗺"
+	_lapak_pick_btn.tooltip_text = "Peta Lapak (#1–#50) & Rekomendasi Pemain"
+	_lapak_pick_btn.custom_minimum_size = Vector2(40, 38)
+	_lapak_pick_btn.add_theme_font_size_override("font_size", 15)
+	_lapak_pick_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.10, 0.22, 0.30, 0.90), 14, Color(0.45, 0.86, 1.0, 0.65), 1))
+	_lapak_pick_btn.pressed.connect(_open_lapak_map_modal)
+	l_row.add_child(_lapak_pick_btn)
 
 	_sit_tap = Button.new()
 	_sit_tap.text = "Duduk"
@@ -2093,6 +2211,10 @@ func _on_room_joined(_info: Dictionary) -> void:
 
 func _on_room_left(_reason: String) -> void:
 	_stop_spectating()
+	if _lapak_rec_card != null:
+		_lapak_rec_card.visible = false
+	if _lapak_map_modal != null:
+		_lapak_map_modal.visible = false
 	_was_disconnected_in_room = false
 	if _reconnect_banner != null:
 		_reconnect_banner.visible = false
@@ -2116,10 +2238,14 @@ func _on_room_snapshot(summary: Dictionary, _count: int) -> void:
 	if rem > 0:
 		_round_clock_lbl.text = _format_hms(rem)
 	_refresh_telemetry_bar()
+	_refresh_lapak_recommendation()
 
 
 func _on_stations_changed(_st: Dictionary) -> void:
 	_refresh_telemetry_bar()
+	_refresh_lapak_recommendation()
+	if _lapak_map_modal != null and _lapak_map_modal.visible:
+		_rebuild_lapak_map_grids()
 
 
 func _on_live_leaderboard_updated(_mode: String, entries: Array) -> void:
@@ -2319,6 +2445,141 @@ func _stop_spectating() -> void:
 		var cam: Camera3D = RoomManager._local_player.get_camera_3d()
 		if cam != null:
 			cam.current = true
+
+
+func _compute_recommended_lapak_info() -> Dictionary:
+	var occ_names: Dictionary = {}
+	var occ_stations: Array[int] = []
+	for st_k in RoomManager.station_owners.keys():
+		var st_i: int = int(st_k)
+		var owner_pid: String = String(RoomManager.station_owners[st_k])
+		var nm := "Angler"
+		if owner_pid == AuthenticationManager.player_id:
+			nm = AuthenticationManager.display_name
+		elif RoomManager._remote_players.has(owner_pid):
+			nm = String(RoomManager._remote_players[owner_pid].get("display_name"))
+		occ_names[st_i] = nm
+		if owner_pid != AuthenticationManager.player_id:
+			occ_stations.append(st_i)
+	occ_stations.sort()
+
+	var rec_id := 14
+	var nearby_desc := ""
+	if not occ_stations.is_empty():
+		# Pick an open lapak right next to active real anglers so players can immediately fish side-by-side!
+		var best_st := -1
+		var best_dist := 999
+		for cand in range(1, 51):
+			if occ_names.has(cand):
+				continue
+			var min_d := 999
+			for os in occ_stations:
+				var d := absi(cand - os)
+				if d < min_d:
+					min_d = d
+			if min_d >= 1 and min_d < best_dist:
+				best_dist = min_d
+				best_st = cand
+		if best_st > 0:
+			rec_id = best_st
+		var peer_tags: PackedStringArray = []
+		for os in occ_stations:
+			if peer_tags.size() < 2:
+				peer_tags.append("%s (#%d)" % [String(occ_names.get(os, "Angler")), os])
+		nearby_desc = " & ".join(peer_tags)
+	return {
+		"recommended_id": rec_id,
+		"occupied_names": occ_names,
+		"remote_count": occ_stations.size(),
+		"nearby_desc": nearby_desc,
+	}
+
+
+func _refresh_lapak_recommendation() -> void:
+	if _lapak_rec_card == null:
+		return
+	var cli_auto := _auto_online or ("--autostart-online" in OS.get_cmdline_user_args())
+	if not _ingame_hud_root.visible or RoomManager.local_station_id > 0 or cli_auto:
+		_lapak_rec_card.visible = false
+		return
+	var info := _compute_recommended_lapak_info()
+	_lapak_rec_target_id = int(info["recommended_id"])
+	_lapak_rec_title_lbl.text = LocalizationManager.t("lapak_rec_hdr") if LocalizationManager != null else "⭐ REKOMENDASI LAPAK UNTUKMU"
+	var rcnt: int = int(info["remote_count"])
+	if rcnt > 0:
+		_lapak_rec_desc_lbl.text = LocalizationManager.t("lapak_rec_near_fmt", [_lapak_rec_target_id, String(info["nearby_desc"]), rcnt]) if LocalizationManager != null else ("Lapak #%d kosong & bersebelahan dengan %s (%d pemancing aktif!)" % [_lapak_rec_target_id, String(info["nearby_desc"]), rcnt])
+	else:
+		var pt := "Lele Sangkuriang"
+		if RoomManager.current_pond_id in ["pond_subang", "pond_cikole"]:
+			pt = "Ikan Mas"
+		elif RoomManager.current_pond_id == "pond_bogor_vip":
+			pt = "Patin & Mas Babon"
+		elif RoomManager.current_pond_id == "pond_bekasi":
+			pt = "Bawal & Lele Monster"
+		_lapak_rec_desc_lbl.text = LocalizationManager.t("lapak_rec_empty_fmt", [_lapak_rec_target_id, pt]) if LocalizationManager != null else ("Lapak #%d kosong menghadap titik blukutuk · Target: %s" % [_lapak_rec_target_id, pt])
+	_lapak_rec_sit_btn.text = LocalizationManager.t("lapak_sit_rec_btn", [_lapak_rec_target_id]) if LocalizationManager != null else ("⭐ Duduk Lapak #%d" % _lapak_rec_target_id)
+	_lapak_rec_map_btn.text = LocalizationManager.t("lapak_map_btn") if LocalizationManager != null else "🗺 Pilih Lapak"
+	_lapak_rec_card.visible = true
+
+
+func _open_lapak_map_modal() -> void:
+	AudioManager.play_ui_tap()
+	if _lapak_map_modal == null:
+		return
+	_lapak_map_title_lbl.text = LocalizationManager.t("lapak_map_title") if LocalizationManager != null else "PETA LAPAK KOLAM (#1–#50) · HIJAU=KOSONG · BIRU=TERISI · EMAS=REKOMENDASI"
+	_rebuild_lapak_map_grids()
+	_lapak_map_modal.visible = true
+
+
+func _rebuild_lapak_map_grids() -> void:
+	if _lapak_map_grid_a == null or _lapak_map_grid_b == null:
+		return
+	for ch in _lapak_map_grid_a.get_children():
+		ch.queue_free()
+	for ch in _lapak_map_grid_b.get_children():
+		ch.queue_free()
+	var info := _compute_recommended_lapak_info()
+	var rec_id: int = int(info["recommended_id"])
+	var occ_names: Dictionary = info["occupied_names"]
+
+	for st_i in range(1, 51):
+		var is_occ: bool = occ_names.has(st_i)
+		var is_me: bool = (st_i == RoomManager.local_station_id)
+		var is_rec: bool = (not is_occ and st_i == rec_id)
+		var btn := Button.new()
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.custom_minimum_size = Vector2(0, 34)
+		btn.add_theme_font_size_override("font_size", 11)
+		if is_me:
+			btn.text = "✓ #%02d (Anda)" % st_i
+			btn.disabled = true
+			btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.14, 0.34, 0.24, 0.95), 8, Color(0.36, 0.98, 0.64, 0.90), 2))
+		elif is_occ:
+			var nm := String(occ_names[st_i]).left(9)
+			btn.text = "👤 #%02d %s" % [st_i, nm]
+			btn.disabled = true
+			btn.tooltip_text = LocalizationManager.t("lapak_occ_tip", [String(occ_names[st_i])]) if LocalizationManager != null else ("Terisi: %s" % String(occ_names[st_i]))
+			btn.add_theme_stylebox_override("disabled", Widgets.make_glass_pill(Color(0.12, 0.20, 0.34, 0.90), 8, Color(0.42, 0.72, 1.0, 0.55), 1))
+		elif is_rec:
+			btn.text = "⭐ #%02d" % st_i
+			btn.tooltip_text = LocalizationManager.t("lapak_free_tip", [st_i]) if LocalizationManager != null else ("Kosong — klik untuk duduk di Lapak #%d" % st_i)
+			btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.28, 0.22, 0.06, 0.95), 8, Color(1.0, 0.84, 0.22, 0.95), 2))
+		else:
+			btn.text = "#%02d" % st_i
+			btn.tooltip_text = LocalizationManager.t("lapak_free_tip", [st_i]) if LocalizationManager != null else ("Kosong — klik untuk duduk di Lapak #%d" % st_i)
+			btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.08, 0.17, 0.14, 0.90), 8, Color(0.32, 0.80, 0.58, 0.42), 1))
+		var target_st := st_i
+		btn.pressed.connect(func():
+			AudioManager.play_ui_tap()
+			_lapak_map_modal.visible = false
+			if _lapak_rec_card != null:
+				_lapak_rec_card.visible = false
+			RoomManager.request_sit_station(target_st)
+		)
+		if st_i <= 25:
+			_lapak_map_grid_a.add_child(btn)
+		else:
+			_lapak_map_grid_b.add_child(btn)
 
 
 func _on_station_btn_pressed() -> void:

@@ -616,19 +616,33 @@ func RollEncounterForZone(rng *rand.Rand, ctx EncounterRollContext) RolledFish {
 		spotDelayFactor *= 0.88
 	}
 
-	// Realistic patient Galatama wait time (3.8s - 9.4s base; ruined/wrong bait drags out to 14s-28s!)
-	rawDelay := ((3.8 + rng.Float64()*5.6) * zoneTimeFactor * spotDelayFactor) / bestAff
+	// Realistic Galatama wait time scaled by genuine bait suitability:
+	// - Great species-matched bait (>=1.15): responsive 6.5s - 13.5s
+	// - Average bait (0.85..1.15): patient 15.0s - 24.5s
+	// - Mismatched / poor bait (<0.85 or poor): slow 33.0s - 52.0s (triggers 30s "bait unsuitable" guidance!)
+	var baseDelay float64
+	if ctx.BaitQualityTier == "poor" || bestAff < 0.72 {
+		baseDelay = 34.0 + rng.Float64()*18.0
+	} else if bestAff < 0.90 {
+		baseDelay = 25.0 + rng.Float64()*13.0
+	} else if bestAff >= 1.15 {
+		baseDelay = 6.5 + rng.Float64()*7.0
+	} else {
+		baseDelay = 14.5 + rng.Float64()*9.5
+	}
+	rawDelay := baseDelay * zoneTimeFactor * spotDelayFactor
 	biteDelay := math.Max(0.08, rawDelay*delayScale)
 
-	windowSec := 2.5
+	// Tighter, skill-based strike timing window: angler must strike cleanly inside the bite window!
+	windowSec := 2.15
 	intensity := "normal"
 	if weight >= 5.8 {
 		intensity = "strong"
-		windowSec = 2.2
+		windowSec = 1.85
 	}
 	if rarity == "legendary" {
 		intensity = "monster"
-		windowSec = 2.0
+		windowSec = 1.60
 	}
 
 	// Non-uniform morphological size class (Small / Medium / Large / Babon / Rare Trophy)

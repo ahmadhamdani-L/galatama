@@ -37,6 +37,7 @@ var _strike_kick := 0.0
 var _cast_punch := 0.0
 var _fight_tension_cam := 0.0
 var _fight_rod_lift_cam := 0.0
+var _fight_pull_dir_cam := 0.0
 var _is_fighting_cam := false
 var _camera_pivot: Node3D
 var _camera_3d: Camera3D
@@ -196,9 +197,9 @@ func on_bite_detected(bite_style: String = "") -> void:
 
 
 func on_hook_attempt() -> void:
-	_strike_kick = 1.0
+	_strike_kick = 1.35
 	if _humanoid != null:
-		_humanoid.set_rod_bend(0.65)
+		_humanoid.set_rod_bend(0.72)
 		_humanoid.play_one_shot("hook_setting", 0.50, "fish_fight", 0.08)
 
 
@@ -206,8 +207,9 @@ func on_fight_state(distance_m: float, tension: float, rod_angle_deg: float, is_
 	_is_fighting_cam = true
 	_fight_tension_cam = clampf(tension, 0.0, 1.0)
 	_fight_rod_lift_cam = clampf((rod_angle_deg - 45.0) / 30.0, -0.5, 1.0)
-	if tension > 0.85:
-		_strike_kick = maxf(_strike_kick, tension * 0.46)
+	_fight_pull_dir_cam = lerpf(_fight_pull_dir_cam, clampf(pull_dir, -1.0, 1.0), 0.25)
+	if tension > 0.80 or headshake > 0.65:
+		_strike_kick = maxf(_strike_kick, maxf(tension * 0.56, headshake * 0.42))
 	if _humanoid != null:
 		_humanoid.set_rod_visible(true)
 		var pump_bonus: float = maxf(0.0, _fight_rod_lift_cam) * 0.16
@@ -252,6 +254,7 @@ func on_line_cleared(reason: String = "") -> void:
 	_is_fighting_cam = false
 	_fight_tension_cam = 0.0
 	_fight_rod_lift_cam = 0.0
+	_fight_pull_dir_cam = 0.0
 	if _humanoid != null:
 		if reason == "rod_snapped":
 			# Dramatic 3D whip-back flex recoil + golden splinter spark burst at the rod tip!
@@ -429,18 +432,21 @@ func _physics_process(delta: float) -> void:
 		var breath_y: float = 0.008 * sin(_breath_time * 1.65)
 		var breath_x: float = 0.005 * cos(_breath_time * 0.95)
 		var tension_tremor: float = 0.0
-		if _is_fighting_cam and _fight_tension_cam > 0.58:
-			tension_tremor = (_fight_tension_cam - 0.58) * 0.032 * sin(_breath_time * 42.0)
-		target_cam_pos.x += breath_x + tension_tremor * 0.55
-		target_cam_pos.y += breath_y + 0.038 * _strike_kick * sin(_breath_time * 36.0) + tension_tremor
+		if _is_fighting_cam and _fight_tension_cam > 0.46:
+			tension_tremor = (_fight_tension_cam - 0.46) * 0.044 * sin(_breath_time * 46.0)
+		target_cam_pos.x += breath_x + tension_tremor * 0.65
+		target_cam_pos.y += breath_y + 0.044 * _strike_kick * sin(_breath_time * 38.0) + tension_tremor
 		if _is_fighting_cam:
-			target_look.y += _fight_rod_lift_cam * 0.34
-			target_cam_pos.z -= maxf(0.0, _fight_rod_lift_cam) * 0.06
+			# Warm, intimate battle framing: lean camera laterally with fish run & tighten FOV under heavy tension!
+			target_cam_pos.x += _fight_pull_dir_cam * 0.14
+			target_cam_pos.z -= 0.10 + maxf(0.0, _fight_rod_lift_cam) * 0.09
+			target_look.x += _fight_pull_dir_cam * 1.15
+			target_look.y += _fight_rod_lift_cam * 0.42
 		var target_fov: float = 60.0
 		if _is_charging_cast:
 			target_fov = 56.2
 		elif _is_fighting_cam:
-			target_fov = 58.6 - _fight_tension_cam * 1.6 + _strike_kick * 1.8
+			target_fov = 56.4 - _fight_tension_cam * 6.8 + _strike_kick * 2.2
 		else:
 			target_fov = 60.0 + _cast_punch * 2.8 + _strike_kick * 2.2
 		_camera_3d.fov = lerpf(_camera_3d.fov, target_fov, minf(1.0, delta * 6.5))

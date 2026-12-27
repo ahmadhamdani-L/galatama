@@ -263,10 +263,10 @@ static func apply_lifelike_wet_shader(fish_instance: Node3D, species_spec: Varia
 				sh.set_shader_parameter("belly_tint", Color(0.86, 0.22, 0.11))
 			else:
 				sh.set_shader_parameter("species_kind", 0)
-				sh.set_shader_parameter("primary_tint", Color(0.16, 0.18, 0.13))
-				sh.set_shader_parameter("secondary_tint", Color(0.32, 0.28, 0.19))
-				sh.set_shader_parameter("belly_tint", Color(0.70, 0.67, 0.59))
-			sh.set_shader_parameter("wetness", 0.95)
+				sh.set_shader_parameter("primary_tint", Color(0.10, 0.11, 0.08))
+				sh.set_shader_parameter("secondary_tint", Color(0.24, 0.22, 0.15))
+				sh.set_shader_parameter("belly_tint", Color(0.68, 0.65, 0.58))
+			sh.set_shader_parameter("wetness", 0.96)
 			mi.set_surface_override_material(s, sh)
 
 
@@ -438,8 +438,8 @@ func show_landed_fish_inspection(cam: Camera3D, payload: Dictionary) -> void:
 	_inspect_root.global_position = st_pos + Vector3(1.10, 1.02, -1.60).rotated(Vector3.UP, yaw)
 	_display.text = LocalizationManager.format_weight_kg(weight_kg, true) if LocalizationManager != null else ("%.2f KG" % weight_kg).replace(".", ",")
 	_inspect_root.visible = true
-	_scale_cam.position = Vector3(1.74, 0.48, 0.24)
-	_scale_cam.look_at(_inspect_root.to_global(Vector3(0.0, 0.14, -0.44)), Vector3.UP)
+	_scale_cam.position = Vector3(1.66, 0.38, 0.22)
+	_scale_cam.look_at(_inspect_root.to_global(Vector3(-0.04, 0.15, -0.52)), Vector3.UP)
 	_inspect_timer = 6.2
 
 	# Brief 0.52s bankside serokan scoop moment before switching to close-up Panitia Weigh-Scale camera!
@@ -558,51 +558,95 @@ func _build_catch_inspection_actor() -> void:
 	_inspect_hook_pin = Node3D.new()
 	_inspect_turntable.add_child(_inspect_hook_pin)
 
-	# Dedicated Soft 3-Point Weigh-Station Illumination (balanced exposure so scales & mottled skin retain rich color depth!)
+	# Dedicated Soft 3-Point Weigh-Station Illumination (golden key + cool pond bounce rim so dark wet fish & scales pop!)
 	var key_l := OmniLight3D.new()
-	key_l.position = Vector3(1.20, 0.92, -0.10)
-	key_l.light_color = Color(1.0, 0.96, 0.88)
-	key_l.light_energy = 0.72
-	key_l.omni_range = 3.4
+	key_l.position = Vector3(1.25, 0.96, 0.04)
+	key_l.light_color = Color(1.0, 0.95, 0.86)
+	key_l.light_energy = 0.88
+	key_l.omni_range = 3.8
 	_inspect_root.add_child(key_l)
 
 	var rim_l := OmniLight3D.new()
-	rim_l.position = Vector3(-0.68, 0.78, -0.95)
-	rim_l.light_color = Color(0.76, 0.92, 1.0)
-	rim_l.light_energy = 0.50
-	rim_l.omni_range = 2.8
+	rim_l.position = Vector3(-0.62, 0.84, -0.96)
+	rim_l.light_color = Color(0.74, 0.92, 1.0)
+	rim_l.light_energy = 0.62
+	rim_l.omni_range = 3.2
 	_inspect_root.add_child(rim_l)
 
-	# Official Panitia Weigh Judge ("Kang Dedi") standing beside the gantry inspecting the digital scale!
+	# Official Panitia Weigh Judge ("Kang Dedi") standing naturally behind-left of the gantry (head, cap & clipboard 100% framed below top HUD and clear of right Weigh-In card!)
 	_panitia_judge = HumanoidScene.instantiate() as Node3D
-	_panitia_judge.position = Vector3(-0.62, -1.02, -0.46)
-	_panitia_judge.rotation.y = PI * 0.46
+	_panitia_judge.position = Vector3(-1.05, -1.18, -0.08)
+	_panitia_judge.rotation.y = 1.98
+	var angler_sh := preload("res://shaders/angler_surface.gdshader")
 	var j_body := _panitia_judge.get_node_or_null("AnglerRig/Skeleton3D/AnglerBodyMesh") as MeshInstance3D
 	if j_body != null and j_body.mesh != null:
-		var judge_vest := StandardMaterial3D.new()
-		judge_vest.albedo_color = Color(0.20, 0.34, 0.22)
-		judge_vest.roughness = 0.68
 		for s in range(j_body.mesh.get_surface_count()):
 			var bmat := j_body.mesh.surface_get_material(s)
-			if bmat != null and (bmat.resource_name.begins_with("Mat_Shirt") or bmat.resource_name == "Mat_IndonesianJersey"):
-				j_body.set_surface_override_material(s, judge_vest)
+			if bmat == null:
+				continue
+			var rname := bmat.resource_name
+			if rname == "Mat_Skin":
+				var sk_sh := ShaderMaterial.new()
+				sk_sh.shader = angler_sh
+				sk_sh.set_shader_parameter("surface_kind", 0)
+				sk_sh.set_shader_parameter("pigment", Color(0.56, 0.36, 0.24))
+				j_body.set_surface_override_material(s, sk_sh)
+			elif rname == "Mat_Hair":
+				var hr_sh := ShaderMaterial.new()
+				hr_sh.shader = angler_sh
+				hr_sh.set_shader_parameter("surface_kind", 1)
+				hr_sh.set_shader_parameter("pigment", Color(0.03, 0.026, 0.024))
+				j_body.set_surface_override_material(s, hr_sh)
+			elif rname.begins_with("Mat_Shirt") or rname == "Mat_IndonesianJersey":
+				var vest_sh := ShaderMaterial.new()
+				vest_sh.shader = angler_sh
+				vest_sh.set_shader_parameter("surface_kind", 3)
+				vest_sh.set_shader_parameter("pigment", Color(0.11, 0.26, 0.19) if rname != "Mat_ShirtAccent" else Color(0.86, 0.68, 0.18))
+				j_body.set_surface_override_material(s, vest_sh)
 	var j_cap := _panitia_judge.get_node_or_null("AnglerRig/Skeleton3D/HatCapMesh") as Node3D
 	var j_caping := _panitia_judge.get_node_or_null("AnglerRig/Skeleton3D/HatCapingMesh") as Node3D
 	if j_cap != null:
-		j_cap.visible = false
+		j_cap.visible = true
 	if j_caping != null:
-		j_caping.visible = true
+		j_caping.visible = false
+	# Attach sleek Official Panitia Clipboard to Judge's Left Hand so his pose is natural & grounded!
+	var j_skel := _panitia_judge.get_node_or_null("AnglerRig/Skeleton3D") as Skeleton3D
+	if j_skel != null and j_skel.find_bone("Hand.L") >= 0:
+		var clip_attach := BoneAttachment3D.new()
+		clip_attach.bone_name = "Hand.L"
+		j_skel.add_child(clip_attach)
+		var board_m := MeshInstance3D.new()
+		var b_box := BoxMesh.new()
+		b_box.size = Vector3(0.22, 0.014, 0.30)
+		var b_mat := StandardMaterial3D.new()
+		b_mat.albedo_color = Color(0.24, 0.15, 0.08)
+		b_mat.roughness = 0.62
+		b_box.material = b_mat
+		board_m.mesh = b_box
+		board_m.position = Vector3(0.02, 0.08, 0.04)
+		board_m.rotation_degrees = Vector3(68.0, 12.0, -14.0)
+		clip_attach.add_child(board_m)
+		var paper_m := MeshInstance3D.new()
+		var p_box := BoxMesh.new()
+		p_box.size = Vector3(0.18, 0.004, 0.25)
+		var p_mat := StandardMaterial3D.new()
+		p_mat.albedo_color = Color(0.95, 0.94, 0.90)
+		p_mat.roughness = 0.78
+		p_box.material = p_mat
+		paper_m.mesh = p_box
+		paper_m.position = Vector3(0.0, 0.010, 0.0)
+		board_m.add_child(paper_m)
 	var j_anim := _panitia_judge.get_node_or_null("AnimationPlayer") as AnimationPlayer
-	if j_anim != null and j_anim.has_animation("idle_standing"):
-		var ja := j_anim.get_animation("idle_standing")
+	if j_anim != null and j_anim.has_animation("judge_inspect_weigh"):
+		var ja := j_anim.get_animation("judge_inspect_weigh")
 		if ja != null:
 			ja.loop_mode = Animation.LOOP_LINEAR
-		j_anim.play("idle_standing")
+		j_anim.play("judge_inspect_weigh")
 	_inspect_root.add_child(_panitia_judge)
 
 	_inspect_root.add_child(_scale_cam)
 	_scale_cam.current = false
-	_scale_cam.fov = 46.0
+	_scale_cam.fov = 43.0
 	_inspect_root.add_child(_tray)
 	_inspect_root.add_child(_sling_root)
 
@@ -820,14 +864,14 @@ func _build_catch_inspection_actor() -> void:
 
 	_hook_halo_mat = StandardMaterial3D.new()
 	_hook_halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_hook_halo_mat.albedo_color = Color(0.16, 0.96, 0.56, 0.85)
+	_hook_halo_mat.albedo_color = Color(0.16, 0.96, 0.56, 0.62)
 	_hook_halo_mat.emission_enabled = true
 	_hook_halo_mat.emission = Color(0.16, 0.96, 0.56)
-	_hook_halo_mat.emission_energy_multiplier = 1.6
+	_hook_halo_mat.emission_energy_multiplier = 1.15
 	var halo_torus := TorusMesh.new()
-	halo_torus.inner_radius = 0.036
-	halo_torus.outer_radius = 0.048
-	halo_torus.rings = 20
+	halo_torus.inner_radius = 0.022
+	halo_torus.outer_radius = 0.027
+	halo_torus.rings = 24
 	halo_torus.ring_segments = 10
 	halo_torus.material = _hook_halo_mat
 	var halo_mi := MeshInstance3D.new()

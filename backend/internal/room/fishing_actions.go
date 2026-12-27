@@ -52,13 +52,15 @@ func (r *Room) stepFishingEncounters(acc *roomStateAccess, dtSec float64) {
 		switch ev.Type {
 		case "feeding_cue", "fish_rejected_bait":
 			acc.sendDirect(slot.sub, "", "FEEDING_CUE", map[string]any{
-				"player_id":      pid,
-				"encounter_id":   enc.EncounterID,
-				"cue":            ev.Cue,
-				"ai_state":       string(enc.AIState),
-				"bite_style":     enc.Rolled.BiteStyle,
-				"fish_family":    fishFamilyForSpecies(enc.SpeciesID),
-				"bait_condition": math.Round(enc.BaitCondition*100) / 100,
+				"player_id":        pid,
+				"encounter_id":     enc.EncounterID,
+				"cue":              ev.Cue,
+				"ai_state":         string(enc.AIState),
+				"bite_style":       enc.Rolled.BiteStyle,
+				"fish_family":      fishFamilyForSpecies(enc.SpeciesID),
+				"bait_condition":   math.Round(enc.BaitCondition*100) / 100,
+				"bait_suitability": enc.Rolled.BaitSuitability,
+				"wait_elapsed_sec": int(now.Sub(enc.CastAt).Seconds()),
 			})
 
 		case "bait_dissolved":
@@ -129,11 +131,15 @@ func (r *Room) stepFishingEncounters(acc *roomStateAccess, dtSec float64) {
 				dcancel()
 			}
 			evPayload := map[string]any{
-				"player_id":    pid,
-				"encounter_id": enc.EncounterID,
-				"event":        ev.PublicEvent,
-				"outcome":      enc.ResultState,
-				"reason":       enc.FailureReason,
+				"player_id":      pid,
+				"encounter_id":   enc.EncounterID,
+				"event":          ev.PublicEvent,
+				"outcome":        enc.ResultState,
+				"reason":         enc.FailureReason,
+				"rod_power_kg":   math.Round(enc.Gear.RodPowerKg*10) / 10,
+				"line_power_kg":  math.Round(enc.Gear.LinePowerKg*10) / 10,
+				"drag_pct":       int(math.Round(enc.DragConfiguration * 100)),
+				"fish_size_hint": enc.Rolled.SizeTier,
 			}
 			if ev.Type == "rod_snapped" {
 				evPayload["rod_id"] = enc.Gear.RodID
@@ -702,6 +708,8 @@ func (r *Room) HandleHookRequest(playerID, reqID, encounterID string) {
 				"size_tier":     enc.Rolled.SizeTier,
 				"species_id":    enc.SpeciesID,
 				"fish_family":   fishFamilyForSpecies(enc.SpeciesID),
+				"rod_power_kg":  math.Round(enc.Gear.RodPowerKg*10) / 10,
+				"line_power_kg": math.Round(enc.Gear.LinePowerKg*10) / 10,
 				"reason":        reason,
 			}, "")
 			acc.sendDirect(slot.sub, reqID, "FIGHT_STATE", enc.ClientFightSnapshot())

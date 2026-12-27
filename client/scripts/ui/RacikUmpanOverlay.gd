@@ -124,6 +124,8 @@ var _tekstur_lbl: Label
 var _ikat_lbl: Label
 var _tarik_lbl: Label
 var _target_lbl: Label
+var _suitability_pill: PanelContainer
+var _suitability_lbl: Label
 var _rule_lbl: Label
 var _campur_btn: Button
 var _pasang_btn: Button
@@ -427,6 +429,15 @@ func _build_ui() -> void:
 	_ikat_lbl = _add_detail_row(dv, "Daya Ikat : Baik")
 	_tarik_lbl = _add_detail_row(dv, "Daya Tarik : Tinggi")
 	_target_lbl = _add_detail_row(dv, "Target Ikan : Lele, Bawal")
+
+	_suitability_pill = PanelContainer.new()
+	_suitability_pill.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.08, 0.24, 0.16, 0.94), 10, Color(0.32, 0.96, 0.58, 0.75), 1))
+	dv.add_child(_suitability_pill)
+	_suitability_lbl = Label.new()
+	_suitability_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_suitability_lbl.add_theme_font_size_override("font_size", 12)
+	_suitability_lbl.modulate = Color(0.75, 1.0, 0.84)
+	_suitability_pill.add_child(_suitability_lbl)
 
 	_rule_lbl = Label.new()
 	_rule_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -866,6 +877,7 @@ func _update_detail_labels() -> void:
 	_ikat_lbl.text = "%s : %s" % [k_ik, v_ik]
 	_tarik_lbl.text = "%s : %s" % [k_tr, v_tr]
 	_target_lbl.text = "%s : %s" % [k_tg, v_tg]
+	_update_pond_bait_suitability_badge()
 
 	if _rule_compliant:
 		var adv := String(_last_profile.get("recipe_advice", ""))
@@ -960,3 +972,59 @@ func _on_3d_hook_attach_done() -> void:
 		fishing_ctrl.request_attach_bait(_mixed_bait_id, _bait_size)
 	bait_ready_on_hook.emit(_mixed_bait_id, _bait_size)
 	close_racik_mode()
+
+
+func _update_pond_bait_suitability_badge() -> void:
+	if _suitability_pill == null or _suitability_lbl == null:
+		return
+	var pond_id: String = RoomManager.current_pond_id
+	var pelet_u: int = int(_selected_qty.get("ing_pelet_halus", 0))
+	var binder_u: int = int(_selected_qty.get("ing_tepung_pengikat", 0))
+	var essen_u: int = int(_selected_qty.get("ing_essen_lele", 0))
+	var meat_u: int = int(_selected_qty.get("ing_cacing_kalung", 0))
+	var deho_u: int = int(_selected_qty.get("ing_tuna_deho", 0))
+	var nut_u: int = int(_selected_qty.get("ing_kacang_mede", 0))
+	var roti_u: int = int(_selected_qty.get("ing_roti_santan", 0))
+	var kroto_u: int = int(_selected_qty.get("ing_kroto_kristal", 0))
+	var jagung_u: int = int(_selected_qty.get("ing_jagung_manis", 0))
+	var vanili_u: int = int(_selected_qty.get("ing_vanili_wangi", 0))
+	var total_u: int = pelet_u + binder_u + essen_u + meat_u + deho_u + nut_u + roti_u + kroto_u + jagung_u + vanili_u
+	var overdosed: bool = essen_u >= 4 or (total_u > 0 and binder_u == total_u)
+
+	var score: int = 58
+	var pond_target := "Lele"
+	var tip_ing := "Cacing/Essen Lele"
+	match pond_id:
+		"pond_subang", "pond_cikole":
+			pond_target = "Ikan Mas"
+			tip_ing = "Tuna Deho / Jagung / Vanili"
+			score = 48 + deho_u * 22 + jagung_u * 16 + vanili_u * 14 + kroto_u * 18 + pelet_u * 8 - meat_u * 24 - essen_u * 12
+		"pond_bogor_vip":
+			pond_target = "Patin & Mas Babon"
+			tip_ing = "Roti Santan / Vanili / Deho"
+			score = 48 + roti_u * 24 + vanili_u * 16 + deho_u * 18 + jagung_u * 12 + pelet_u * 8 - meat_u * 15
+		"pond_bekasi":
+			pond_target = "Bawal & Lele Monster"
+			tip_ing = "Kacang Mede / Cacing / Essen"
+			score = 48 + nut_u * 24 + meat_u * 20 + essen_u * 18 + pelet_u * 10
+		_:
+			pond_target = "Lele Sangkuriang"
+			tip_ing = "Cacing/Hati + Essen Lele"
+			score = 44 + meat_u * 24 + essen_u * 22 + pelet_u * 12 + binder_u * 6 - (jagung_u + roti_u + vanili_u) * 14
+	if overdosed or total_u < 2 or not _rule_compliant:
+		score = mini(score, 26)
+	score = clampi(score, 18, 98)
+
+	var target_tr := LocalizationManager.translate_species_list(pond_target) if (LocalizationManager != null and LocalizationManager.has_method("translate_species_list")) else pond_target
+	if score >= 80:
+		_suitability_pill.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.08, 0.25, 0.16, 0.94), 10, Color(0.30, 0.96, 0.58, 0.85), 2))
+		_suitability_lbl.modulate = Color(0.76, 1.0, 0.84)
+		_suitability_lbl.text = LocalizationManager.t("bait_fit_great_fmt", [score, target_tr]) if LocalizationManager != null else ("✅ SANGAT COCOK (%d%%) untuk %s — Ikan cepat menyambar!" % [score, target_tr])
+	elif score >= 55:
+		_suitability_pill.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.24, 0.19, 0.07, 0.94), 10, Color(0.98, 0.78, 0.24, 0.82), 2))
+		_suitability_lbl.modulate = Color(1.0, 0.93, 0.65)
+		_suitability_lbl.text = LocalizationManager.t("bait_fit_ok_fmt", [score, target_tr, tip_ing]) if LocalizationManager != null else ("⚠ STANDAR (%d%%) untuk %s — Tambah %s agar gacor!" % [score, target_tr, tip_ing])
+	else:
+		_suitability_pill.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.28, 0.08, 0.09, 0.95), 10, Color(1.0, 0.32, 0.30, 0.90), 2))
+		_suitability_lbl.modulate = Color(1.0, 0.76, 0.74)
+		_suitability_lbl.text = LocalizationManager.t("bait_fit_bad_fmt", [score, target_tr]) if LocalizationManager != null else ("❌ TIDAK COCOK (%d%%) untuk %s — Makan lama (>30 dtk) / Zonk!" % [score, target_tr])
