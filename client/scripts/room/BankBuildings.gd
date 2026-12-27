@@ -61,18 +61,22 @@ func rebuild(pond: String) -> void:
 				part(timber, Vector3(px, h-1.0,z-bank*2.2),Vector3(1,0.09,0.13))
 			for side in [-1,1]:
 				part(timber,Vector3(x+side*(span/2-0.8), h/2,z-bank*2.7),Vector3(0.17,h,0.18))
+	var PBRLib := preload("res://scripts/rendering/PBRMaterialLibrary.gd")
 	for color in batches:
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = color
 		var box := BoxMesh.new()
 		box.size = Vector3.ONE
-		box.material = mat
-		if color == wall or color == roof:
-			var finish := ShaderMaterial.new()
-			finish.shader = preload("res://shaders/bank_surface.gdshader")
-			finish.set_shader_parameter("tone",color)
-			finish.set_shader_parameter("tiles",color == roof)
-			box.material = finish
+		if color == roof:
+			box.material = PBRLib.get_pbr_mat("roof", color.lightened(0.38), Vector3(0.38, 0.38, 0.38), 0.64, 0.16, 1.30, true, true)
+		elif color == wall:
+			box.material = PBRLib.get_pbr_mat("concrete", color.lightened(0.14), Vector3(0.32, 0.32, 0.32), 0.88, 0.0, 0.95, true, true)
+		elif color == timber:
+			box.material = PBRLib.get_pbr_mat("wood", Color(0.72, 0.58, 0.44), Vector3(0.55, 0.55, 0.55), 0.84, 0.0, 1.15, true, true)
+		else:
+			var mat := StandardMaterial3D.new()
+			mat.albedo_color = color
+			mat.roughness = 0.24 if color == glass else 0.72
+			mat.metallic = 0.35 if color == glass else 0.0
+			box.material = mat
 		var mesh := MultiMesh.new()
 		mesh.transform_format = MultiMesh.TRANSFORM_3D
 		mesh.mesh = box

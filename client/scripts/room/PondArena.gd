@@ -7,6 +7,7 @@ extends Node3D
 ##   Kincir Air Aerator, Spanduk Turnamen Galatama, Motorbike Parking Area, and non-competitor venue staff (Umbul Empang).
 
 const FishVisualControllerScript := preload("res://scripts/fishing/FishVisualController.gd")
+const PBRLib := preload("res://scripts/rendering/PBRMaterialLibrary.gd")
 const WaterShader := preload("res://shaders/galatama_water.gdshader")
 const ConcreteShader := preload("res://shaders/weathered_concrete.gdshader")
 const ClothWindShader := preload("res://shaders/cloth_wind.gdshader")
@@ -360,9 +361,8 @@ func _build_tropical_lighting() -> void:
 
 
 func _build_pond_basin_and_water() -> void:
-	# 1. Weathered Concrete Promenade & Outer Tropical Ground (with recessed pond basin!)
-	var concrete_mat := ShaderMaterial.new()
-	concrete_mat.shader = ConcreteShader
+	# 1. Photorealistic Weathered Concrete Promenade & Outer Ground (world-space triplanar PBR, zero stretching!)
+	var concrete_mat := PBRLib.get_pbr_mat("concrete", Color(0.92, 0.91, 0.88), Vector3(0.26, 0.26, 0.26), 0.90, 0.0, 1.10, true, true)
 
 	# Build 4 wide bank slabs around the [-28..28] x [-12..12] water opening (extending 260m to horizon so no floating ground edge ever appears!)
 	_add_slab(Vector3(0.0, -0.18, -76.0), Vector3(260.0, 0.36, 128.0), concrete_mat)
@@ -370,34 +370,27 @@ func _build_pond_basin_and_water() -> void:
 	_add_slab(Vector3(-79.0, -0.18, 0.0), Vector3(102.0, 0.36, 24.0), concrete_mat)
 	_add_slab(Vector3(79.0, -0.18, 0.0), Vector3(102.0, 0.36, 24.0), concrete_mat)
 
-	# Authentic Indonesian Bamboo/Timber Empang Perimeter Wall (Pagar Keliling Kolam)
-	var fence_mat := StandardMaterial3D.new()
-	fence_mat.albedo_color = Color(0.46, 0.36, 0.22)
-	fence_mat.roughness = 0.88
+	# Authentic Woven Sundanese Bamboo Empang Perimeter Fence (Pagar Bilik Bambu Keliling Kolam)
+	var fence_mat := PBRLib.get_pbr_mat("bamboo", Color(0.84, 0.76, 0.64), Vector3(0.45, 0.45, 0.45), 0.86, 0.0, 1.25, true, true)
 	_add_slab(Vector3(0.0, 0.85, -21.2), Vector3(76.0, 1.7, 0.18), fence_mat)
 	_add_slab(Vector3(0.0, 0.85, 21.2), Vector3(76.0, 1.7, 0.18), fence_mat)
 	_add_slab(Vector3(-37.9, 0.85, 0.0), Vector3(0.18, 1.7, 42.6), fence_mat)
 	_add_slab(Vector3(37.9, 0.85, 0.0), Vector3(0.18, 1.7, 42.6), fence_mat)
 
-	# Submerged pond mud floor & underwater concrete walls (-1.35m deep!)
+	# Submerged pond mud floor & wet moss-stained concrete retaining walls (-1.35m deep!)
 	var mud_mat := StandardMaterial3D.new()
 	mud_mat.albedo_color = Color(0.11, 0.13, 0.08)
 	mud_mat.roughness = 0.98
 	_add_slab(Vector3(0.0, -1.35, 0.0), Vector3(56.4, 0.20, 24.4), mud_mat)
 
-	var wall_mat := StandardMaterial3D.new()
-	wall_mat.albedo_color = Color(0.24, 0.27, 0.19) # Moss-stained concrete retaining walls
-	wall_mat.roughness = 0.92
+	var wall_mat := PBRLib.get_pbr_mat("moss_curb", Color(0.84, 0.88, 0.80), Vector3(0.50, 0.50, 0.50), 0.82, 0.0, 1.25, true, true)
 	_add_slab(Vector3(0.0, -0.58, -12.12), Vector3(56.6, 1.50, 0.28), wall_mat)
 	_add_slab(Vector3(0.0, -0.58, 12.12), Vector3(56.6, 1.50, 0.28), wall_mat)
 	_add_slab(Vector3(-28.12, -0.58, 0.0), Vector3(0.28, 1.50, 24.5), wall_mat)
 	_add_slab(Vector3(28.12, -0.58, 0.0), Vector3(0.28, 1.50, 24.5), wall_mat)
 
-	# Raised weathered concrete pond coping / curb lip with water stains
-	var curb_mat := ShaderMaterial.new()
-	curb_mat.shader = preload("res://shaders/bank_surface.gdshader")
-	curb_mat.set_shader_parameter("tone",Color("#9d9888"))
-	curb_mat.set_shader_parameter("shoreline",true)
+	# Raised weathered damp concrete pond coping / curb lip with authentic mossy algae stains!
+	var curb_mat := PBRLib.get_pbr_mat("moss_curb", Color(0.96, 0.96, 0.92), Vector3(0.45, 0.45, 0.45), 0.78, 0.0, 1.20, true, true)
 	_add_slab(Vector3(0.0, 0.08, -12.18), Vector3(56.8, 0.16, 0.38), curb_mat)
 	_add_slab(Vector3(0.0, 0.08, 12.18), Vector3(56.8, 0.16, 0.38), curb_mat)
 	_add_slab(Vector3(-28.18, 0.08, 0.0), Vector3(0.38, 0.16, 24.7), curb_mat)
@@ -467,14 +460,7 @@ func _build_50_authentic_lapak_stalls() -> void:
 		lapak_mm = MultiMesh.new()
 		lapak_mm.transform_format = MultiMesh.TRANSFORM_3D
 		var surfaces := lapak_mesh.duplicate() as Mesh
-		for index in surfaces.get_surface_count():
-			var base := surfaces.surface_get_material(index) as StandardMaterial3D
-			if base and base.resource_name in ["Mat_WeatheredConcrete","Mat_PlasticChair","Mat_PaintBucket"]:
-				var detail := ShaderMaterial.new()
-				detail.shader = preload("res://shaders/lapak_surface.gdshader")
-				detail.set_shader_parameter("tone",base.albedo_color)
-				detail.set_shader_parameter("concrete",base.resource_name == "Mat_WeatheredConcrete")
-				surfaces.surface_set_material(index,detail)
+		PBRLib.apply_pbr_to_mesh(surfaces)
 		lapak_mm.mesh = surfaces
 		lapak_mm.instance_count = 50
 		var lapak_mmi := MultiMeshInstance3D.new()
@@ -543,6 +529,7 @@ func _build_50_authentic_lapak_stalls() -> void:
 			var rear_off := Vector3(-1.10, 0.0, -4.35).rotated(Vector3.UP, st_yaw)
 			umb.position = st_pos + rear_off
 			umb.rotation.y = float(st_id) * 0.7
+			PBRLib.apply_pbr_to_node(umb)
 			stalls_root.add_child(umb)
 
 		# Authentic Flush Concrete Pond-Curb Number Plate + Slim Top Occupancy Strip (eliminating bulky cube signs on sticks!)
@@ -577,14 +564,9 @@ func _build_50_authentic_lapak_stalls() -> void:
 
 
 func _build_bank_shelter_roof(parent: Node3D, z_center: float, tilt_rad: float) -> void:
-	var roof_mat := ShaderMaterial.new()
-	roof_mat.shader = preload("res://shaders/bank_surface.gdshader")
-	roof_mat.set_shader_parameter("tone", Color(0.50, 0.25, 0.19))
-	roof_mat.set_shader_parameter("tiles", true)
+	var roof_mat := PBRLib.get_pbr_mat("roof", Color(0.95, 0.92, 0.90), Vector3(0.42, 0.42, 0.42), 0.64, 0.18, 1.35, true, true)
 
-	var post_mat := StandardMaterial3D.new()
-	post_mat.albedo_color = Color(0.22, 0.27, 0.29)
-	post_mat.metallic = 0.55
+	var post_mat := PBRLib.get_pbr_mat("metal", Color(0.28, 0.34, 0.38), Vector3(1.5, 1.5, 1.5), 0.45, 0.58, 0.65, true, false)
 
 	var roof := MeshInstance3D.new()
 	var rbox := BoxMesh.new()
@@ -790,6 +772,9 @@ func _populate_indonesian_venue_details() -> void:
 		palm.scale = Vector3.ONE * float(p_cfg[2])
 		detail_props_root.add_child(palm)
 		_sway_foliage.append(palm)
+
+	# Apply cached photorealistic PBR Albedo + NormalMap textures across ALL venue props, trees, saung & warung!
+	PBRLib.apply_pbr_to_node(detail_props_root)
 
 	for t_pos in [Vector3(-42.5, 0.0, -4.0), Vector3(42.5, 0.0, 2.5), Vector3(-12.0, 0.0, 27.5), Vector3(12.5, 0.0, 27.5)]:
 		var shade := ShadeTreeScene.instantiate() as Node3D

@@ -10,6 +10,7 @@ const JerseyAtlasTex := preload("res://assets/textures/angler_jersey_atlas.png")
 const FaceAtlasTex := preload("res://assets/textures/angler_face_albedo.png")
 const JerseyFoldsTex := preload("res://assets/jersey_folds.png")
 const AnglerSurfaceShader := preload("res://shaders/angler_surface.gdshader")
+const PBRLib := preload("res://scripts/rendering/PBRMaterialLibrary.gd")
 
 static var _rod_mat_cache: Dictionary = {}
 static var _reel_mat_cache: Dictionary = {}
@@ -162,6 +163,10 @@ func _ready() -> void:
 					j_def.set_shader_parameter("pigment", Color(1.0, 1.0, 1.0))
 					j_def.set_shader_parameter("tint_mix", 0.0)
 					part.set_surface_override_material(index, j_def)
+				elif base is StandardMaterial3D and base.resource_name.begins_with("Mat_Pants"):
+					part.set_surface_override_material(index, PBRLib.get_pbr_mat("cargo", Color(0.84, 0.86, 0.90), Vector3(3.6, 3.6, 3.6), 0.84, 0.0, 1.05))
+				elif base is StandardMaterial3D and base.resource_name.begins_with("Mat_Footwear"):
+					part.set_surface_override_material(index, PBRLib.get_pbr_mat("sneaker", Color(0.92, 0.94, 0.96), Vector3(4.2, 4.2, 4.2), 0.78, 0.0, 1.15))
 	_configure_animation_loops()
 	_setup_upper_lower_blend_tree()
 	_attach_equipment_to_hands()
@@ -242,6 +247,7 @@ func _attach_equipment_to_hands() -> void:
 	# Align rod +Z blank along RodGrip +Y and roll 145 deg so spinning reel & line guides hang directly underneath
 	_rod_instance.rotation_degrees = Vector3(-90.0, 145.0, 0.0)
 	_rod_instance.visible = false
+	PBRLib.apply_pbr_to_node(_rod_instance)
 	_rod_grip_attach.add_child(_rod_instance)
 
 	_rod_skeleton = _rod_instance.get_node_or_null("SpinningRodRig/Skeleton3D") as Skeleton3D
@@ -275,6 +281,7 @@ func _attach_equipment_to_hands() -> void:
 	_hand_net_instance = HandNetScene.instantiate() as Node3D
 	_hand_net_instance.rotation_degrees = Vector3(-75.0, 0.0, 0.0)
 	_hand_net_instance.visible = false
+	PBRLib.apply_pbr_to_node(_hand_net_instance)
 	_left_hand_attach.add_child(_hand_net_instance)
 
 
@@ -386,7 +393,10 @@ func apply_appearance(skin_id: String, hat_id: String, is_remote: bool = false, 
 			elif base_mat.resource_name.begins_with("Mat_ShirtAccent"):
 				_body_mesh.set_surface_override_material(s, _get_cached_solid_mat("acc_" + accent_col.to_html(false), accent_col, 0.50, 0.0))
 			elif base_mat.resource_name.begins_with("Mat_Pants"):
-				_body_mesh.set_surface_override_material(s, _get_cached_solid_mat("pants_" + pants_col.to_html(false), pants_col, 0.78, 0.0))
+				var cargo_tint := pants_col.lightened(0.55) if is_remote else Color(0.84, 0.86, 0.90)
+				_body_mesh.set_surface_override_material(s, PBRLib.get_pbr_mat("cargo", cargo_tint, Vector3(3.6, 3.6, 3.6), 0.84, 0.0, 1.05))
+			elif base_mat.resource_name.begins_with("Mat_Footwear"):
+				_body_mesh.set_surface_override_material(s, PBRLib.get_pbr_mat("sneaker", Color(0.92, 0.94, 0.96), Vector3(4.2, 4.2, 4.2), 0.78, 0.0, 1.15))
 
 	if _cap_mesh is MeshInstance3D:
 		var cmi := _cap_mesh as MeshInstance3D
@@ -485,11 +495,21 @@ func apply_rod_tier_visual(rod_id: String) -> void:
 				metallic = 0.86
 				rough = 0.16
 		var blank_mat := StandardMaterial3D.new()
-		blank_mat.albedo_color = blank_col
+		blank_mat.albedo_color = blank_col.lightened(0.32)
+		blank_mat.albedo_texture = PBRLib.TEX_CARBON
+		blank_mat.normal_enabled = true
+		blank_mat.normal_texture = PBRLib.NRM_CARBON
+		blank_mat.normal_scale = 1.05
+		blank_mat.uv1_scale = Vector3(5.0, 5.0, 5.0)
 		blank_mat.metallic = metallic
 		blank_mat.roughness = rough
 		var acc_mat := StandardMaterial3D.new()
 		acc_mat.albedo_color = accent_col
+		acc_mat.albedo_texture = PBRLib.TEX_METAL
+		acc_mat.normal_enabled = true
+		acc_mat.normal_texture = PBRLib.NRM_METAL
+		acc_mat.normal_scale = 0.55
+		acc_mat.uv1_scale = Vector3(3.0, 3.0, 3.0)
 		acc_mat.metallic = clampf(metallic + 0.15, 0.2, 0.92)
 		acc_mat.roughness = maxf(0.14, rough - 0.08)
 		mats = [blank_mat, acc_mat]
@@ -549,11 +569,21 @@ func apply_reel_tier_visual(reel_id: String) -> void:
 			metallic = 0.62
 			rough = 0.30
 		var body_mat := StandardMaterial3D.new()
-		body_mat.albedo_color = body_col
+		body_mat.albedo_color = body_col.lightened(0.24)
+		body_mat.albedo_texture = PBRLib.TEX_METAL
+		body_mat.normal_enabled = true
+		body_mat.normal_texture = PBRLib.NRM_METAL
+		body_mat.normal_scale = 0.55
+		body_mat.uv1_scale = Vector3(3.0, 3.0, 3.0)
 		body_mat.metallic = metallic
 		body_mat.roughness = rough
 		var spool_mat := StandardMaterial3D.new()
 		spool_mat.albedo_color = spool_col
+		spool_mat.albedo_texture = PBRLib.TEX_METAL
+		spool_mat.normal_enabled = true
+		spool_mat.normal_texture = PBRLib.NRM_METAL
+		spool_mat.normal_scale = 0.45
+		spool_mat.uv1_scale = Vector3(3.0, 3.0, 3.0)
 		spool_mat.metallic = clampf(metallic + 0.10, 0.4, 0.96)
 		spool_mat.roughness = maxf(0.12, rough - 0.08)
 		mats = [body_mat, spool_mat]

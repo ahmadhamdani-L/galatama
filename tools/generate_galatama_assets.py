@@ -170,6 +170,9 @@ def add_part_sphere(bm, center, radii, segments=14, ring_count=10, mat_idx=0, sm
 
 
 def finalize_mesh(name, bm, materials):
+    # Guarantee 100% of all 21 GLBs have valid world-scaled UVs (TEXCOORD_0) for PBR Albedo + NormalMap rendering!
+    if not bm.loops.layers.uv:
+        ensure_box_uvs(bm, "UVMap", scale=1.0)
     mesh = bpy.data.meshes.new(name)
     bm.to_mesh(mesh)
     bm.free()
