@@ -2299,7 +2299,8 @@ func translate_chemistry(val: String) -> String:
 
 
 func format_weight_kg(weight_kg: float, upper: bool = false) -> String:
-	var s := "%.2f" % weight_kg
+	var rounded: float = floor(maxf(0.0, weight_kg) * 100.0 + 0.500001) / 100.0
+	var s := "%.2f" % rounded
 	if current_lang in ["id", "vi", "pt"]:
 		s = s.replace(".", ",")
 	if current_lang == "th":
