@@ -2526,6 +2526,8 @@ func _open_lapak_map_modal() -> void:
 	AudioManager.play_ui_tap()
 	if _lapak_map_modal == null:
 		return
+	if _lapak_rec_card != null:
+		_lapak_rec_card.visible = false
 	_lapak_map_title_lbl.text = LocalizationManager.t("lapak_map_title") if LocalizationManager != null else "PETA LAPAK KOLAM (#1–#50) · HIJAU=KOSONG · BIRU=TERISI · EMAS=REKOMENDASI"
 	_rebuild_lapak_map_grids()
 	_lapak_map_modal.visible = true
@@ -2692,7 +2694,7 @@ func _show_final_scores(kind: String, data: Dictionary, _env: Dictionary) -> voi
 			var pl := Label.new()
 			pl.add_theme_font_size_override("font_size", 11)
 			var nm_s: String = String(w_dict.get("display_name", "—"))
-			var kg_f: float = float(w_dict.get("total_weight_kg" if is_tot else "weight_kg", 0.0))
+			var kg_f: float = float(w_dict.get("total_weight_kg", 0.0)) if is_tot else float(w_dict.get("best_fish_kg", w_dict.get("weight_kg", 0.0)))
 			var kg_s := LocalizationManager.format_weight_kg(kg_f, false) if LocalizationManager != null else ("%.2f kg" % kg_f).replace(".", ",")
 			pl.text = "%s\n%s (%s)" % [String(cpair[0]), nm_s, kg_s] if not w_dict.is_empty() and not nm_s.is_empty() else "%s\n—" % String(cpair[0])
 			pchip.add_child(pl)

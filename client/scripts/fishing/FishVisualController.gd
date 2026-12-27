@@ -438,8 +438,8 @@ func show_landed_fish_inspection(cam: Camera3D, payload: Dictionary) -> void:
 	_inspect_root.global_position = st_pos + Vector3(1.10, 1.02, -1.60).rotated(Vector3.UP, yaw)
 	_display.text = LocalizationManager.format_weight_kg(weight_kg, true) if LocalizationManager != null else ("%.2f KG" % weight_kg).replace(".", ",")
 	_inspect_root.visible = true
-	_scale_cam.position = Vector3(1.66, 0.38, 0.22)
-	_scale_cam.look_at(_inspect_root.to_global(Vector3(-0.04, 0.15, -0.52)), Vector3.UP)
+	_scale_cam.position = Vector3(1.64, 0.48, 0.16)
+	_scale_cam.look_at(_inspect_root.to_global(Vector3(0.0, 0.24, -0.44)), Vector3.UP)
 	_inspect_timer = 6.2
 
 	# Brief 0.52s bankside serokan scoop moment before switching to close-up Panitia Weigh-Scale camera!
@@ -573,80 +573,12 @@ func _build_catch_inspection_actor() -> void:
 	rim_l.omni_range = 3.2
 	_inspect_root.add_child(rim_l)
 
-	# Official Panitia Weigh Judge ("Kang Dedi") standing naturally behind-left of the gantry (head, cap & clipboard 100% framed below top HUD and clear of right Weigh-In card!)
-	_panitia_judge = HumanoidScene.instantiate() as Node3D
-	_panitia_judge.position = Vector3(-1.05, -1.18, -0.08)
-	_panitia_judge.rotation.y = 1.98
-	var angler_sh := preload("res://shaders/angler_surface.gdshader")
-	var j_body := _panitia_judge.get_node_or_null("AnglerRig/Skeleton3D/AnglerBodyMesh") as MeshInstance3D
-	if j_body != null and j_body.mesh != null:
-		for s in range(j_body.mesh.get_surface_count()):
-			var bmat := j_body.mesh.surface_get_material(s)
-			if bmat == null:
-				continue
-			var rname := bmat.resource_name
-			if rname == "Mat_Skin":
-				var sk_sh := ShaderMaterial.new()
-				sk_sh.shader = angler_sh
-				sk_sh.set_shader_parameter("surface_kind", 0)
-				sk_sh.set_shader_parameter("pigment", Color(0.56, 0.36, 0.24))
-				j_body.set_surface_override_material(s, sk_sh)
-			elif rname == "Mat_Hair":
-				var hr_sh := ShaderMaterial.new()
-				hr_sh.shader = angler_sh
-				hr_sh.set_shader_parameter("surface_kind", 1)
-				hr_sh.set_shader_parameter("pigment", Color(0.03, 0.026, 0.024))
-				j_body.set_surface_override_material(s, hr_sh)
-			elif rname.begins_with("Mat_Shirt") or rname == "Mat_IndonesianJersey":
-				var vest_sh := ShaderMaterial.new()
-				vest_sh.shader = angler_sh
-				vest_sh.set_shader_parameter("surface_kind", 3)
-				vest_sh.set_shader_parameter("pigment", Color(0.11, 0.26, 0.19) if rname != "Mat_ShirtAccent" else Color(0.86, 0.68, 0.18))
-				j_body.set_surface_override_material(s, vest_sh)
-	var j_cap := _panitia_judge.get_node_or_null("AnglerRig/Skeleton3D/HatCapMesh") as Node3D
-	var j_caping := _panitia_judge.get_node_or_null("AnglerRig/Skeleton3D/HatCapingMesh") as Node3D
-	if j_cap != null:
-		j_cap.visible = true
-	if j_caping != null:
-		j_caping.visible = false
-	# Attach sleek Official Panitia Clipboard to Judge's Left Hand so his pose is natural & grounded!
-	var j_skel := _panitia_judge.get_node_or_null("AnglerRig/Skeleton3D") as Skeleton3D
-	if j_skel != null and j_skel.find_bone("Hand.L") >= 0:
-		var clip_attach := BoneAttachment3D.new()
-		clip_attach.bone_name = "Hand.L"
-		j_skel.add_child(clip_attach)
-		var board_m := MeshInstance3D.new()
-		var b_box := BoxMesh.new()
-		b_box.size = Vector3(0.22, 0.014, 0.30)
-		var b_mat := StandardMaterial3D.new()
-		b_mat.albedo_color = Color(0.24, 0.15, 0.08)
-		b_mat.roughness = 0.62
-		b_box.material = b_mat
-		board_m.mesh = b_box
-		board_m.position = Vector3(0.02, 0.08, 0.04)
-		board_m.rotation_degrees = Vector3(68.0, 12.0, -14.0)
-		clip_attach.add_child(board_m)
-		var paper_m := MeshInstance3D.new()
-		var p_box := BoxMesh.new()
-		p_box.size = Vector3(0.18, 0.004, 0.25)
-		var p_mat := StandardMaterial3D.new()
-		p_mat.albedo_color = Color(0.95, 0.94, 0.90)
-		p_mat.roughness = 0.78
-		p_box.material = p_mat
-		paper_m.mesh = p_box
-		paper_m.position = Vector3(0.0, 0.010, 0.0)
-		board_m.add_child(paper_m)
-	var j_anim := _panitia_judge.get_node_or_null("AnimationPlayer") as AnimationPlayer
-	if j_anim != null and j_anim.has_animation("judge_inspect_weigh"):
-		var ja := j_anim.get_animation("judge_inspect_weigh")
-		if ja != null:
-			ja.loop_mode = Animation.LOOP_LINEAR
-		j_anim.play("judge_inspect_weigh")
-	_inspect_root.add_child(_panitia_judge)
+	# Clean Trophy Weigh-In Stage (No humanoid judge character — full studio focus on the wet fish & digital hanging scale!)
+	_panitia_judge = null
 
 	_inspect_root.add_child(_scale_cam)
 	_scale_cam.current = false
-	_scale_cam.fov = 43.0
+	_scale_cam.fov = 40.0
 	_inspect_root.add_child(_tray)
 	_inspect_root.add_child(_sling_root)
 

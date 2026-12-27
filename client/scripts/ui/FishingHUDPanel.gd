@@ -316,9 +316,9 @@ func _build_hud_elements() -> void:
 	_wait_top_pill.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	_wait_top_pill.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_wait_top_pill.offset_left = -356
-	_wait_top_pill.offset_top = 98
+	_wait_top_pill.offset_top = 112
 	_wait_top_pill.offset_right = -18
-	_wait_top_pill.offset_bottom = 138
+	_wait_top_pill.offset_bottom = 152
 	_wait_top_pill.visible = false
 	add_child(_wait_top_pill)
 

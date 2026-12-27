@@ -51,8 +51,8 @@ func _run_all_checks() -> void:
 		_fail("3D Hanging Digital Weigh-Scale Sling (_sling_root) not constructed")
 		return
 	var studio_lights: Array = fv._inspect_root.find_children("*", "OmniLight3D", true, false)
-	if studio_lights.size() < 2 or fv._panitia_judge == null:
-		_fail("Close-up weigh-in OmniLight3D studio rig or _panitia_judge missing")
+	if studio_lights.size() < 2:
+		_fail("Close-up weigh-in OmniLight3D studio rig missing")
 		return
 	if fv._fight_ribbon_tag == null or fv._inspect_ribbon_tag == null:
 		_fail("3D Jackpot Ribbon Tag (Ikan Berpita) missing on FishVisualController")

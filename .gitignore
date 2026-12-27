@@ -23,3 +23,4 @@ client/export_presets.cfg
 .env
 .env.*
 !.env.example
+galatama_5player_showcase.mp4
