@@ -1,0 +1,53 @@
+method,path,mux line,handler,route guard,literal path in client,literal path in Go tests
+GET,/healthz,153,handleHealthz,public,False,True
+GET,/metrics,154,handleMetrics,public,False,True
+GET,/ws,155,Gateway,WS authentication,True,True
+POST,/api/v1/auth/guest,158,handleAuthGuest,IP throttle,True,True
+POST,/api/v1/auth/google,159,handleAuthGoogle,IP throttle,True,False
+POST,/api/v1/auth/link/google,160,handleLinkGoogle,RequireAuth,True,True
+POST,/api/v1/auth/refresh,161,handleAuthRefresh,IP throttle,True,True
+GET,/api/v1/me,162,handleGetMe,RequireAuth,True,True
+POST,/api/v1/me/profile,163,handleUpdateMyProfile,RequireAuth,True,True
+GET,/api/v1/rooms,166,handleListRooms,public,True,True
+POST,/api/v1/rooms,167,handleCreateRoom,RequireAuth,True,True
+POST,/api/v1/matchmaking/quickplay,168,handleQuickPlay,RequireAuth,False,False
+POST,/api/v1/matchmaking/busiest,169,handleBusiestRoom,RequireAuth,False,True
+POST,/api/v1/matchmaking/tournament-queue,170,handleTournamentQueue,RequireAuth,False,True
+GET,/api/v1/tournaments/schedule,171,handleTournamentSchedule,public,True,True
+GET,/api/v1/players/{id},174,handleGetPublicProfile,public,True,False
+GET,/api/v1/catches,175,handleGetMyCatches,RequireAuth,True,True
+GET,/api/v1/records,176,handleGetPondRecords,public,True,True
+GET,/api/v1/leaderboard/global,177,handleGetGlobalLeaderboard,public,True,True
+GET,/api/v1/inventory,180,handleGetInventory,RequireAuth,True,True
+POST,/api/v1/inventory/equip,181,handleEquipGear,RequireAuth,True,True
+POST,/api/v1/inventory/equip-bait,182,handleEquipBait,RequireAuth,True,True
+POST,/api/v1/baits/test,183,handleTestBaitRecipe,RequireAuth,True,True
+POST,/api/v1/baits/craft,184,handleCraftBait,RequireAuth,True,True
+GET,/api/v1/shop/catalog,187,handleGetShopCatalog,public,True,True
+POST,/api/v1/shop/buy-equipment,188,handleBuyEquipment,RequireAuth,True,True
+POST,/api/v1/shop/repair-equipment,189,handleRepairEquipment,RequireAuth,True,True
+POST,/api/v1/shop/buy-ingredient,190,handleBuyIngredient,RequireAuth,True,True
+POST,/api/v1/shop/buy-tickets,191,handleBuyTickets,RequireAuth,True,False
+POST,/api/v1/shop/buy-vip,192,handleBuyVIP,RequireAuth,True,False
+GET,/api/v1/friends,195,handleListFriends,RequireAuth,True,True
+POST,/api/v1/friends/request,196,handleFriendRequest,RequireAuth,True,True
+POST,/api/v1/friends/accept,197,handleFriendAccept,RequireAuth,True,True
+POST,/api/v1/friends/block,198,handleFriendBlock,RequireAuth,True,True
+POST,/api/v1/friends/invite,199,handleFriendRoomInvite,RequireAuth,True,True
+GET,/api/v1/clans,200,handleListClans,public,True,True
+GET,/api/v1/clans/war,201,handleGetClanWarStandings,public,True,True
+POST,/api/v1/clans,202,handleCreateClan,RequireAuth,True,True
+POST,/api/v1/clans/join,203,handleJoinClan,RequireAuth,True,False
+POST,/api/v1/clans/leave,204,handleLeaveClan,RequireAuth,True,False
+POST,/api/v1/chat/report,205,handleChatReport,RequireAuth,True,True
+POST,/api/v1/billing/google/verify,208,handleGooglePlayVerify,RequireAuth,True,True
+GET,/api/v1/ads/status,209,handleGetAdTicketStatus,RequireAuth,False,True
+GET,/api/v1/ads/admob/ssv,210,handleAdMobSSV,callback check,False,True
+POST,/api/v1/ads/admob/ssv,211,handleAdMobSSV,callback check,False,True
+GET,/api/v1/retention/status,212,handleGetRetentionStatus,RequireAuth,True,False
+POST,/api/v1/retention/daily-checkin,213,handleDailyCheckIn,RequireAuth,True,True
+POST,/api/v1/retention/claim-quest,214,handleClaimDailyQuest,RequireAuth,True,True
+POST,/api/v1/retention/claim-season-tier,215,handleClaimSeasonTier,RequireAuth,False,False
+GET,/api/v1/season-pass/status,216,handleGetSeasonPassStatus,RequireAuth,True,True
+POST,/api/v1/season-pass/claim,217,handleClaimSeasonPassReward,RequireAuth,True,True
+GET,/api/v1/security/events,218,handleSecurityAuditEvents,RequireAuth,False,True

@@ -669,6 +669,9 @@ class FishSilhouetteIcon extends Panel:
 	const TEX_IKAN_MAS := preload("res://assets/icons/fish_ikan_mas.png")
 	const TEX_BAWAL := preload("res://assets/icons/fish_bawal.png")
 	const TEX_PATIN := preload("res://assets/icons/fish_patin.png")
+	const TEX_GURAME := preload("res://assets/icons/fish_gurame.png")
+	const TEX_NILA := preload("res://assets/icons/fish_nila.png")
+	const TEX_ARAPAIMA := preload("res://assets/icons/fish_arapaima.png")
 
 	var species_key: String = "lele"
 	var unlocked: bool = true
@@ -722,6 +725,12 @@ class FishSilhouetteIcon extends Panel:
 			add_child(ql)
 
 	static func _resolve_fish_texture(k: String) -> Texture2D:
+		if "arapaima" in k:
+			return TEX_ARAPAIMA
+		if "gurame" in k or "gourami" in k:
+			return TEX_GURAME
+		if "nila" in k or "tilapia" in k:
+			return TEX_NILA
 		if "lele" in k or "catfish" in k:
 			return TEX_LELE
 		if "patin" in k or "jambal" in k or "pangasius" in k:

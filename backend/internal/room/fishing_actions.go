@@ -842,6 +842,7 @@ func (r *Room) HandleLandingRequest(playerID, reqID, encounterID string) {
 		var newXP int64
 
 		// Always read current balance so UI stays synced even when foul-hook awards 0 Gold
+		catchPersisted := true
 		if r.cfg.Store != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			if prof0, curr0, err0 := r.cfg.Store.GetProfileAndCurrencies(ctx, playerID); err0 == nil {
@@ -854,39 +855,8 @@ func (r *Room) HandleLandingRequest(playerID, reqID, encounterID string) {
 				}
 			}
 
-			// Consume 1 charge of custom crafted bait whether catch was valid or foul-hooked
-			if enc.Gear.BaitID != "" && enc.Gear.BaitID != "bait_pelet_standar" {
-				st, errB := r.cfg.Store.AdjustInventoryItem(ctx, playerID, "prepared_bait", enc.Gear.BaitID, -1, nil)
-				if errB != nil || (st != nil && st.Quantity <= 0) {
-					_, _ = r.cfg.Store.EquipBait(ctx, playerID, "bait_pelet_standar")
-					slot.data.Equipment.BaitID = "bait_pelet_standar"
-				}
-			}
-
-			// Realistic gear wear: heavy fights gradually wear rod, reel & line durability (repairable in Shop)
-			wearPts := 1
-			if finalized.WeightKg >= 5.0 {
-				wearPts = 2
-			}
-			if finalized.WeightKg >= 8.5 {
-				wearPts = 3
-			}
-			if enc.Gear.RodID != "" {
-				_, _ = r.cfg.Store.AdjustEquipmentDurability(ctx, playerID, enc.Gear.RodID, -wearPts)
-			}
-			if enc.Gear.ReelID != "" {
-				_, _ = r.cfg.Store.AdjustEquipmentDurability(ctx, playerID, enc.Gear.ReelID, -wearPts)
-			}
-			if enc.Gear.LineID != "" {
-				_, _ = r.cfg.Store.AdjustEquipmentDurability(ctx, playerID, enc.Gear.LineID, -(wearPts + 1))
-			}
-
+			// 1. Commit authoritative catch / attempt record FIRST before mutating bait or gear wear (B14).
 			if finalized.IsValidCatch {
-				slot.data.AnimState = player.AnimCelebrate
-				slot.data.LastCatchSpecies = finalized.SpeciesID
-				slot.data.LastCatchWeightKg = finalized.WeightKg
-				slot.data.SessionCatchCount++
-
 				attempt := database.FishingAttempt{
 					EncounterID:     finalized.EncounterID,
 					UserID:          playerID,
@@ -921,18 +891,29 @@ func (r *Room) HandleLandingRequest(playerID, reqID, encounterID string) {
 					CaughtAt:     now.UTC(),
 				}
 				_, prof, curr, _, errDB := r.cfg.Store.RecordLandedCatch(ctx, attempt, catchRec, "catch_reward:"+finalized.EncounterID)
-				if errDB == nil && prof != nil && curr != nil {
-					newGold = curr.GoldBalance
-					newLevel = prof.Level
-					newXP = prof.XP
-				}
-				if r.cfg.OnValidCatch != nil {
-					r.cfg.OnValidCatch(playerID, finalized.WeightKg)
+				if errDB != nil {
+					catchPersisted = false
+					if r.logger != nil {
+						r.logger.Error("record_landed_catch_failed", "encounter_id", finalized.EncounterID, "user_id", playerID, "error", errDB)
+					}
+				} else {
+					slot.data.AnimState = player.AnimCelebrate
+					slot.data.LastCatchSpecies = finalized.SpeciesID
+					slot.data.LastCatchWeightKg = finalized.WeightKg
+					slot.data.SessionCatchCount++
+					if prof != nil && curr != nil {
+						newGold = curr.GoldBalance
+						newLevel = prof.Level
+						newXP = prof.XP
+					}
+					if r.cfg.OnValidCatch != nil {
+						r.cfg.OnValidCatch(playerID, finalized.WeightKg)
+					}
 				}
 			} else {
 				// FOUL-HOOKED FISH: Record audit attempt ONLY — ZERO official catch record, ZERO Gold, ZERO XP!
 				slot.data.AnimState = player.AnimSit
-				_ = r.cfg.Store.RecordFishingAttempt(ctx, database.FishingAttempt{
+				if errAtt := r.cfg.Store.RecordFishingAttempt(ctx, database.FishingAttempt{
 					EncounterID:     finalized.EncounterID,
 					UserID:          playerID,
 					RoomID:          r.cfg.RoomID,
@@ -946,7 +927,42 @@ func (r *Room) HandleLandingRequest(playerID, reqID, encounterID string) {
 					WeightKg:        finalized.WeightKg,
 					FightDurationMs: finalized.FightDurationMs,
 					CreatedAt:       now.UTC(),
-				})
+				}); errAtt != nil && r.logger != nil {
+					r.logger.Warn("record_foul_attempt_failed", "encounter_id", finalized.EncounterID, "error", errAtt)
+				}
+			}
+
+			// 2. Apply bait consumption & gear wear only after catch settlement succeeded (never burn stock on failed DB write).
+			if catchPersisted {
+				if enc.Gear.BaitID != "" && enc.Gear.BaitID != "bait_pelet_standar" {
+					st, errB := r.cfg.Store.AdjustInventoryItem(ctx, playerID, "prepared_bait", enc.Gear.BaitID, -1, nil)
+					if errB != nil || (st != nil && st.Quantity <= 0) {
+						_, _ = r.cfg.Store.EquipBait(ctx, playerID, "bait_pelet_standar")
+						slot.data.Equipment.BaitID = "bait_pelet_standar"
+					}
+				}
+				wearPts := 1
+				if finalized.WeightKg >= 5.0 {
+					wearPts = 2
+				}
+				if finalized.WeightKg >= 8.5 {
+					wearPts = 3
+				}
+				if enc.Gear.RodID != "" {
+					if _, errW := r.cfg.Store.AdjustEquipmentDurability(ctx, playerID, enc.Gear.RodID, -wearPts); errW != nil && r.logger != nil {
+						r.logger.Warn("rod_wear_update_failed", "user_id", playerID, "rod_id", enc.Gear.RodID, "error", errW)
+					}
+				}
+				if enc.Gear.ReelID != "" {
+					if _, errW := r.cfg.Store.AdjustEquipmentDurability(ctx, playerID, enc.Gear.ReelID, -wearPts); errW != nil && r.logger != nil {
+						r.logger.Warn("reel_wear_update_failed", "user_id", playerID, "reel_id", enc.Gear.ReelID, "error", errW)
+					}
+				}
+				if enc.Gear.LineID != "" {
+					if _, errW := r.cfg.Store.AdjustEquipmentDurability(ctx, playerID, enc.Gear.LineID, -(wearPts + 1)); errW != nil && r.logger != nil {
+						r.logger.Warn("line_wear_update_failed", "user_id", playerID, "line_id", enc.Gear.LineID, "error", errW)
+					}
+				}
 			}
 			cancel()
 		} else if finalized.IsValidCatch {
@@ -1120,7 +1136,7 @@ func (r *Room) RefreshPlayerProfile(playerID string, prof *database.PlayerProfil
 		slot.data.DisplayName = prof.DisplayName
 		slot.data.ClanTag = prof.ClanTag
 		slot.data.VIPTier = prof.VIPTier
-		slot.data.VIPActive = prof.VIPTier > 0 && (prof.VIPExpiresAt == nil || prof.VIPExpiresAt.After(time.Now()))
+		slot.data.VIPActive = prof.IsVIPActive(time.Now().UTC())
 		slot.data.Appearance = player.Appearance{
 			AvatarID:          prof.AvatarID,
 			CharacterSkin:     prof.CharacterSkin,
@@ -1321,12 +1337,17 @@ func (r *Room) distributeTournamentPrizes(ctx context.Context, results []databas
 		return
 	}
 	tID := r.tournamentID()
-	pCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
+	if tID == "" {
+		tID = r.cfg.RoomID
+	}
 
+	type pendingMut struct {
+		mut database.CurrencyMutation
+	}
+	pending := make([]pendingMut, 0, len(results)*2)
 	for _, res := range results {
 		if res.RewardGold > 0 {
-			_, _, _ = r.cfg.Store.ApplyCurrencyMutation(pCtx, database.CurrencyMutation{
+			pending = append(pending, pendingMut{mut: database.CurrencyMutation{
 				UserID:         res.UserID,
 				IdempotencyKey: "tourney_prize_gold:" + tID + ":" + res.UserID,
 				Currency:       database.CurrencyGold,
@@ -1334,10 +1355,10 @@ func (r *Room) distributeTournamentPrizes(ctx context.Context, results []databas
 				Reason:         "tournament_prize",
 				ReferenceType:  "tournament",
 				ReferenceID:    tID,
-			})
+			}})
 		}
 		if res.RewardTickets > 0 {
-			_, _, _ = r.cfg.Store.ApplyCurrencyMutation(pCtx, database.CurrencyMutation{
+			pending = append(pending, pendingMut{mut: database.CurrencyMutation{
 				UserID:         res.UserID,
 				IdempotencyKey: "tourney_prize_ticket:" + tID + ":" + res.UserID,
 				Currency:       database.CurrencyTicket,
@@ -1345,10 +1366,105 @@ func (r *Room) distributeTournamentPrizes(ctx context.Context, results []databas
 				Reason:         "tournament_prize",
 				ReferenceType:  "tournament",
 				ReferenceID:    tID,
-			})
+			}})
 		}
 	}
-	if tID != "" {
-		_ = r.cfg.Store.FinalizeTournamentResults(pCtx, tID, results)
+
+	// Persist payouts into durable outbox FIRST when supported so even a process crash recovers them on restart (B13).
+	if outbox, ok := r.cfg.Store.(database.TournamentPayoutOutbox); ok && len(pending) > 0 {
+		outItems := make([]database.TournamentPayoutOutboxItem, 0, len(pending))
+		for _, item := range pending {
+			outItems = append(outItems, database.TournamentPayoutOutboxItem{
+				IdempotencyKey: item.mut.IdempotencyKey,
+				TournamentID:   tID,
+				UserID:         item.mut.UserID,
+				Currency:       item.mut.Currency,
+				Delta:          item.mut.Delta,
+			})
+		}
+		eCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		if errE := outbox.EnqueueTournamentPayouts(eCtx, outItems); errE != nil && r.logger != nil {
+			r.logger.Error("tournament_payout_outbox_enqueue_failed", "tournament_id", tID, "error", errE)
+		}
+		cancel()
+	}
+
+	attemptDelivery := func(dCtx context.Context, list []pendingMut, needFinalize bool) ([]pendingMut, bool) {
+		if outbox, ok := r.cfg.Store.(database.TournamentPayoutOutbox); ok && len(list) > 0 {
+			oCtx, cancel := context.WithTimeout(dCtx, 4*time.Second)
+			_, remCount, errO := outbox.DrainPendingTournamentPayouts(oCtx, len(list)+16)
+			cancel()
+			if errO == nil && remCount == 0 {
+				list = nil
+			}
+		}
+		remaining := make([]pendingMut, 0)
+		for _, item := range list {
+			cCtx, cancel := context.WithTimeout(dCtx, 4*time.Second)
+			_, _, err := r.cfg.Store.ApplyCurrencyMutation(cCtx, item.mut)
+			cancel()
+			if err != nil {
+				remaining = append(remaining, item)
+				if r.logger != nil {
+					r.logger.Error("tournament_prize_payout_failed",
+						"tournament_id", tID,
+						"user_id", item.mut.UserID,
+						"currency", item.mut.Currency,
+						"delta", item.mut.Delta,
+						"error", err,
+					)
+				}
+			}
+		}
+		stillNeedFinalize := needFinalize
+		if needFinalize && r.tournamentID() != "" {
+			fCtx, cancel := context.WithTimeout(dCtx, 4*time.Second)
+			errF := r.cfg.Store.FinalizeTournamentResults(fCtx, r.tournamentID(), results)
+			cancel()
+			if errF != nil {
+				if r.logger != nil {
+					r.logger.Error("finalize_tournament_results_failed", "tournament_id", r.tournamentID(), "error", errF)
+				}
+			} else {
+				stillNeedFinalize = false
+			}
+		}
+		return remaining, stillNeedFinalize
+	}
+
+	// Fast synchronous attempts (3 retries with short backoff) before returning control to room loop
+	rem, needFin := attemptDelivery(ctx, pending, true)
+	for retry := 1; retry <= 2 && (len(rem) > 0 || needFin); retry++ {
+		select {
+		case <-ctx.Done():
+			break
+		case <-time.After(time.Duration(retry*150) * time.Millisecond):
+		}
+		rem, needFin = attemptDelivery(ctx, rem, needFin)
+	}
+
+	// If storage is temporarily down, continue durable background idempotent retry so zero player rewards are ever lost!
+	if len(rem) > 0 || needFin {
+		go func(remCopy []pendingMut, finCopy bool) {
+			backoff := 500 * time.Millisecond
+			for attempt := 1; attempt <= 20 && (len(remCopy) > 0 || finCopy); attempt++ {
+				select {
+				case <-ctx.Done():
+					// Final best-effort flush on graceful shutdown
+					bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					remCopy, finCopy = attemptDelivery(bgCtx, remCopy, finCopy)
+					cancel()
+					return
+				case <-time.After(backoff):
+				}
+				remCopy, finCopy = attemptDelivery(ctx, remCopy, finCopy)
+				if backoff < 10*time.Second {
+					backoff *= 2
+				}
+			}
+			if len(remCopy) == 0 && !finCopy && r.logger != nil {
+				r.logger.Info("tournament_prize_payout_recovered", "tournament_id", tID)
+			}
+		}(rem, needFin)
 	}
 }

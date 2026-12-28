@@ -304,6 +304,53 @@ func (s *PostgresStore) GetProfileAndCurrencies(ctx context.Context, userID stri
 	return &p, &c, nil
 }
 
+func (s *PostgresStore) DeleteUserAccount(ctx context.Context, userID string) error {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// 1. Leave any clan cleanly; transfer leadership or delete empty clan before removing user (clans.leader_user_id is ON DELETE RESTRICT).
+	var clanID string
+	errClan := tx.QueryRow(ctx, `DELETE FROM clan_members WHERE user_id = $1 RETURNING clan_id::text`, userID).Scan(&clanID)
+	if errClan == nil && clanID != "" {
+		var nextLeader string
+		errNext := tx.QueryRow(ctx, `
+			SELECT user_id::text FROM clan_members WHERE clan_id = $1 ORDER BY joined_at ASC LIMIT 1
+		`, clanID).Scan(&nextLeader)
+		if errNext == nil && nextLeader != "" {
+			_, _ = tx.Exec(ctx, `UPDATE clans SET leader_user_id = $2, member_count = (SELECT COUNT(*) FROM clan_members WHERE clan_id = $1) WHERE id = $1`, clanID, nextLeader)
+			_, _ = tx.Exec(ctx, `UPDATE clan_members SET role = 'leader' WHERE clan_id = $1 AND user_id = $2`, clanID, nextLeader)
+		} else {
+			_, _ = tx.Exec(ctx, `DELETE FROM clans WHERE id = $1`, clanID)
+		}
+	}
+	// Clean any orphaned clan where userID is still leader
+	_, _ = tx.Exec(ctx, `DELETE FROM clans WHERE leader_user_id = $1`, userID)
+
+	// 2. Delete RESTRICT-constrained child rows (catch_records, purchases, currency_transactions) before users cascade.
+	if _, err := tx.Exec(ctx, `DELETE FROM catch_records WHERE user_id = $1`, userID); err != nil {
+		return mapPgError(err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM purchases WHERE user_id = $1`, userID); err != nil {
+		return mapPgError(err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM currency_transactions WHERE user_id = $1`, userID); err != nil {
+		return mapPgError(err)
+	}
+
+	// 3. Delete root user row; remaining dependent tables cascade cleanly.
+	tag, err := tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, userID)
+	if err != nil {
+		return mapPgError(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return tx.Commit(ctx)
+}
+
 func (s *PostgresStore) ApplyCurrencyMutation(ctx context.Context, mut CurrencyMutation) (*CurrencyTransaction, *Currencies, error) {
 	if mut.Delta == 0 {
 		return nil, nil, ErrInvalidAmount
@@ -334,6 +381,7 @@ func (s *PostgresStore) ApplyCurrencyMutation(ctx context.Context, mut CurrencyM
 			return nil, nil, mapPgError(err)
 		}
 		_ = tx.Commit(ctx)
+		existing.IdempotentReplay = true
 		return &existing, &c, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {

@@ -45,6 +45,7 @@ var _idemp_counter: int = 0
 
 var _mut_queue: Array[Dictionary] = []
 var _mut_inflight: bool = false
+var _active_mut_req: Dictionary = {}
 var _pending_inv_refresh: bool = false
 var _pending_test_bait_body: String = ""
 var _billing_plugin: Object = null
@@ -364,6 +365,7 @@ func _pump_mut_queue() -> void:
 	if _http_mut.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
 		return
 	var next_req: Dictionary = _mut_queue.pop_front()
+	_active_mut_req = next_req
 	_mut_inflight = true
 	var err := _http_mut.request(
 		NetworkManager.http_base_url + String(next_req["path"]),
@@ -373,6 +375,7 @@ func _pump_mut_queue() -> void:
 	)
 	if err != OK:
 		_mut_inflight = false
+		_active_mut_req = {}
 		call_deferred("_pump_mut_queue")
 
 
@@ -412,9 +415,15 @@ func _on_inv_completed(_res: int, code: int, _hdrs: PackedStringArray, body: Pac
 
 func _on_mut_completed(_res: int, code: int, _hdrs: PackedStringArray, body: PackedByteArray) -> void:
 	_mut_inflight = false
-	if code == 401 and not AuthenticationManager.refresh_token.is_empty():
-		AuthenticationManager.refresh_session()
-		call_deferred("_pump_mut_queue")
+	var last_req: Dictionary = _active_mut_req
+	_active_mut_req = {}
+	if code == 401:
+		if not last_req.is_empty() and not bool(last_req.get("_retried_401", false)):
+			last_req["_retried_401"] = true
+			_mut_queue.push_front(last_req)
+		action_feedback.emit(LocalizationManager.t("ctrl_http_fail_fmt", ["HTTP 401"]) if LocalizationManager != null else "Sesi berakhir (401) — menyegarkan sesi...")
+		if not AuthenticationManager.refresh_token.is_empty():
+			AuthenticationManager.refresh_session()
 		return
 
 	var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
@@ -423,6 +432,10 @@ func _on_mut_completed(_res: int, code: int, _hdrs: PackedStringArray, body: Pac
 		var err_obj: Dictionary = d.get("error", {}) if typeof(d.get("error")) == TYPE_DICTIONARY else {}
 		var emsg := String(err_obj.get("message", "HTTP %d" % code))
 		action_feedback.emit(LocalizationManager.t("ctrl_http_fail_fmt", [emsg]) if LocalizationManager != null else ("Gagal: " + emsg))
+		call_deferred("_pump_mut_queue")
+		return
+	if typeof(parsed) != TYPE_DICTIONARY or d.is_empty():
+		action_feedback.emit(LocalizationManager.t("ctrl_http_fail_fmt", ["Empty response"]) if LocalizationManager != null else "Gagal: respons server kosong atau tidak valid")
 		call_deferred("_pump_mut_queue")
 		return
 	if typeof(d.get("currencies")) == TYPE_DICTIONARY:

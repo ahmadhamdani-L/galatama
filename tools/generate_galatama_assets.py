@@ -672,6 +672,113 @@ def build_angler_humanoid():
         for vidx, wval in pairs:
             vg.add([vidx], wval, "REPLACE")
 
+    # Anatomical Female Sculpt Variant (AnglerFemaleBodyMesh) sharing identical 27-bone armature, UVs & animations!
+    female_mesh_data = body_obj.data.copy()
+    female_mesh_data.name = "AnglerFemaleBodyMeshData"
+    female_obj = bpy.data.objects.new("AnglerFemaleBodyMesh", female_mesh_data)
+    bpy.context.collection.objects.link(female_obj)
+    for v in female_mesh_data.vertices:
+        x, y, z = v.co.x, v.co.y, v.co.z
+        # 1. Slender sculpted shoulders (z in 1.26..1.48)
+        sh_w = math.exp(-((z - 1.37) / 0.11) ** 2)
+        x *= (1.0 - 0.10 * sh_w)
+        # 2. Tapered athletic waist (z in 0.98..1.23)
+        waist_w = math.exp(-((z - 1.10) / 0.085) ** 2)
+        if abs(x) < 0.22:
+            x *= (1.0 - 0.14 * waist_w)
+            y *= (1.0 - 0.11 * waist_w)
+        # 3. Contoured feminine chest curve (front is -Y, z in 1.21..1.35)
+        if y < -0.02 and abs(x) < 0.14:
+            bust_z = math.exp(-((z - 1.28) / 0.055) ** 2)
+            bust_x = math.exp(-((abs(x) - 0.058) / 0.045) ** 2)
+            y -= 0.026 * bust_z * bust_x
+            z -= 0.004 * bust_z * bust_x
+        # 4. Balanced athletic hip silhouette (z in 0.80..1.00)
+        hip_w = math.exp(-((z - 0.90) / 0.095) ** 2)
+        x *= (1.0 + 0.075 * hip_w)
+        y *= (1.0 + 0.045 * hip_w)
+        # 5. Softer jawline & slimmer neck (z in 1.46..1.60)
+        jaw_w = math.exp(-((z - 1.53) / 0.065) ** 2)
+        x *= (1.0 - 0.065 * jaw_w)
+        v.co = Vector((x, y, z))
+    female_mesh_data.update()
+    for bname, pairs in bone_vmap.items():
+        vg = female_obj.vertex_groups.new(name=bname)
+        for vidx, wval in pairs:
+            vg.add([vidx], wval, "REPLACE")
+
+    # 4 Sculpted 3D Hairstyle Meshes (rigged to Head / Neck so all 24+ animations follow naturally!)
+    hair_mats = [mat_hair, mat_accent]
+    def make_hair_obj(hname, bm_h, neck_tail=False):
+        ensure_box_uvs(bm_h, "UVMap", scale=3.5)
+        hobj = finalize_mesh(hname, bm_h, hair_mats)
+        vg_h = hobj.vertex_groups.new(name="Head")
+        vg_n = hobj.vertex_groups.new(name="Neck")
+        for idx_v, vv in enumerate(hobj.data.vertices):
+            if neck_tail and vv.co.z < 1.54:
+                nw = min(0.65, max(0.0, (1.54 - vv.co.z) / 0.22))
+                vg_h.add([idx_v], 1.0 - nw, "REPLACE")
+                vg_n.add([idx_v], nw, "REPLACE")
+            else:
+                vg_h.add([idx_v], 1.0, "REPLACE")
+        return hobj
+
+    # Hairstyle 1: Clean Indonesian Short Cut (Cepak Rapi — full sculpted cranial cap with clean forehead fringe)
+    bm_hs = bmesh.new()
+    hs_prof = [
+        (1.662, 0.0, 0.008, 0.095, 0.108),
+        (1.690, 0.0, 0.004, 0.097, 0.111),
+        (1.720, 0.0, 0.000, 0.092, 0.106),
+        (1.746, 0.0, 0.002, 0.074, 0.086),
+        (1.764, 0.0, 0.005, 0.042, 0.050),
+        (1.772, 0.0, 0.006, 0.008, 0.010),
+    ]
+    loft(bm_hs, hs_prof, 0, 28)
+    hair_short_obj = make_hair_obj("HairShortMesh", bm_hs)
+
+    # Hairstyle 2: Modern Swept Side-Part (Belah Samping — sleek natural layered crown + gentle side sweep)
+    bm_hp = bmesh.new()
+    hp_prof = [
+        (1.660, 0.0, 0.006, 0.096, 0.110),
+        (1.688, 0.0, 0.002, 0.099, 0.114),
+        (1.722, -0.005, -0.002, 0.096, 0.111),
+        (1.750, -0.006, -0.002, 0.078, 0.092),
+        (1.768, -0.004, 0.002, 0.046, 0.056),
+        (1.778, 0.0, 0.004, 0.010, 0.012),
+    ]
+    loft(bm_hp, hp_prof, 0, 28, lambda v, t: setattr(v, "z", v.z + (0.012 * max(0.0, -math.sin(t)) * (1.0 - abs(math.cos(t) + 0.25) * 0.5))))
+    hair_side_obj = make_hair_obj("HairSidePartMesh", bm_hp)
+
+    # Hairstyle 3: Athletic High Ponytail (Kuncir Kuda — full sleek swept-back crown covering forehead + hair tie + cascading ponytail!)
+    bm_pt = bmesh.new()
+    pt_crown = [
+        (1.656, 0.0, 0.006, 0.096, 0.110),
+        (1.686, 0.0, 0.002, 0.099, 0.114),
+        (1.720, 0.0, 0.000, 0.094, 0.109),
+        (1.748, 0.0, 0.004, 0.076, 0.088),
+        (1.766, 0.0, 0.008, 0.044, 0.052),
+        (1.774, 0.0, 0.010, 0.009, 0.010),
+    ]
+    loft(bm_pt, pt_crown, 0, 28, lambda v, t: setattr(v, "z", v.z - (0.014 if math.sin(t) < -0.55 and v.z < 1.675 else 0.0)))
+    # Hair tie elastic band at rear crown
+    add_part_Limb(bm_pt, (0.0, 0.098, 1.672), (0.0, 0.120, 1.666), 0.030, 0.030, segments=14, mat_idx=1)
+    # Cascading sculpted ponytail curved smoothly behind head/neck
+    pt_pts = [(0.118, 1.664, 0.032), (0.154, 1.636, 0.042), (0.174, 1.572, 0.038), (0.166, 1.495, 0.030), (0.150, 1.418, 0.020), (0.138, 1.360, 0.009)]
+    for pi in range(len(pt_pts) - 1):
+        y0, z0, r0 = pt_pts[pi]
+        y1, z1, r1 = pt_pts[pi + 1]
+        add_part_Limb(bm_pt, (0.0, y0, z0), (0.0, y1, z1), r0, r1, segments=14, mat_idx=0)
+    hair_pony_obj = make_hair_obj("HairPonytailMesh", bm_pt, neck_tail=True)
+
+    # Hairstyle 4: Layered Chin-Length Bob (Bob Sebahu — full dome + continuous sleek side & rear curtain!)
+    bm_bb = bmesh.new()
+    loft(bm_bb, pt_crown, 0, 28)
+    for sx in (-1.0, 1.0):
+        add_part_Limb(bm_bb, (sx * 0.088, -0.012, 1.672), (sx * 0.092, -0.004, 1.505), 0.032, 0.026, segments=12, mat_idx=0)
+        add_part_Limb(bm_bb, (sx * 0.072, 0.050, 1.665), (sx * 0.080, 0.062, 1.495), 0.036, 0.030, segments=12, mat_idx=0)
+    add_part_Limb(bm_bb, (0.0, 0.088, 1.665), (0.0, 0.096, 1.490), 0.068, 0.058, segments=16, mat_idx=0)
+    hair_bob_obj = make_hair_obj("HairBobMesh", bm_bb, neck_tail=True)
+
     # Separate Baseball Cap Mesh (raised +1.6cm above eyebrows so zero clipping!)
     bm_cap = bmesh.new()
     def panels(v, t):
@@ -713,7 +820,7 @@ def build_angler_humanoid():
     vg_lid = eyelid_obj.vertex_groups.new(name="Head")
     vg_lid.add(list(range(len(eyelid_obj.data.vertices))), 1.0, "REPLACE")
 
-    for child_mesh in (body_obj, cap_obj, eyelid_obj):
+    for child_mesh in (body_obj, female_obj, cap_obj, eyelid_obj, hair_short_obj, hair_side_obj, hair_pony_obj, hair_bob_obj):
         child_mesh.parent = arm_obj
         mod = child_mesh.modifiers.new(name="Armature", type="ARMATURE")
         mod.object = arm_obj
@@ -819,6 +926,15 @@ def _author_humanoid_animations(arm_obj):
     _key_pose(arm_obj, 19, {"UpperLeg.R": (4, 0, 0), "LowerLeg.R": (-36, 0, 0), "UpperLeg.L": (6, 0, 0), "LowerLeg.L": (-4, 0, 0), "UpperArm.R": (0, 0, 8), "UpperArm.L": (0, 0, -8)}, (0, 0, 0.025))
     _key_pose(arm_obj, 25, {"UpperLeg.R": (28, 0, 0), "LowerLeg.R": (-10, 0, 0), "UpperLeg.L": (-24, 0, 0), "LowerLeg.L": (-22, 0, 0), "UpperArm.R": (-20, 0, 8), "ForeArm.R": (18, 0, 0), "UpperArm.L": (24, 0, -8), "ForeArm.L": (22, 0, 0), "Chest": (3, 0, 4)}, (0, 0, -0.02))
     _push_action_to_nla(arm_obj, "walking", 25)
+
+    # 2B. walk_brisk (energetic faster jog/stride for BlendSpace1D velocity blending!)
+    _new_action(arm_obj, "walk_brisk")
+    _key_pose(arm_obj, 1, {"UpperLeg.R": (38, 0, 0), "LowerLeg.R": (-16, 0, 0), "UpperLeg.L": (-34, 0, 0), "LowerLeg.L": (-34, 0, 0), "UpperArm.R": (-32, 0, 8), "ForeArm.R": (32, 0, 0), "UpperArm.L": (36, 0, -8), "ForeArm.L": (34, 0, 0), "Spine": (6, 0, 0), "Chest": (6, 0, 6)}, (0, 0, -0.032))
+    _key_pose(arm_obj, 6, {"UpperLeg.R": (10, 0, 0), "LowerLeg.R": (-8, 0, 0), "UpperLeg.L": (8, 0, 0), "LowerLeg.L": (-48, 0, 0), "UpperArm.R": (0, 0, 8), "UpperArm.L": (0, 0, -8), "Spine": (6, 0, 0)}, (0, 0, 0.038))
+    _key_pose(arm_obj, 11, {"UpperLeg.R": (-34, 0, 0), "LowerLeg.R": (-34, 0, 0), "UpperLeg.L": (38, 0, 0), "LowerLeg.L": (-16, 0, 0), "UpperArm.R": (36, 0, 8), "ForeArm.R": (34, 0, 0), "UpperArm.L": (-32, 0, -8), "ForeArm.L": (32, 0, 0), "Spine": (6, 0, 0), "Chest": (6, 0, -6)}, (0, 0, -0.032))
+    _key_pose(arm_obj, 16, {"UpperLeg.R": (8, 0, 0), "LowerLeg.R": (-48, 0, 0), "UpperLeg.L": (10, 0, 0), "LowerLeg.L": (-8, 0, 0), "UpperArm.R": (0, 0, 8), "UpperArm.L": (0, 0, -8), "Spine": (6, 0, 0)}, (0, 0, 0.038))
+    _key_pose(arm_obj, 20, {"UpperLeg.R": (38, 0, 0), "LowerLeg.R": (-16, 0, 0), "UpperLeg.L": (-34, 0, 0), "LowerLeg.L": (-34, 0, 0), "UpperArm.R": (-32, 0, 8), "ForeArm.R": (32, 0, 0), "UpperArm.L": (36, 0, -8), "ForeArm.L": (34, 0, 0), "Spine": (6, 0, 0), "Chest": (6, 0, 6)}, (0, 0, -0.032))
+    _push_action_to_nla(arm_obj, "walk_brisk", 20)
 
     # 3. turning
     _new_action(arm_obj, "turning")
@@ -2578,6 +2694,225 @@ def build_galatama_fish_models():
     save_blend("fish/bawal_merah.blend")
     export_glb("bawal_merah.glb", animations=True)
 
+    # ==========================================================================
+    # V1.1 SPECIES #5, #6, #7: GURAME SOANG, NILA MERAH BANGKOK, ARAPAIMA GIGAS
+    # ==========================================================================
+    def build_v11_species(sp_key, glb_name, mesh_name, profile, dorsal_pts, anal_pts, caudal_pts, body_col, fin_col, has_feelers=False):
+        reset_scene()
+        m_body = make_mat(f"Mat_{sp_key}_Body", body_col, roughness=0.22, metallic=0.14)
+        m_fin = make_mat(f"Mat_{sp_key}_Fin", fin_col, roughness=0.32, metallic=0.06)
+        mats = [m_body, m_fin]
+
+        y_min = profile[0][0]
+        y_end = profile[-1][0]
+        y_span = y_end - y_min
+        stops = [y_min + y_span * f for f in (0.0, 0.18, 0.36, 0.56, 0.76, 0.94, 1.15)]
+        bnames = ["FishHead", "FishBody1", "FishBody2", "FishBody3", "FishTail1", "FishTail2"]
+        arm_d = bpy.data.armatures.new(f"{sp_key}Arm")
+        arm_o = bpy.data.objects.new(f"{sp_key}Rig", arm_d)
+        bpy.context.collection.objects.link(arm_o)
+        bpy.context.view_layer.objects.active = arm_o
+        bpy.ops.object.mode_set(mode="EDIT")
+        eb = arm_d.edit_bones
+        prev_b = None
+        for i, bn in enumerate(bnames):
+            b = eb.new(bn)
+            b.head = Vector((0, stops[i], 0))
+            b.tail = Vector((0, stops[i + 1], 0))
+            if prev_b:
+                b.parent = prev_b
+            b.align_roll(Vector((0, 0, 1)))
+            prev_b = b
+        jaw_b = eb.new("FishJaw")
+        jaw_b.head = Vector((0, y_min + y_span * 0.08, -0.02))
+        jaw_b.tail = Vector((0, y_min - 0.01, -0.025))
+        jaw_b.parent = eb["FishHead"]
+        jaw_b.align_roll(Vector((0, 0, 1)))
+        for sx, sname in ((1.0, "FinPec.L"), (-1.0, "FinPec.R")):
+            fb = eb.new(sname)
+            fb.head = Vector((sx * profile[2][1], profile[2][0], -profile[2][3] * 0.5))
+            fb.tail = Vector((sx * (profile[2][1] + 0.06), profile[2][0] + 0.06, -profile[2][3] * 0.65))
+            fb.parent = eb["FishBody1"]
+            fb.align_roll(Vector((0, 0, 1)))
+        bpy.ops.object.mode_set(mode="OBJECT")
+        all_bones = bnames + ["FishJaw", "FinPec.L", "FinPec.R"]
+
+        fbm = bmesh.new()
+        vweights = {}
+        def rec(verts, y_ov=None):
+            fbm.verts.ensure_lookup_table()
+            for v in verts:
+                yv = v.co.y if y_ov is None else y_ov
+                vweights[v] = spine_weights_for_y(yv, stops, bnames)
+
+        rings = []
+        for yp, wx, ht, hb, zo in profile:
+            ring = []
+            for si in range(26):
+                ang = (si / 26.0) * math.tau
+                ca, sa = math.cos(ang), math.sin(ang)
+                hz = ht if sa >= 0.0 else hb
+                v = fbm.verts.new((ca * wx, yp, zo + sa * hz))
+                ring.append(v)
+                rec([v], yp)
+            rings.append(ring)
+        for ri in range(len(rings) - 1):
+            r0, r1 = rings[ri], rings[ri + 1]
+            for si in range(26):
+                sn = (si + 1) % 26
+                f = fbm.faces.new((r0[si], r1[si], r1[sn], r0[sn]))
+                f.smooth = True
+                f.material_index = 0
+        nose_v = fbm.verts.new((0.0, y_min - 0.012, profile[0][4]))
+        rec([nose_v], y_min)
+        for si in range(26):
+            sn = (si + 1) % 26
+            f = fbm.faces.new((nose_v, rings[0][si], rings[0][sn]))
+            f.smooth = True
+            f.material_index = 0
+        tail_v = fbm.verts.new((0.0, y_end + 0.012, profile[-1][4]))
+        rec([tail_v], y_end)
+        for si in range(26):
+            sn = (si + 1) % 26
+            f = fbm.faces.new((rings[-1][si], tail_v, rings[-1][sn]))
+            f.smooth = True
+            f.material_index = 0
+
+        # Dorsal fin
+        prev_d = None
+        for yp, bz, hz in dorsal_pts:
+            vl = fbm.verts.new((-0.003, yp, bz))
+            vr = fbm.verts.new((0.003, yp, bz))
+            vt = fbm.verts.new((0.0, yp + 0.020, bz + hz))
+            rec([vl, vr, vt], yp)
+            if prev_d is not None:
+                pl, pr, pt = prev_d
+                for q in ((pl, vl, vt, pt), (vr, pr, pt, vt)):
+                    qf = fbm.faces.new(q)
+                    qf.smooth = True
+                    qf.material_index = 1
+            prev_d = (vl, vr, vt)
+
+        # Anal fin
+        prev_a = None
+        for yp, bz, hz in anal_pts:
+            vl = fbm.verts.new((-0.003, yp, bz))
+            vr = fbm.verts.new((0.003, yp, bz))
+            vt = fbm.verts.new((0.0, yp + 0.018, bz - hz))
+            rec([vl, vr, vt], yp)
+            if prev_a is not None:
+                pl, pr, pt = prev_a
+                for q in ((pl, vl, vt, pt), (vr, pr, pt, vt)):
+                    qf = fbm.faces.new(q)
+                    qf.smooth = True
+                    qf.material_index = 1
+            prev_a = (vl, vr, vt)
+
+        # Welded caudal fin
+        _add_welded_caudal_fin(fbm, y_end, profile[-1][2], -profile[-1][3], profile[-1][1], caudal_pts, 1, rec)
+
+        # Pectoral & Pelvic fins (+ iconic Gurame filamentous ventral feelers!)
+        for sx in (-1.0, 1.0):
+            pec_bn = "FinPec.L" if sx > 0 else "FinPec.R"
+            for pv in add_part_sphere(fbm, (sx * (profile[2][1] + 0.020), profile[2][0] + 0.03, -profile[2][3] * 0.55), (0.048, 0.038, 0.005), segments=10, ring_count=6, mat_idx=1):
+                vweights[pv] = [(pec_bn, 0.85), ("FishBody1", 0.15)]
+            if has_feelers:
+                # Iconic long trailing Gurame pelvic feeler rays
+                f0 = (sx * 0.020, profile[2][0] + 0.02, -profile[2][3] * 0.92)
+                f1 = (sx * 0.028, profile[4][0], -profile[4][3] * 1.05)
+                f2 = (sx * 0.022, profile[6][0] + 0.08, -profile[6][3] * 1.15)
+                rec(add_part_Limb(fbm, f0, f1, 0.0045, 0.0032, segments=6, mat_idx=1), profile[3][0])
+                rec(add_part_Limb(fbm, f1, f2, 0.0032, 0.0018, segments=6, mat_idx=1), profile[5][0])
+            else:
+                rec(add_part_sphere(fbm, (sx * 0.026, profile[3][0], -profile[3][3] * 0.92), (0.022, 0.038, 0.005), segments=8, ring_count=6, mat_idx=1), profile[3][0])
+
+        for v in fbm.verts:
+            if v.co.y < y_min + y_span * 0.10 and v.co.z < -0.010:
+                jw = max(0.0, min(0.85, (y_min + y_span * 0.10 - v.co.y) / max(0.04, y_span * 0.10)))
+                vweights[v] = [("FishJaw", jw), ("FishHead", 1.0 - jw)]
+
+        c_ymax = max(p[0] for p in caudal_pts)
+        z_hi = max(p[2] + p[4] for p in profile) + 0.095
+        z_lo = -max(p[3] - p[4] for p in profile) - 0.090
+        _apply_fish_side_uvs(fbm, y_min=y_min - 0.012, y_max=c_ymax, z_min=z_lo, z_max=z_hi)
+        fbm.verts.ensure_lookup_table()
+        bvmap = {bn: [] for bn in all_bones}
+        for v, pairs in vweights.items():
+            for bn, wval in pairs:
+                if wval > 0.001 and bn in bvmap:
+                    bvmap[bn].append((v.index, wval))
+        m_obj = finalize_mesh(mesh_name, fbm, mats)
+        for bn in all_bones:
+            vg = m_obj.vertex_groups.new(name=bn)
+            for vidx, wval in bvmap[bn]:
+                vg.add([vidx], wval, "REPLACE")
+        m_obj.parent = arm_o
+        md = m_obj.modifiers.new(name="Armature", type="ARMATURE")
+        md.object = arm_o
+        _author_fish_animations(arm_o, bnames, sp_key)
+        save_blend(f"fish/{glb_name.replace('.glb', '.blend')}")
+        export_glb(glb_name, animations=True)
+
+    # 5. GURAME SOANG (Deep tall oval Gourami body + rounded paddle tail + long pelvic feelers!)
+    build_v11_species(
+        "gurame", "fish_gurame.glb", "GurameSoangMesh",
+        profile=[
+            (-0.020, 0.028, 0.032, 0.026,  0.004),
+            ( 0.035, 0.052, 0.088, 0.072,  0.004),
+            ( 0.125, 0.066, 0.146, 0.132,  0.006),
+            ( 0.245, 0.072, 0.184, 0.172,  0.006),
+            ( 0.375, 0.068, 0.188, 0.178,  0.004),
+            ( 0.495, 0.056, 0.162, 0.156,  0.002),
+            ( 0.600, 0.042, 0.112, 0.108,  0.000),
+            ( 0.690, 0.026, 0.066, 0.064,  0.000),
+            ( 0.750, 0.016, 0.054, 0.052,  0.000),
+        ],
+        dorsal_pts=[(0.30, 0.184, 0.022), (0.38, 0.186, 0.078), (0.48, 0.164, 0.086), (0.58, 0.118, 0.066), (0.66, 0.078, 0.020)],
+        anal_pts=[(0.26, -0.170, 0.024), (0.38, -0.176, 0.078), (0.50, -0.152, 0.084), (0.62, -0.100, 0.058), (0.70, -0.062, 0.018)],
+        caudal_pts=[(0.865, 0.105), (0.892, 0.068), (0.902, 0.028), (0.905, 0.0), (0.902, -0.028), (0.892, -0.068), (0.865, -0.105)],
+        body_col=(0.48, 0.44, 0.32), fin_col=(0.30, 0.28, 0.22), has_feelers=True,
+    )
+
+    # 6. NILA MERAH BANGKOK (Vibrant coral-red tilapia with long spiny dorsal fin & fan tail!)
+    build_v11_species(
+        "nila", "fish_nila.glb", "NilaMerahMesh",
+        profile=[
+            (-0.018, 0.024, 0.026, 0.024,  0.000),
+            ( 0.032, 0.046, 0.074, 0.062,  0.002),
+            ( 0.115, 0.058, 0.122, 0.104,  0.004),
+            ( 0.225, 0.062, 0.146, 0.128,  0.004),
+            ( 0.345, 0.058, 0.144, 0.126,  0.002),
+            ( 0.460, 0.048, 0.118, 0.104,  0.001),
+            ( 0.560, 0.034, 0.080, 0.072,  0.000),
+            ( 0.640, 0.022, 0.052, 0.048,  0.000),
+            ( 0.700, 0.014, 0.046, 0.042,  0.000),
+        ],
+        dorsal_pts=[(0.14, 0.126, 0.026), (0.24, 0.146, 0.066), (0.36, 0.142, 0.068), (0.48, 0.112, 0.062), (0.58, 0.074, 0.022)],
+        anal_pts=[(0.38, -0.120, 0.022), (0.46, -0.102, 0.064), (0.54, -0.078, 0.056), (0.61, -0.054, 0.016)],
+        caudal_pts=[(0.835, 0.104), (0.852, 0.064), (0.844, 0.024), (0.838, 0.0), (0.844, -0.024), (0.852, -0.064), (0.835, -0.104)],
+        body_col=(0.90, 0.36, 0.22), fin_col=(0.82, 0.26, 0.18), has_feelers=False,
+    )
+
+    # 7. ARAPAIMA GIGAS (Prehistoric Amazon Event Giant — long armored torpedo + crimson rear fins!)
+    build_v11_species(
+        "arapaima", "fish_arapaima.glb", "ArapaimaGigasMesh",
+        profile=[
+            (-0.040, 0.068, 0.032, 0.028, -0.004),
+            ( 0.060, 0.096, 0.064, 0.058,  0.000),
+            ( 0.210, 0.114, 0.098, 0.092,  0.004),
+            ( 0.420, 0.122, 0.118, 0.112,  0.006),
+            ( 0.660, 0.118, 0.120, 0.114,  0.004),
+            ( 0.890, 0.104, 0.110, 0.106,  0.002),
+            ( 1.080, 0.082, 0.092, 0.088,  0.000),
+            ( 1.240, 0.052, 0.068, 0.064,  0.000),
+            ( 1.340, 0.028, 0.054, 0.052,  0.000),
+        ],
+        dorsal_pts=[(0.86, 0.108, 0.018), (0.98, 0.100, 0.062), (1.12, 0.084, 0.066), (1.24, 0.066, 0.050), (1.32, 0.054, 0.018)],
+        anal_pts=[(0.88, -0.104, 0.018), (1.00, -0.094, 0.062), (1.14, -0.078, 0.064), (1.26, -0.060, 0.048), (1.32, -0.050, 0.016)],
+        caudal_pts=[(1.460, 0.094), (1.495, 0.058), (1.508, 0.022), (1.512, 0.0), (1.508, -0.022), (1.495, -0.058), (1.460, -0.094)],
+        body_col=(0.46, 0.48, 0.36), fin_col=(0.74, 0.16, 0.14), has_feelers=False,
+    )
+
 
 def _author_fish_animations(arm_obj, bnames, species_style="lele"):
     # Species-specific propagating ichthyoid traveling-wave S-curve animations!
@@ -2586,6 +2921,9 @@ def _author_fish_animations(arm_obj, bnames, species_style="lele"):
         "carp":  {"cruise": [2.8, 4.5,  8.0, 13.5, 19.0, 23.0], "fight": [12.0, 11.0, 16.0, 22.0, 28.0, 33.0], "phase_lag": 0.68, "head_pitch": 5.0},
         "patin": {"cruise": [2.4, 4.0,  7.5, 14.0, 21.0, 28.0], "fight": [11.0, 13.0, 20.0, 28.0, 34.0, 40.0], "phase_lag": 0.62, "head_pitch": 4.2},
         "bawal": {"cruise": [3.5, 5.8,  9.5, 15.0, 20.0, 24.0], "fight": [19.0, 16.0, 22.0, 26.0, 30.0, 34.0], "phase_lag": 0.88, "head_pitch": 9.0},
+        "gurame": {"cruise": [2.6, 4.4, 7.6, 12.2, 17.5, 21.5], "fight": [14.0, 13.0, 18.0, 23.0, 27.0, 32.0], "phase_lag": 0.74, "head_pitch": 6.0},
+        "nila":   {"cruise": [3.4, 6.0, 10.0, 15.5, 21.0, 26.0], "fight": [17.0, 15.0, 21.0, 27.0, 32.0, 36.0], "phase_lag": 0.82, "head_pitch": 7.2},
+        "arapaima": {"cruise": [1.8, 3.2, 6.2, 10.5, 15.5, 20.5], "fight": [10.0, 12.0, 17.5, 24.0, 30.0, 36.0], "phase_lag": 0.56, "head_pitch": 3.8},
     }.get(species_style, {"cruise": [3.5, 5.5, 9.0, 14.0, 19.0, 24.0], "fight": [14.0, 12.0, 17.0, 23.0, 28.0, 34.0], "phase_lag": 0.72, "head_pitch": 5.5})
 
     # 1. swim_cruise (24-frame seamless sinusoidal wave traveling head -> caudal fin)

@@ -1,7 +1,8 @@
 extends Node3D
 class_name HumanoidAnglerVisual
-## Shared rigged Indonesian humanoid angler + 5-bone flexible spinning rod + handheld landing net component.
-## Used by both LocalPlayer and RemotePlayer so all capsule placeholders are 100% eliminated and all fishing animations blend smoothly.
+## Shared rigged Indonesian humanoid angler (27-bone armature with Male & Female sculpt meshes,
+## 4 sculpted hairstyles, 8 live UV facial expressions, full AnimationTree StateMachine + BlendSpace1D,
+## upper-body emote bone-mask overlay, 5-bone parabolic spinning rod flex, and handheld landing net).
 
 const HumanoidScene := preload("res://assets/models/angler_humanoid.glb")
 const SpinningRodScene := preload("res://assets/models/fishing_rod_spinning.glb")
@@ -12,13 +13,47 @@ const JerseyFoldsTex := preload("res://assets/jersey_folds.png")
 const AnglerSurfaceShader := preload("res://shaders/angler_surface.gdshader")
 const PBRLib := preload("res://scripts/rendering/PBRMaterialLibrary.gd")
 
+const FACE_TEXTURES := {
+	"male": {
+		"neutral": preload("res://assets/textures/faces/face_male_neutral.png"),
+		"happy": preload("res://assets/textures/faces/face_male_happy.png"),
+		"focus": preload("res://assets/textures/faces/face_male_focus.png"),
+		"shocked": preload("res://assets/textures/faces/face_male_shocked.png"),
+	},
+	"female": {
+		"neutral": preload("res://assets/textures/faces/face_female_neutral.png"),
+		"happy": preload("res://assets/textures/faces/face_female_happy.png"),
+		"focus": preload("res://assets/textures/faces/face_female_focus.png"),
+		"shocked": preload("res://assets/textures/faces/face_female_shocked.png"),
+	},
+}
+
+const HAIR_COLORS := {
+	"jet_black": Color(0.055, 0.052, 0.058),
+	"dark_brown": Color(0.165, 0.102, 0.068),
+	"chestnut": Color(0.320, 0.175, 0.098),
+	"burgundy": Color(0.285, 0.088, 0.112),
+	"ash_silver": Color(0.460, 0.465, 0.485),
+}
+
+const SKIN_PRESETS := {
+	"sawo_matang": Color(0.655, 0.443, 0.302),
+	"cerah": Color(0.790, 0.595, 0.460),
+	"kuning_langsat": Color(0.735, 0.525, 0.365),
+	"eksotis": Color(0.510, 0.310, 0.195),
+}
+
+const CUSTOM_CFG_PATH := "user://angler_character_custom.cfg"
+
 static var _rod_mat_cache: Dictionary = {}
 static var _reel_mat_cache: Dictionary = {}
 static var _solid_mat_cache: Dictionary = {}
+static var _remote_shader_cache: Dictionary = {}
 
 const LOOPING_ANIMS := {
 	"idle_standing": true,
 	"walking": true,
+	"walk_brisk": true,
 	"turning": true,
 	"sitting_lapak": true,
 	"looking_pond": true,
@@ -50,10 +85,13 @@ var spool_phase := 0.0
 var _bail_open_angle := 0.0
 var _blink_timer := 2.4
 var _blink_dur := 0.0
-var _eye_nodes: Array[Node3D] = []
 var _anim_tree: AnimationTree
+var _sm_playback: AnimationNodeStateMachinePlayback
+var _sm_states: Dictionary = {}
 var _upper_emote_blend: float = 0.0
 var _upper_emote_timer: float = 0.0
+var _locomotion_speed_cur: float = 0.0
+var _locomotion_speed_tgt: float = 0.0
 var _line_out_speed_mps := 0.0
 var _fish_pull_dir := 0.0
 var _headshake_impulse := 0.0
@@ -63,6 +101,77 @@ var _lateral_vel := 0.0
 var _headshake_phase := 0.0
 
 var standing_cast := false
+var is_remote_actor: bool = false
+var lod_tier: int = 0 # 0=Near full, 1=Mid no-IK/no-shadow, 2=Far static pose culling
+var _lod_low_preset: bool = false
+var _remote_idle_freeze_timer: float = 0.0
+var _remote_pruned: bool = false
+var character_gender: String = "male"       # "male" | "female"
+var character_hairstyle: String = "short"   # "short" | "side_part" | "ponytail" | "bob"
+var character_hair_color: String = "jet_black"
+var character_skin_tone: String = "sawo_matang"
+var character_wear_cap: bool = true
+var current_expression: String = "neutral"  # "neutral" | "happy" | "focus" | "shocked"
+var _expression_hold_timer: float = 0.0
+var _is_remote_visual: bool = false
+
+var _humanoid_root: Node3D
+var _skeleton: Skeleton3D
+var _anim_player: AnimationPlayer
+var _body_mesh: MeshInstance3D
+var _female_body_mesh: MeshInstance3D
+var _cap_mesh: Node3D
+var _caping_mesh: Node3D
+var _peci_mesh: Node3D
+var _bucket_mesh: Node3D
+var _glasses_mesh: Node3D
+var _eyelid_mesh: Node3D
+var _hair_meshes: Dictionary = {} # hairstyle_id -> MeshInstance3D
+var _face_materials: Array[ShaderMaterial] = []
+
+var _rod_grip_attach: BoneAttachment3D
+var _rod_instance: Node3D
+var _rod_skeleton: Skeleton3D
+var _rod_tip_marker: Marker3D
+
+var _left_hand_attach: BoneAttachment3D
+var _hand_net_instance: Node3D
+var _net_catch: Node3D
+
+var _current_anim: String = ""
+var _one_shot_timer: float = 0.0
+var _fallback_loop_anim: String = "idle_standing"
+var _current_bend: float = 0.0
+var _target_bend: float = 0.0
+
+
+static func load_local_customization() -> Dictionary:
+	var cfg := ConfigFile.new()
+	var out := {
+		"gender": "male",
+		"hairstyle": "short",
+		"hair_color": "jet_black",
+		"skin_tone": "sawo_matang",
+		"wear_cap": true,
+	}
+	if cfg.load(CUSTOM_CFG_PATH) == OK:
+		out["gender"] = String(cfg.get_value("character", "gender", "male"))
+		out["hairstyle"] = String(cfg.get_value("character", "hairstyle", "short"))
+		out["hair_color"] = String(cfg.get_value("character", "hair_color", "jet_black"))
+		out["skin_tone"] = String(cfg.get_value("character", "skin_tone", "sawo_matang"))
+		out["wear_cap"] = bool(cfg.get_value("character", "wear_cap", true))
+	return out
+
+
+static func save_local_customization(data: Dictionary) -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("character", "gender", String(data.get("gender", "male")))
+	cfg.set_value("character", "hairstyle", String(data.get("hairstyle", "short")))
+	cfg.set_value("character", "hair_color", String(data.get("hair_color", "jet_black")))
+	cfg.set_value("character", "skin_tone", String(data.get("skin_tone", "sawo_matang")))
+	cfg.set_value("character", "wear_cap", bool(data.get("wear_cap", true)))
+	cfg.save(CUSTOM_CFG_PATH)
+
 
 func set_stance(standing: bool) -> void:
 	if standing_cast == standing:
@@ -72,41 +181,15 @@ func set_stance(standing: bool) -> void:
 	_current_anim = ""
 	var trans_clip := "stand_up" if standing else "sit_down"
 	if _anim_player != null and _anim_player.has_animation(trans_clip):
-		play_one_shot(trans_clip, 0.38, "waiting_bite", 0.14)
+		play_one_shot(trans_clip, 0.42, "waiting_bite", 0.14)
 	else:
-		play_blended("waiting_bite", 0.42)
+		play_blended("waiting_bite", 0.35)
 
 
 func _stance_clip(action: String) -> String:
-	if standing_cast and _anim_player.has_animation("stand_" + action):
+	if standing_cast and _anim_player != null and _anim_player.has_animation("stand_" + action):
 		return "stand_" + action
 	return action
-
-
-var _humanoid_root: Node3D
-var _skeleton: Skeleton3D
-var _anim_player: AnimationPlayer
-var _body_mesh: MeshInstance3D
-var _cap_mesh: Node3D
-var _caping_mesh: Node3D
-var _peci_mesh: Node3D
-var _bucket_mesh: Node3D
-var _glasses_mesh: Node3D
-var _eyelid_mesh: Node3D
-
-var _rod_grip_attach: BoneAttachment3D
-var _rod_instance: Node3D
-var _rod_skeleton: Skeleton3D
-var _rod_tip_marker: Marker3D
-
-var _left_hand_attach: BoneAttachment3D
-var _hand_net_instance: Node3D
-
-var _current_anim: String = ""
-var _one_shot_timer: float = 0.0
-var _fallback_loop_anim: String = "idle_standing"
-var _current_bend: float = 0.0
-var _target_bend: float = 0.0
 
 
 func _ready() -> void:
@@ -116,12 +199,28 @@ func _ready() -> void:
 	_skeleton = _humanoid_root.get_node_or_null("AnglerRig/Skeleton3D") as Skeleton3D
 	_anim_player = _humanoid_root.get_node_or_null("AnimationPlayer") as AnimationPlayer
 	_body_mesh = _humanoid_root.get_node_or_null("AnglerRig/Skeleton3D/AnglerBodyMesh") as MeshInstance3D
+	_female_body_mesh = _humanoid_root.get_node_or_null("AnglerRig/Skeleton3D/AnglerFemaleBodyMesh") as MeshInstance3D
 	_cap_mesh = _humanoid_root.get_node_or_null("AnglerRig/Skeleton3D/HatCapMesh") as Node3D
 	_caping_mesh = _humanoid_root.get_node_or_null("AnglerRig/Skeleton3D/HatCapingMesh") as Node3D
 	_peci_mesh = _humanoid_root.get_node_or_null("AnglerRig/Skeleton3D/HatPeciMesh") as Node3D
 	_bucket_mesh = _humanoid_root.get_node_or_null("AnglerRig/Skeleton3D/HatBucketMesh") as Node3D
 	_glasses_mesh = _humanoid_root.get_node_or_null("AnglerRig/Skeleton3D/AccessoryGlassesMesh") as Node3D
 	_eyelid_mesh = _humanoid_root.get_node_or_null("AnglerRig/Skeleton3D/EyelidBlinkMesh") as Node3D
+
+	var h_map := {
+		"short": "AnglerRig/Skeleton3D/HairShortMesh",
+		"side_part": "AnglerRig/Skeleton3D/HairSidePartMesh",
+		"ponytail": "AnglerRig/Skeleton3D/HairPonytailMesh",
+		"bob": "AnglerRig/Skeleton3D/HairBobMesh",
+	}
+	for hk in h_map.keys():
+		var hnode := _humanoid_root.get_node_or_null(String(h_map[hk])) as MeshInstance3D
+		if hnode != null:
+			_hair_meshes[hk] = hnode
+			hnode.visible = false
+
+	if _female_body_mesh != null:
+		_female_body_mesh.visible = false
 	if _caping_mesh != null:
 		_caping_mesh.visible = false
 	if _peci_mesh != null:
@@ -133,7 +232,22 @@ func _ready() -> void:
 	if _eyelid_mesh != null:
 		_eyelid_mesh.visible = false
 
-	for part in [_body_mesh, _cap_mesh, _eyelid_mesh]:
+	_init_surface_materials()
+	_configure_animation_loops()
+	# Local angler runs full AnimationTree (StateMachine + BlendSpace1D + UpperBlend);
+	# Remote anglers use ultra-lightweight direct AnimationPlayer to sustain high FPS with 50 concurrent players!
+	if not is_remote_actor:
+		_setup_full_animation_state_machine()
+	_attach_equipment_to_hands()
+	play_blended("idle_standing")
+
+
+func _init_surface_materials() -> void:
+	_face_materials.clear()
+	var parts: Array = [_body_mesh, _female_body_mesh, _cap_mesh, _eyelid_mesh]
+	for hk in _hair_meshes.keys():
+		parts.append(_hair_meshes[hk])
+	for part in parts:
 		if part is MeshInstance3D and part.mesh != null:
 			for index in part.mesh.get_surface_count():
 				var base = part.mesh.surface_get_material(index)
@@ -152,6 +266,7 @@ func _ready() -> void:
 					f_def.set_shader_parameter("pigment", Color(1.0, 1.0, 1.0))
 					f_def.set_shader_parameter("tint_mix", 0.0)
 					part.set_surface_override_material(index, f_def)
+					_face_materials.append(f_def)
 				elif base is StandardMaterial3D and base.resource_name == "Mat_IndonesianJersey":
 					var j_def := ShaderMaterial.new()
 					j_def.shader = AnglerSurfaceShader
@@ -167,56 +282,275 @@ func _ready() -> void:
 					part.set_surface_override_material(index, PBRLib.get_pbr_mat("cargo", Color(0.84, 0.86, 0.90), Vector3(3.6, 3.6, 3.6), 0.84, 0.0, 1.05))
 				elif base is StandardMaterial3D and base.resource_name.begins_with("Mat_Footwear"):
 					part.set_surface_override_material(index, PBRLib.get_pbr_mat("sneaker", Color(0.92, 0.94, 0.96), Vector3(4.2, 4.2, 4.2), 0.78, 0.0, 1.15))
-	_configure_animation_loops()
-	_setup_upper_lower_blend_tree()
-	_attach_equipment_to_hands()
-	play_blended("idle_standing")
 
 
-func _setup_upper_lower_blend_tree() -> void:
+func _setup_full_animation_state_machine() -> void:
 	if _anim_player == null or _skeleton == null:
 		return
-	# Real Godot AnimationTree with Upper-Body Bone-Mask Blend2 so emotes/gestures layer smoothly over seated/standing/walking legs!
+	# Full AnimationTree architecture:
+	#   MainSM (AnimationNodeStateMachine with dynamic Locomotion BlendSpace1D + all fishing/sitting states)
+	#     -> UpperBlend (AnimationNodeBlend2 with upper-body bone mask for emotes over legs!)
+	#     -> output
 	_anim_tree = AnimationTree.new()
-	_anim_tree.name = "UpperLowerBlendTree"
+	_anim_tree.name = "AnglerMasterAnimTree"
 	var bt := AnimationNodeBlendTree.new()
-	var base_node := AnimationNodeAnimation.new()
-	base_node.animation = "idle_standing"
+
+	var sm := AnimationNodeStateMachine.new()
+	_sm_states.clear()
+
+	# 1. Dynamic Locomotion BlendSpace1D (0.0 idle_standing -> 0.55 walking -> 1.0 walk_brisk)
+	var loco_bs := AnimationNodeBlendSpace1D.new()
+	loco_bs.min_space = 0.0
+	loco_bs.max_space = 1.0
+	loco_bs.blend_mode = AnimationNodeBlendSpace1D.BLEND_MODE_INTERPOLATED
+	if _anim_player.has_animation("idle_standing"):
+		var n_idle := AnimationNodeAnimation.new()
+		n_idle.animation = "idle_standing"
+		loco_bs.add_blend_point(n_idle, 0.0)
+	if _anim_player.has_animation("walking"):
+		var n_walk := AnimationNodeAnimation.new()
+		n_walk.animation = "walking"
+		loco_bs.add_blend_point(n_walk, 0.55)
+	if _anim_player.has_animation("walk_brisk"):
+		var n_brisk := AnimationNodeAnimation.new()
+		n_brisk.animation = "walk_brisk"
+		loco_bs.add_blend_point(n_brisk, 1.0)
+	elif _anim_player.has_animation("walking"):
+		var n_walk2 := AnimationNodeAnimation.new()
+		n_walk2.animation = "walking"
+		loco_bs.add_blend_point(n_walk2, 1.0)
+	sm.add_node("locomotion", loco_bs, Vector2(180, 0))
+	_sm_states["locomotion"] = true
+
+	# 2. Register every single authored clip in the StateMachine so crossfaded travel() works universally!
+	var idx := 0
+	for clip_name in _anim_player.get_animation_list():
+		if clip_name == "RESET":
+			continue
+		var an := AnimationNodeAnimation.new()
+		an.animation = clip_name
+		var gx := float((idx % 5) * 210 + 180)
+		var gy := float((idx / 5 + 1) * 95)
+		sm.add_node(clip_name, an, Vector2(gx, gy))
+		_sm_states[clip_name] = true
+		idx += 1
+
+	var start_tr := AnimationNodeStateMachineTransition.new()
+	start_tr.advance_mode = AnimationNodeStateMachineTransition.ADVANCE_MODE_AUTO
+	sm.add_transition("Start", "locomotion", start_tr)
+
+	# 3. Upper-Body Bone-Mask Blend2 for Emotes over live locomotion/sitting pose!
 	var upper_node := AnimationNodeAnimation.new()
-	upper_node.animation = "emote_wave"
+	upper_node.animation = "emote_wave" if _anim_player.has_animation("emote_wave") else "idle_standing"
 	var blend2 := AnimationNodeBlend2.new()
 	blend2.filter_enabled = true
 	var skel_rel := String(_humanoid_root.get_path_to(_skeleton))
 	for upper_bone in ["Spine", "Chest", "Neck", "Head", "Shoulder.L", "UpperArm.L", "ForeArm.L", "Hand.L", "FingerGrip.L", "Thumb.L", "Shoulder.R", "UpperArm.R", "ForeArm.R", "Hand.R", "FingerGrip.R", "Thumb.R", "RodGrip"]:
 		blend2.set_filter_path(NodePath(skel_rel + ":" + upper_bone), true)
-	bt.add_node("BaseAnim", base_node, Vector2(0, 0))
-	bt.add_node("UpperAnim", upper_node, Vector2(0, 160))
-	bt.add_node("UpperBlend", blend2, Vector2(240, 60))
-	bt.connect_node("UpperBlend", 0, "BaseAnim")
+
+	bt.add_node("MainSM", sm, Vector2(0, 0))
+	bt.add_node("UpperAnim", upper_node, Vector2(0, 180))
+	bt.add_node("UpperBlend", blend2, Vector2(280, 70))
+	bt.connect_node("UpperBlend", 0, "MainSM")
 	bt.connect_node("UpperBlend", 1, "UpperAnim")
 	bt.connect_node("output", 0, "UpperBlend")
+
 	_anim_tree.tree_root = bt
-	_anim_tree.active = false # Activates cleanly whenever upper-body overlay (emotes) blends over locomotion!
 	_humanoid_root.add_child(_anim_tree)
 	_anim_tree.anim_player = _anim_tree.get_path_to(_anim_player)
+	_anim_tree.active = true
+	_anim_tree.set("parameters/UpperBlend/blend_amount", 0.0)
+	_anim_tree.set("parameters/MainSM/locomotion/blend_position", 0.0)
+	_sm_playback = _anim_tree.get("parameters/MainSM/playback") as AnimationNodeStateMachinePlayback
+
+
+func set_locomotion_speed(norm_speed: float) -> void:
+	_locomotion_speed_tgt = clampf(norm_speed, 0.0, 1.0)
+
+
+func set_facial_expression(expr: String, hold_sec: float = 0.0) -> void:
+	var clean_expr := expr if expr in ["neutral", "happy", "focus", "shocked"] else "neutral"
+	if hold_sec > 0.0:
+		_expression_hold_timer = maxf(_expression_hold_timer, hold_sec)
+	if clean_expr == current_expression and hold_sec <= 0.0:
+		return
+	current_expression = clean_expr
+	_apply_face_texture_for_current_state()
+
+
+func _apply_face_texture_for_current_state() -> void:
+	var g_key := "female" if character_gender == "female" else "male"
+	var g_dict: Dictionary = FACE_TEXTURES.get(g_key, FACE_TEXTURES["male"])
+	var tex: Texture2D = g_dict.get(current_expression, FaceAtlasTex)
+	for fmat in _face_materials:
+		if fmat != null:
+			fmat.set_shader_parameter("albedo_tex", tex)
+
+
+func apply_character_customization(gender: String, hairstyle: String, hair_color: String, skin_tone: String, wear_cap: bool = true) -> void:
+	character_gender = "female" if gender == "female" else "male"
+	character_hairstyle = hairstyle if hairstyle in ["short", "side_part", "ponytail", "bob"] else ("ponytail" if character_gender == "female" else "short")
+	character_hair_color = hair_color if HAIR_COLORS.has(hair_color) else "jet_black"
+	character_skin_tone = skin_tone if SKIN_PRESETS.has(skin_tone) else "sawo_matang"
+	character_wear_cap = wear_cap
+
+	if _body_mesh != null:
+		_body_mesh.visible = (character_gender != "female")
+	if _female_body_mesh != null:
+		_female_body_mesh.visible = (character_gender == "female")
+
+	# Subtle natural stature difference for female angler without shifting hand IK targets noticeably
+	if _humanoid_root != null and not _is_remote_visual:
+		_humanoid_root.scale = Vector3(0.955, 0.968, 0.955) if character_gender == "female" else Vector3.ONE
+
+	# Toggle active sculpted 3D hairstyle + tint hair shader!
+	var h_col: Color = HAIR_COLORS.get(character_hair_color, Color(0.055, 0.052, 0.058))
+	for hk in _hair_meshes.keys():
+		var hm: MeshInstance3D = _hair_meshes[hk]
+		if hm == null:
+			continue
+		hm.visible = (hk == character_hairstyle)
+		if hm.mesh != null:
+			for s in range(hm.mesh.get_surface_count()):
+				var bm := hm.mesh.surface_get_material(s)
+				if bm != null and bm.resource_name == "Mat_Hair":
+					var sh := ShaderMaterial.new()
+					sh.shader = AnglerSurfaceShader
+					sh.set_shader_parameter("surface_kind", 1)
+					sh.set_shader_parameter("pigment", h_col)
+					hm.set_surface_override_material(s, sh)
+
+	# Hide cap cleanly if user chooses uncovered hairstyle (or Bob hairstyle where cap clips side layers!)
+	if _cap_mesh != null:
+		var allow_cap := character_wear_cap and character_hairstyle != "bob"
+		_cap_mesh.visible = allow_cap
+
+	# Update skin tone across active male/female body & eyelids!
+	var s_col: Color = SKIN_PRESETS.get(character_skin_tone, Color(0.655, 0.443, 0.302))
+	for bmesh: MeshInstance3D in [_body_mesh, _female_body_mesh]:
+		if bmesh == null or bmesh.mesh == null:
+			continue
+		for s in range(bmesh.mesh.get_surface_count()):
+			var bm: Material = bmesh.mesh.surface_get_material(s)
+			if bm == null:
+				continue
+			if bm.resource_name.begins_with("Mat_Skin"):
+				var sk := ShaderMaterial.new()
+				sk.shader = AnglerSurfaceShader
+				sk.set_shader_parameter("surface_kind", 0)
+				sk.set_shader_parameter("pigment", s_col)
+				bmesh.set_surface_override_material(s, sk)
+			elif bm.resource_name == "Mat_Hair":
+				var hr := ShaderMaterial.new()
+				hr.shader = AnglerSurfaceShader
+				hr.set_shader_parameter("surface_kind", 1)
+				hr.set_shader_parameter("pigment", h_col)
+				bmesh.set_surface_override_material(s, hr)
+			elif bm.resource_name == "Mat_Face":
+				var fm := bmesh.get_surface_override_material(s) as ShaderMaterial
+				if fm != null:
+					fm.set_shader_parameter("pigment", s_col.lightened(0.32))
+					fm.set_shader_parameter("tint_mix", 0.0 if character_skin_tone == "sawo_matang" else 0.24)
+	if _eyelid_mesh is MeshInstance3D and (_eyelid_mesh as MeshInstance3D).mesh != null:
+		var lid_sh := _get_cached_angler_shader("skin_" + s_col.to_html(false), 0, s_col, null, false, 0.0)
+		(_eyelid_mesh as MeshInstance3D).set_surface_override_material(0, lid_sh)
+
+	_apply_face_texture_for_current_state()
+	if _is_remote_visual and not _remote_pruned:
+		_prune_unused_remote_meshes()
+
+
+static func _get_cached_angler_shader(cache_key: String, surface_kind: int, pigment: Color, tex: Texture2D = null, use_folds: bool = false, tint_mix: float = 0.0) -> ShaderMaterial:
+	if _remote_shader_cache.has(cache_key):
+		return _remote_shader_cache[cache_key] as ShaderMaterial
+	var sh := ShaderMaterial.new()
+	sh.shader = AnglerSurfaceShader
+	sh.set_shader_parameter("surface_kind", surface_kind)
+	sh.set_shader_parameter("pigment", pigment)
+	if tex != null:
+		sh.set_shader_parameter("use_albedo_tex", true)
+		sh.set_shader_parameter("albedo_tex", tex)
+		sh.set_shader_parameter("tint_mix", tint_mix)
+	if use_folds:
+		sh.set_shader_parameter("use_fold_normal", true)
+		sh.set_shader_parameter("fold_normal", JerseyFoldsTex)
+	_remote_shader_cache[cache_key] = sh
+	return sh
+
+
+func _prune_unused_remote_meshes() -> void:
+	_remote_pruned = true
+	# Free inactive skinned body/hair/hat meshes on remote anglers (cuts ~294 skinned meshes across 49 remote players!)
+	if character_gender == "female" and is_instance_valid(_body_mesh):
+		_body_mesh.queue_free()
+		_body_mesh = null
+	elif character_gender != "female" and is_instance_valid(_female_body_mesh):
+		_female_body_mesh.queue_free()
+		_female_body_mesh = null
+	for hk in _hair_meshes.keys():
+		var hm: MeshInstance3D = _hair_meshes[hk]
+		if hk != character_hairstyle and is_instance_valid(hm):
+			hm.queue_free()
+			_hair_meshes[hk] = null
+	for unused_n in [_caping_mesh, _peci_mesh, _bucket_mesh, _glasses_mesh, _eyelid_mesh]:
+		if is_instance_valid(unused_n):
+			unused_n.queue_free()
+	_caping_mesh = null
+	_peci_mesh = null
+	_bucket_mesh = null
+	_glasses_mesh = null
+	_eyelid_mesh = null
+	if _cap_mesh != null and not _cap_mesh.visible:
+		_cap_mesh.queue_free()
+		_cap_mesh = null
+	if GraphicsSettingsManager != null and GraphicsSettingsManager.current_preset == GraphicsSettingsManager.Preset.LOW:
+		_set_shadow_casting_all(false)
+
+
+func _set_shadow_casting_all(enabled: bool) -> void:
+	var mode := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if enabled else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for c in find_children("*", "GeometryInstance3D", true, false):
+		(c as GeometryInstance3D).cast_shadow = mode
+
+
+func set_lod_tier(tier: int, is_low_preset: bool = false) -> void:
+	var changed := (lod_tier != tier) or (_lod_low_preset != is_low_preset)
+	lod_tier = tier
+	_lod_low_preset = is_low_preset
+	if not is_remote_actor:
+		return
+	if changed:
+		_set_shadow_casting_all((not is_low_preset) and tier == 0)
+	if tier >= 1 or is_low_preset:
+		reel_grip.active = false
+		reel_grip.influence = 0.0
+	if _anim_player != null:
+		var should_freeze := (tier >= 2 or (is_low_preset and tier >= 1)) and _one_shot_timer <= 0.0 and _current_anim in ["idle_standing", "sitting_lapak", "waiting_bite", "rod_holding"]
+		if should_freeze:
+			if _remote_idle_freeze_timer > 0.35:
+				_anim_player.active = false
+		else:
+			_remote_idle_freeze_timer = 0.0
+			if not _anim_player.active:
+				_anim_player.active = true
 
 
 func play_emote(emote_id: String, duration_sec: float = 1.65) -> void:
 	if _anim_player == null:
 		return
-	var clip_name := "emote_" + emote_id.to_lower()
+	var low := emote_id.to_lower()
+	if low in ["cheer", "trophy", "laugh", "thumbs", "wave"]:
+		set_facial_expression("happy", duration_sec + 0.4)
+	elif low == "sigh":
+		set_facial_expression("shocked", duration_sec)
+	var clip_name := "emote_" + low
 	if not _anim_player.has_animation(clip_name):
 		clip_name = "catch_celebration"
 	if _anim_tree != null and _anim_tree.tree_root is AnimationNodeBlendTree:
 		var bt := _anim_tree.tree_root as AnimationNodeBlendTree
-		var base_n := bt.get_node("BaseAnim") as AnimationNodeAnimation
 		var up_n := bt.get_node("UpperAnim") as AnimationNodeAnimation
-		if base_n != null and up_n != null:
-			var cur_base := _stance_clip(_current_anim) if not _current_anim.is_empty() else "idle_standing"
-			if _anim_player.has_animation(cur_base):
-				base_n.animation = cur_base
+		if up_n != null:
 			up_n.animation = clip_name
-			_anim_tree.active = true
 			_upper_emote_timer = maxf(0.4, duration_sec)
 			return
 	play_one_shot(clip_name, duration_sec, _fallback_loop_anim, 0.16)
@@ -238,13 +572,11 @@ func _attach_equipment_to_hands() -> void:
 	if _skeleton == null:
 		return
 
-	# 1. Right Hand Spinning Rod & Reel Socket
 	_rod_grip_attach = BoneAttachment3D.new()
 	_rod_grip_attach.bone_name = "RodGrip"
 	_skeleton.add_child(_rod_grip_attach)
 
 	_rod_instance = SpinningRodScene.instantiate() as Node3D
-	# Align rod +Z blank along RodGrip +Y and roll 145 deg so spinning reel & line guides hang directly underneath
 	_rod_instance.rotation_degrees = Vector3(-90.0, 145.0, 0.0)
 	_rod_instance.visible = false
 	PBRLib.apply_pbr_to_node(_rod_instance)
@@ -273,7 +605,6 @@ func _attach_equipment_to_hands() -> void:
 	reel_grip.rod_transform = _rod_instance.transform
 	_skeleton.add_child(reel_grip)
 
-	# 2. Left Hand Serokan (Landing Net) Socket
 	_left_hand_attach = BoneAttachment3D.new()
 	_left_hand_attach.bone_name = "Hand.L"
 	_skeleton.add_child(_left_hand_attach)
@@ -286,12 +617,12 @@ func _attach_equipment_to_hands() -> void:
 
 
 const REMOTE_CLUB_PALETTES := [
-	[Color(0.13, 0.25, 0.48), Color(0.95, 0.74, 0.18), Color(0.14, 0.16, 0.20), Color(0.08, 0.12, 0.24)], # Navy & Gold
-	[Color(0.11, 0.34, 0.24), Color(0.92, 0.86, 0.62), Color(0.24, 0.23, 0.19), Color(0.09, 0.20, 0.15)], # Subang Emerald & Khaki
-	[Color(0.42, 0.11, 0.14), Color(0.92, 0.92, 0.94), Color(0.15, 0.15, 0.17), Color(0.24, 0.08, 0.10)], # Bekasi Maroon & Silver
-	[Color(0.15, 0.28, 0.34), Color(0.24, 0.82, 0.88), Color(0.18, 0.21, 0.26), Color(0.10, 0.18, 0.22)], # Bogor Teal & Cyan
-	[Color(0.46, 0.30, 0.11), Color(0.96, 0.80, 0.28), Color(0.20, 0.18, 0.15), Color(0.26, 0.18, 0.08)], # Cikole Batik Amber
-	[Color(0.18, 0.19, 0.24), Color(0.96, 0.46, 0.14), Color(0.26, 0.28, 0.24), Color(0.12, 0.13, 0.16)], # Jakarta Charcoal & Orange
+	[Color(0.13, 0.25, 0.48), Color(0.95, 0.74, 0.18), Color(0.14, 0.16, 0.20), Color(0.08, 0.12, 0.24)],
+	[Color(0.11, 0.34, 0.24), Color(0.92, 0.86, 0.62), Color(0.24, 0.23, 0.19), Color(0.09, 0.20, 0.15)],
+	[Color(0.42, 0.11, 0.14), Color(0.92, 0.92, 0.94), Color(0.15, 0.15, 0.17), Color(0.24, 0.08, 0.10)],
+	[Color(0.15, 0.28, 0.34), Color(0.24, 0.82, 0.88), Color(0.18, 0.21, 0.26), Color(0.10, 0.18, 0.22)],
+	[Color(0.46, 0.30, 0.11), Color(0.96, 0.80, 0.28), Color(0.20, 0.18, 0.15), Color(0.26, 0.18, 0.08)],
+	[Color(0.18, 0.19, 0.24), Color(0.96, 0.46, 0.14), Color(0.26, 0.28, 0.24), Color(0.12, 0.13, 0.16)],
 ]
 
 const SKIN_TONES := [
@@ -302,6 +633,7 @@ const SKIN_TONES := [
 ]
 
 func apply_appearance(skin_id: String, hat_id: String, is_remote: bool = false, variant_key: String = "") -> void:
+	_is_remote_visual = is_remote
 	var hash_v: int = absi(variant_key.hash()) if not variant_key.is_empty() else 0
 	var shirt_col := Color(0.11, 0.12, 0.15)
 	var accent_col := Color(0.84, 0.14, 0.15)
@@ -316,7 +648,6 @@ func apply_appearance(skin_id: String, hat_id: String, is_remote: bool = false, 
 		pants_col = pal[2]
 		cap_col = pal[3]
 		skin_col = SKIN_TONES[hash_v % SKIN_TONES.size()]
-		# Subtle natural human build variation across pond stations!
 		var build_w: float = 0.96 + float(hash_v % 5) * 0.02
 		var build_h: float = 0.97 + float((hash_v / 5) % 4) * 0.02
 		if _humanoid_root != null:
@@ -351,86 +682,87 @@ func apply_appearance(skin_id: String, hat_id: String, is_remote: bool = false, 
 	elif hat_id == "peci_jawara":
 		cap_col = Color(0.03, 0.03, 0.04)
 
-	if _body_mesh != null and _body_mesh.mesh != null:
-		for s in range(_body_mesh.mesh.get_surface_count()):
-			var base_mat := _body_mesh.mesh.surface_get_material(s)
+	_face_materials.clear()
+	for bmesh: MeshInstance3D in [_body_mesh, _female_body_mesh]:
+		if bmesh == null or bmesh.mesh == null:
+			continue
+		for s in range(bmesh.mesh.get_surface_count()):
+			var base_mat: Material = bmesh.mesh.surface_get_material(s)
 			if base_mat == null:
 				continue
 			if base_mat.resource_name == "Mat_IndonesianJersey" and base_mat is StandardMaterial3D:
-				var j_sh := ShaderMaterial.new()
-				j_sh.shader = AnglerSurfaceShader
-				j_sh.set_shader_parameter("surface_kind", 3)
-				j_sh.set_shader_parameter("use_albedo_tex", true)
-				j_sh.set_shader_parameter("albedo_tex", JerseyAtlasTex)
-				j_sh.set_shader_parameter("use_fold_normal", true)
-				j_sh.set_shader_parameter("fold_normal", JerseyFoldsTex)
-				j_sh.set_shader_parameter("pigment", shirt_col.lightened(0.28) if (is_remote or skin_id != "angler_jacket_blue") else Color(1.0, 1.0, 1.0))
-				j_sh.set_shader_parameter("tint_mix", 0.56 if is_remote else (0.48 if skin_id != "angler_jacket_blue" else 0.0))
-				_body_mesh.set_surface_override_material(s, j_sh)
+				var j_pig := shirt_col.lightened(0.28) if (is_remote or skin_id != "angler_jacket_blue") else Color(1.0, 1.0, 1.0)
+				var j_tmix := 0.56 if is_remote else (0.48 if skin_id != "angler_jacket_blue" else 0.0)
+				var j_sh := _get_cached_angler_shader("jrs_%s_%.2f" % [j_pig.to_html(false), j_tmix], 3, j_pig, JerseyAtlasTex, true, j_tmix)
+				bmesh.set_surface_override_material(s, j_sh)
 			elif base_mat.resource_name == "Mat_Face":
-				var face_sh := ShaderMaterial.new()
-				face_sh.shader = AnglerSurfaceShader
-				face_sh.set_shader_parameter("surface_kind", 0)
-				face_sh.set_shader_parameter("use_albedo_tex", true)
-				face_sh.set_shader_parameter("albedo_tex", FaceAtlasTex)
-				face_sh.set_shader_parameter("pigment", skin_col.lightened(0.45) if is_remote else Color(1.0, 1.0, 1.0))
-				face_sh.set_shader_parameter("tint_mix", 0.25 if is_remote else 0.0)
-				_body_mesh.set_surface_override_material(s, face_sh)
+				if is_remote:
+					var rem_fcol := skin_col.lightened(0.45)
+					var face_sh := _get_cached_angler_shader("face_rem_%s" % rem_fcol.to_html(false), 0, rem_fcol, FaceAtlasTex, false, 0.25)
+					bmesh.set_surface_override_material(s, face_sh)
+				else:
+					var face_sh := ShaderMaterial.new()
+					face_sh.shader = AnglerSurfaceShader
+					face_sh.set_shader_parameter("surface_kind", 0)
+					face_sh.set_shader_parameter("use_albedo_tex", true)
+					face_sh.set_shader_parameter("albedo_tex", FaceAtlasTex)
+					face_sh.set_shader_parameter("pigment", Color(1.0, 1.0, 1.0))
+					face_sh.set_shader_parameter("tint_mix", 0.0)
+					bmesh.set_surface_override_material(s, face_sh)
+					_face_materials.append(face_sh)
 			elif base_mat.resource_name.begins_with("Mat_Skin"):
-				var skin_sh := ShaderMaterial.new()
-				skin_sh.shader = AnglerSurfaceShader
-				skin_sh.set_shader_parameter("pigment", skin_col)
-				skin_sh.set_shader_parameter("surface_kind", 0)
-				_body_mesh.set_surface_override_material(s, skin_sh)
+				bmesh.set_surface_override_material(s, _get_cached_angler_shader("skin_" + skin_col.to_html(false), 0, skin_col))
 			elif base_mat.resource_name.begins_with("Mat_ShirtPrimary"):
-				var m_sh := ShaderMaterial.new()
-				m_sh.shader = AnglerSurfaceShader
-				m_sh.set_shader_parameter("surface_kind", 3)
-				m_sh.set_shader_parameter("pigment", shirt_col)
-				m_sh.set_shader_parameter("use_fold_normal", true)
-				m_sh.set_shader_parameter("fold_normal", JerseyFoldsTex)
-				_body_mesh.set_surface_override_material(s, m_sh)
+				bmesh.set_surface_override_material(s, _get_cached_angler_shader("shirt_" + shirt_col.to_html(false), 3, shirt_col, null, true, 0.0))
 			elif base_mat.resource_name.begins_with("Mat_ShirtAccent"):
-				_body_mesh.set_surface_override_material(s, _get_cached_solid_mat("acc_" + accent_col.to_html(false), accent_col, 0.50, 0.0))
+				bmesh.set_surface_override_material(s, _get_cached_solid_mat("acc_" + accent_col.to_html(false), accent_col, 0.50, 0.0))
 			elif base_mat.resource_name.begins_with("Mat_Pants"):
 				var cargo_tint := pants_col.lightened(0.55) if is_remote else Color(0.84, 0.86, 0.90)
-				_body_mesh.set_surface_override_material(s, PBRLib.get_pbr_mat("cargo", cargo_tint, Vector3(3.6, 3.6, 3.6), 0.84, 0.0, 1.05))
+				bmesh.set_surface_override_material(s, PBRLib.get_pbr_mat("cargo", cargo_tint, Vector3(3.6, 3.6, 3.6), 0.84, 0.0, 1.05))
 			elif base_mat.resource_name.begins_with("Mat_Footwear"):
-				_body_mesh.set_surface_override_material(s, PBRLib.get_pbr_mat("sneaker", Color(0.92, 0.94, 0.96), Vector3(4.2, 4.2, 4.2), 0.78, 0.0, 1.15))
+				bmesh.set_surface_override_material(s, PBRLib.get_pbr_mat("sneaker", Color(0.92, 0.94, 0.96), Vector3(4.2, 4.2, 4.2), 0.78, 0.0, 1.15))
 
 	if _cap_mesh is MeshInstance3D:
 		var cmi := _cap_mesh as MeshInstance3D
 		if cmi.mesh != null:
-			var mc := ShaderMaterial.new()
-			mc.shader = preload("res://shaders/angler_surface.gdshader")
-			mc.set_shader_parameter("pigment", cap_col)
-			mc.set_shader_parameter("surface_kind", 2)
+			var mc := _get_cached_angler_shader("cap_" + cap_col.to_html(false), 2, cap_col)
 			for s in range(cmi.mesh.get_surface_count()):
 				var bm := cmi.mesh.surface_get_material(s)
 				if bm != null and bm.resource_name.begins_with("Mat_Cap"):
 					cmi.set_surface_override_material(s, mc)
 
-	var use_caping := false
-	var use_peci := false
-	var use_bucket := false
-	var use_glasses := false
 	if _caping_mesh != null:
-		_caping_mesh.visible = use_caping
+		_caping_mesh.visible = false
 	if _peci_mesh != null:
-		_peci_mesh.visible = use_peci
+		_peci_mesh.visible = false
 	if _bucket_mesh != null:
-		_bucket_mesh.visible = use_bucket
+		_bucket_mesh.visible = false
 	if _glasses_mesh != null:
-		_glasses_mesh.visible = use_glasses
-	if _cap_mesh != null:
-		_cap_mesh.visible = (not use_caping and not use_peci and not use_bucket)
-		_cap_mesh.scale = Vector3.ONE
-	if _eyelid_mesh is MeshInstance3D and (_eyelid_mesh as MeshInstance3D).mesh != null:
-		var lid_sh := ShaderMaterial.new()
-		lid_sh.shader = preload("res://shaders/angler_surface.gdshader")
-		lid_sh.set_shader_parameter("pigment", skin_col)
-		lid_sh.set_shader_parameter("surface_kind", 0)
-		(_eyelid_mesh as MeshInstance3D).set_surface_override_material(0, lid_sh)
+		_glasses_mesh.visible = false
+
+	# Apply local saved character customization (or deterministic diverse male/female remote variety!)
+	if is_remote:
+		var rem_gender := "female" if (hash_v % 3 == 0) else "male"
+		var rem_hairs := ["ponytail", "bob"] if rem_gender == "female" else ["short", "side_part"]
+		var rem_hcolors := ["jet_black", "dark_brown", "chestnut", "burgundy"]
+		var rem_skins := ["sawo_matang", "cerah", "kuning_langsat", "eksotis"]
+		var rem_cap := (hash_v % 2 == 0)
+		apply_character_customization(
+			rem_gender,
+			rem_hairs[(hash_v / 3) % rem_hairs.size()],
+			rem_hcolors[(hash_v / 7) % rem_hcolors.size()],
+			rem_skins[hash_v % rem_skins.size()],
+			rem_cap
+		)
+	else:
+		var custom := load_local_customization()
+		apply_character_customization(
+			String(custom["gender"]),
+			String(custom["hairstyle"]),
+			String(custom["hair_color"]),
+			String(custom["skin_tone"]),
+			bool(custom["wear_cap"])
+		)
 
 
 func set_rod_visible(vis: bool) -> void:
@@ -605,8 +937,6 @@ func apply_reel_tier_visual(reel_id: String) -> void:
 				mi.set_surface_override_material(s, spool_mat if use_spool else body_mat)
 
 
-var _net_catch: Node3D
-
 func show_net_catch(species: String) -> void:
 	set_landing_net_visible(false)
 	var fv_script := preload("res://scripts/fishing/FishVisualController.gd")
@@ -648,45 +978,109 @@ func get_rod_tip_world_position() -> Vector3:
 		var tip_idx := _rod_skeleton.find_bone("RodTip")
 		if tip_idx >= 0:
 			var pose_xf := _rod_skeleton.get_bone_global_pose(tip_idx)
-			# Bone tail is +0.30m along local +Y of RodTip bone
 			return _rod_skeleton.global_transform * (pose_xf * Vector3(0.0, 0.30, 0.0))
 	if _rod_tip_marker != null:
 		return _rod_tip_marker.global_position
 	return global_position + Vector3(0.0, 1.6, 1.2)
 
 
+func _auto_expression_for_anim(anim_name: String) -> void:
+	if _expression_hold_timer > 0.0:
+		return
+	if anim_name in ["fish_fight", "rod_bending_heavy", "rod_pump_lift", "hook_setting", "casting_prepare", "reeling", "bobber_observation"]:
+		set_facial_expression("focus")
+	elif anim_name in ["fish_landing", "catch_celebration"]:
+		set_facial_expression("happy", 3.4)
+	elif anim_name in ["lost_fish", "missed_bite"]:
+		set_facial_expression("shocked", 2.6)
+	else:
+		set_facial_expression("neutral")
+
+
+func _travel_state_machine(clip_name: String) -> void:
+	if _anim_player != null and _anim_player.has_animation(clip_name):
+		if not _anim_player.active:
+			_anim_player.active = true
+		_remote_idle_freeze_timer = 0.0
+		_anim_player.assigned_animation = clip_name
+	if _sm_playback != null and _sm_states.has(clip_name):
+		_sm_playback.travel(clip_name)
+	elif _anim_player != null and _anim_player.has_animation(clip_name):
+		_anim_player.play(clip_name, 0.20)
+
+
 func play_blended(anim_name: String, blend_sec: float = 0.22, speed_scale: float = 1.0) -> void:
 	if _anim_player == null or not _anim_player.has_animation(anim_name):
 		return
-	if anim_name in ["casting_prepare", "idle_standing", "walking", "rod_holding"]:
+	if anim_name in ["casting_prepare", "idle_standing", "walking", "walk_brisk", "rod_holding"]:
 		set_landing_net_visible(false)
-	if anim_name in ["casting_prepare", "idle_standing", "walking", "rod_holding", "landing_net_use"]:
+	if anim_name in ["casting_prepare", "idle_standing", "walking", "walk_brisk", "rod_holding", "landing_net_use"]:
 		_one_shot_timer = 0.0
 	if _one_shot_timer > 0.0 and LOOPING_ANIMS.has(anim_name):
 		_fallback_loop_anim = anim_name
 		return
+
+	_auto_expression_for_anim(anim_name)
+
+	# Drive dynamic Locomotion BlendSpace1D smoothly for idle_standing / walking / walk_brisk!
+	if anim_name in ["idle_standing", "walking", "walk_brisk"] and _sm_playback != null and _sm_states.has("locomotion"):
+		if anim_name == "idle_standing":
+			_locomotion_speed_tgt = 0.0
+		elif anim_name == "walking":
+			_locomotion_speed_tgt = maxf(_locomotion_speed_tgt, 0.55)
+		elif anim_name == "walk_brisk":
+			_locomotion_speed_tgt = 1.0
+		if _current_anim != anim_name:
+			_current_anim = anim_name
+			_sm_playback.travel("locomotion")
+		if LOOPING_ANIMS.has(anim_name):
+			_fallback_loop_anim = anim_name
+		return
+
 	if _current_anim == anim_name:
-		_anim_player.speed_scale = speed_scale
+		if _anim_tree == null or not _anim_tree.active:
+			_anim_player.speed_scale = speed_scale
 		return
 	_current_anim = anim_name
-	_anim_player.play(_stance_clip(anim_name), blend_sec, speed_scale)
+	var clip := _stance_clip(anim_name)
+	_travel_state_machine(clip)
 	if LOOPING_ANIMS.has(anim_name):
 		_fallback_loop_anim = anim_name
 
 
-func play_one_shot(anim_name: String, duration_sec: float, next_loop_anim: String, blend_sec: float = 0.14) -> void:
+func play_one_shot(anim_name: String, duration_sec: float, next_loop_anim: String, _blend_sec: float = 0.14) -> void:
 	if _anim_player == null or not _anim_player.has_animation(anim_name):
 		return
 	_fallback_loop_anim = next_loop_anim
 	_one_shot_timer = maxf(0.15, duration_sec)
 	_current_anim = anim_name
+	_auto_expression_for_anim(anim_name)
 	var clip := _stance_clip(anim_name)
-	_anim_player.play(clip, blend_sec, _anim_player.get_animation(clip).length / _one_shot_timer)
+	if _anim_player != null and _anim_player.has_animation(clip):
+		_anim_player.assigned_animation = clip
+	if _sm_playback != null and _sm_states.has(clip):
+		_sm_playback.start(clip)
+	else:
+		_anim_player.play(clip, 0.14, _anim_player.get_animation(clip).length / _one_shot_timer)
 
 
 func _process(delta: float) -> void:
+	# Ultra-fast LOD early-out for mid/far stationary remote anglers (dramatically boosts 50-player FPS!)
+	if is_remote_actor:
+		if _one_shot_timer <= 0.0 and _current_anim in ["idle_standing", "sitting_lapak", "waiting_bite", "rod_holding"]:
+			_remote_idle_freeze_timer += delta
+			if (lod_tier >= 2 or (_lod_low_preset and lod_tier >= 1)) and _remote_idle_freeze_timer > 0.35:
+				if _anim_player != null and _anim_player.active:
+					_anim_player.active = false
+				if reel_grip.active:
+					reel_grip.active = false
+				return
+		else:
+			_remote_idle_freeze_timer = 0.0
+			if _anim_player != null and not _anim_player.active:
+				_anim_player.active = true
+
 	if _hand_net_instance != null and _hand_net_instance.visible:
-		# Keep the hoop upright as the wrist turns. Dip before lifting the catch.
 		var lifted := 0.0
 		if _current_anim == "fish_landing":
 			lifted = smoothstep(0.0, 0.68, 0.85 - _one_shot_timer)
@@ -695,6 +1089,12 @@ func _process(delta: float) -> void:
 		reach.y = rise
 		_hand_net_instance.look_at(_hand_net_instance.global_position + reach, Vector3.UP, true)
 		_hand_net_instance.scale = Vector3(1.0, 1.0, clampf(reach.length() / 1.25, 1.0, 1.45))
+
+	if _expression_hold_timer > 0.0:
+		_expression_hold_timer -= delta
+		if _expression_hold_timer <= 0.0:
+			_expression_hold_timer = 0.0
+			_auto_expression_for_anim(_current_anim)
 
 	if _one_shot_timer > 0.0:
 		_one_shot_timer -= delta
@@ -705,18 +1105,18 @@ func _process(delta: float) -> void:
 			_current_anim = ""
 			play_blended(next_a, 0.24)
 
-	# Upper-body emote bone-mask overlay blending over lower-body pose (sitting/standing/walking)
+	# Smoothly update Locomotion BlendSpace1D & Upper-Body Emote Blend2 on the always-active AnimationTree!
 	if _anim_tree != null and _anim_tree.active:
+		_locomotion_speed_cur = lerpf(_locomotion_speed_cur, _locomotion_speed_tgt, minf(1.0, delta * 9.0))
+		_anim_tree.set("parameters/MainSM/locomotion/blend_position", _locomotion_speed_cur)
 		if _upper_emote_timer > 0.0:
 			_upper_emote_timer = maxf(0.0, _upper_emote_timer - delta)
 			_upper_emote_blend = move_toward(_upper_emote_blend, 1.0, delta * 7.0)
 		else:
 			_upper_emote_blend = move_toward(_upper_emote_blend, 0.0, delta * 5.5)
-			if _upper_emote_blend <= 0.01:
-				_anim_tree.active = false
 		_anim_tree.set("parameters/UpperBlend/blend_amount", _upper_emote_blend)
 
-	# Real 3D Eyelid Blink shutter every 2.8-5.4 seconds (replaces head-nod stub!)
+	# Real 3D Eyelid Blink shutter every 2.8-5.4 seconds
 	_blink_timer -= delta
 	if _blink_timer <= 0.0:
 		_blink_timer = randf_range(2.8, 5.4)
@@ -728,22 +1128,19 @@ func _process(delta: float) -> void:
 	elif _eyelid_mesh != null and _eyelid_mesh.visible:
 		_eyelid_mesh.visible = false
 
-	if _rod_skeleton != null and crank_bone >= 0:
+	if _rod_skeleton != null and crank_bone >= 0 and (not is_remote_actor or (lod_tier == 0 and not _lod_low_preset)):
 		var is_reeling_anim := _current_anim in ["reeling", "retrieve_line"]
 		if is_reeling_anim:
 			crank_phase = fmod(crank_phase + delta * TAU * 1.45, TAU)
-			# Authentic 5.2:1 spinning reel gear ratio: rotor spins ~3.8x faster than handle!
 			rotor_phase = fmod(rotor_phase + delta * TAU * 5.2, TAU)
 		_rod_skeleton.set_bone_pose_rotation(crank_bone, crank_rest * Quaternion(Vector3.UP, crank_phase))
 		if rotor_bone >= 0:
 			_rod_skeleton.set_bone_pose_rotation(rotor_bone, rotor_rest * Quaternion(Vector3.UP, rotor_phase))
 		if bail_bone >= 0:
-			# Bail wire flips open (+62 deg) during casting_prepare / casting_release, snaps closed (0 deg) on retrieve/wait!
 			var target_bail := deg_to_rad(62.0) if (_current_anim in ["casting_prepare", "casting_release"]) else 0.0
 			_bail_open_angle = move_toward(_bail_open_angle, target_bail, delta * 9.5)
 			_rod_skeleton.set_bone_pose_rotation(bail_bone, bail_rest * Quaternion(Vector3.RIGHT, _bail_open_angle))
 		if spool_bone >= 0:
-			# Spool oscillates smoothly fore-and-aft when laying line on retrieve, AND spins backward rapidly when drag peels line out!
 			if _line_out_speed_mps > 0.10:
 				spool_phase = fmod(spool_phase - delta * TAU * (1.8 + _line_out_speed_mps * 2.4), TAU)
 			elif is_reeling_anim:
@@ -757,9 +1154,7 @@ func _process(delta: float) -> void:
 			reel_grip.knob = Vector3(0.0, 0.0, 0.185)
 			reel_grip.finger_curl_rad = -0.84
 		else:
-			# Read the EXACT live ReelCrank bone pose so the left hand locks directly onto the EVA power knob!
 			var crank_pose := _rod_skeleton.get_bone_global_pose(crank_bone)
-			# EVA power knob sits at +0.051m along crank bone +Y (outward) and -0.025m radial offset from axle
 			var knob_local := crank_pose * Vector3(0.0, 0.051, 0.025)
 			reel_grip.knob = knob_local
 			reel_grip.finger_curl_rad = -0.92 if is_reeling_anim else -0.68
@@ -767,7 +1162,7 @@ func _process(delta: float) -> void:
 		reel_grip.influence = move_toward(reel_grip.influence, float(holding), delta * 7.5)
 		reel_grip.active = reel_grip.influence > 0.0
 
-	# Physics-driven damped spring-mass parabolic 5-bone rod flex + lateral pull sway + fish headshake harmonics!
+	# Physics-driven damped spring-mass parabolic 5-bone rod flex + lateral pull sway + fish headshake harmonics
 	var dt := minf(delta, 0.05)
 	_headshake_phase += dt * (18.0 + _headshake_impulse * 14.0)
 	var headshake_kick := sin(_headshake_phase) * _headshake_impulse * 0.095 if _target_bend > 0.20 else 0.0

@@ -17,8 +17,9 @@ const (
 )
 
 var (
-	ErrBlockedRelation = errors.New("cannot interact with blocked player")
-	ErrInvalidTarget   = errors.New("invalid friend target player id")
+	ErrBlockedRelation  = errors.New("cannot interact with blocked player")
+	ErrInvalidTarget    = errors.New("invalid friend target player id")
+	ErrNoPendingRequest = errors.New("no pending friend request from this player")
 )
 
 type FriendEntry struct {
@@ -64,6 +65,20 @@ func (s *Service) AcceptRequest(ctx context.Context, userID, requesterID string)
 	}
 	if blocked {
 		return ErrBlockedRelation
+	}
+	rels, err := s.store.ListFriendRelations(ctx, userID)
+	if err != nil {
+		return err
+	}
+	hasPending := false
+	for _, r := range rels {
+		if r.FriendUserID == requesterID && r.Status == string(StatusPending) && r.InitiatedBy == requesterID {
+			hasPending = true
+			break
+		}
+	}
+	if !hasPending {
+		return ErrNoPendingRequest
 	}
 	return s.store.UpsertFriendRelation(ctx, userID, requesterID, string(StatusAccepted), requesterID)
 }

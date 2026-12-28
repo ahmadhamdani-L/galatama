@@ -73,11 +73,11 @@ func TestScheduledTournamentsChumBomanAndPrestigeCosmetics(t *testing.T) {
 		} `json:"equipment"`
 	}
 	decodeBody(t, respCat, &cat)
-	if len(cat.Equipment) < 36 {
-		t.Fatalf("expected >= 36 catalog equipment/cosmetic items, got %d", len(cat.Equipment))
+	if len(cat.Equipment) < 32 {
+		t.Fatalf("expected >= 32 active catalog equipment/cosmetic items, got %d", len(cat.Equipment))
 	}
 
-	for _, eqID := range []string{"skin_jersey_merah_putih", "hat_kacamata_pro", "cosmetic_starlight_cyan"} {
+	for _, eqID := range []string{"skin_jersey_merah_putih", "cosmetic_starlight_cyan"} {
 		buyRes := postJSON(t, ts.URL+"/api/v1/shop/buy-equipment", tok, map[string]any{
 			"equipment_id":    eqID,
 			"currency":        "gold",
@@ -101,8 +101,8 @@ func TestScheduledTournamentsChumBomanAndPrestigeCosmetics(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetProfileAndCurrencies failed: %v", err)
 	}
-	if prof.CharacterSkin != "jersey_merah_putih" || prof.HatCosmetic != "kacamata_pro" || prof.StarlightCosmetic != "starlight_cyan" {
-		t.Fatalf("expected new prestige cosmetics equipped, got skin=%s hat=%s starlight=%s", prof.CharacterSkin, prof.HatCosmetic, prof.StarlightCosmetic)
+	if prof.CharacterSkin != "jersey_merah_putih" || prof.StarlightCosmetic != "starlight_cyan" {
+		t.Fatalf("expected new prestige cosmetics equipped, got skin=%s starlight=%s", prof.CharacterSkin, prof.StarlightCosmetic)
 	}
 
 	// 3. Verify Deliberate "Ngebom Umpan" (CHUM_REQUEST -> CHUM_ACCEPTED) in pond_jakarta_lele

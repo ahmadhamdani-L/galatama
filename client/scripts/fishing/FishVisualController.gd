@@ -10,12 +10,19 @@ const LeleScene := preload("res://assets/models/lele_galatama.glb")
 const CarpScene := preload("res://assets/models/ikan_mas_galatama.glb")
 const PatinScene := preload("res://assets/models/patin_jambal.glb")
 const BawalScene := preload("res://assets/models/bawal_merah.glb")
+const GurameScene := preload("res://assets/models/fish_gurame.glb")
+const NilaScene := preload("res://assets/models/fish_nila.glb")
+const ArapaimaScene := preload("res://assets/models/fish_arapaima.glb")
 const HumanoidScene := preload("res://assets/models/angler_humanoid.glb")
 const WetFishShader := preload("res://shaders/fish_wet_skin.gdshader")
 const FishTexLele := preload("res://assets/textures/fish_lele_albedo.png")
 const FishTexCarp := preload("res://assets/textures/fish_carp_albedo.png")
 const FishTexBawal := preload("res://assets/textures/fish_bawal_albedo.png")
 const FishTexPatin := preload("res://assets/textures/fish_patin_albedo.png")
+const FishTexGurame := preload("res://assets/textures/fish_gurame_albedo.png")
+const FishTexNila := preload("res://assets/textures/fish_nila_albedo.png")
+const FishTexArapaima := preload("res://assets/textures/fish_arapaima_albedo.png")
+const ALL_SPECIES_KEYS := ["lele", "carp", "patin", "bawal", "gurame", "nila", "arapaima"]
 
 const POOL_SIZE: int = 10
 
@@ -80,7 +87,7 @@ func _build_approaching_fish_actor() -> void:
 	_approach_fish_root = Node3D.new()
 	_approach_fish_root.visible = false
 	add_child(_approach_fish_root)
-	for skey in ["lele", "carp", "patin", "bawal"]:
+	for skey in ALL_SPECIES_KEYS:
 		var inst := scene_for_species(skey).instantiate() as Node3D
 		apply_lifelike_wet_shader(inst, skey)
 		apply_fish_morphology(inst, "medium")
@@ -192,6 +199,12 @@ static func apply_fish_morphology(fish_instance: Node3D, size_tier: String, weig
 
 static func resolve_species_key(species_or_family: String) -> String:
 	var low := species_or_family.to_lower()
+	if "arapaima" in low:
+		return "arapaima"
+	if "gurame" in low or "gourami" in low:
+		return "gurame"
+	if "nila" in low or "tilapia" in low:
+		return "nila"
 	if "lele" in low or "catfish" in low:
 		return "lele"
 	if "patin" in low:
@@ -211,6 +224,12 @@ static func scene_for_species(species_key: String) -> PackedScene:
 			return PatinScene
 		"bawal":
 			return BawalScene
+		"gurame":
+			return GurameScene
+		"nila":
+			return NilaScene
+		"arapaima":
+			return ArapaimaScene
 		_:
 			return LeleScene
 
@@ -223,6 +242,12 @@ static func texture_for_species(species_key: String) -> Texture2D:
 			return FishTexPatin
 		"bawal":
 			return FishTexBawal
+		"gurame":
+			return FishTexGurame
+		"nila":
+			return FishTexNila
+		"arapaima":
+			return FishTexArapaima
 		_:
 			return FishTexLele
 
@@ -505,7 +530,7 @@ func _build_active_fight_fish_actor() -> void:
 	_fight_fish_root.visible = false
 	add_child(_fight_fish_root)
 
-	for skey in ["lele", "carp", "patin", "bawal"]:
+	for skey in ALL_SPECIES_KEYS:
 		var inst := scene_for_species(skey).instantiate() as Node3D
 		apply_lifelike_wet_shader(inst, skey)
 		inst.visible = (skey == "lele")
@@ -533,7 +558,7 @@ func _build_catch_inspection_actor() -> void:
 	_inspect_turntable.position = Vector3(0.0, 0.0, -0.44)
 	_inspect_root.add_child(_inspect_turntable)
 
-	for skey in ["lele", "carp", "patin", "bawal"]:
+	for skey in ALL_SPECIES_KEYS:
 		var inst := scene_for_species(skey).instantiate() as Node3D
 		apply_lifelike_wet_shader(inst, skey)
 		inst.visible = (skey == "lele")

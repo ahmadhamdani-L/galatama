@@ -524,12 +524,6 @@ func (s *Service) CraftOplosanWithParams(
 		filteredIngs[ingID] = qty
 	}
 
-	for ingID, qty := range filteredIngs {
-		if _, err := s.store.AdjustInventoryItem(ctx, userID, "bait_ingredient", ingID, -qty, nil); err != nil {
-			return nil, nil, BaitPhysicsProfile{}, err
-		}
-	}
-
 	slug := strings.Trim(slugRe.ReplaceAllString(strings.ToLower(cleanName), "_"), "_")
 	if slug == "" {
 		slug = "oplosan"
@@ -539,21 +533,12 @@ func (s *Service) CraftOplosanWithParams(
 	}
 	chemHash := recipeChemistryFingerprint(filteredIngs, params.LiquidRatio, params.KneadLevel, params.BaitSize)
 	baitItemID := "bait_oplosan_" + slug + "_" + chemHash
-	s.mu.Lock()
-	s.craftedProfiles[baitItemID] = profile
-	s.mu.Unlock()
 
-	craftedStack, err := s.store.AdjustInventoryItem(ctx, userID, "prepared_bait", baitItemID, 5, profile.SpeciesAffinity)
-	if err != nil {
-		return nil, nil, BaitPhysicsProfile{}, err
-	}
-
-	// Always persist recipe chemistry metadata keyed to BaitItemID so physics & banned-ingredient checks survive server restarts!
 	persistName := cleanName
 	if !params.SaveRecipe {
 		persistName = cleanName + " [" + chemHash + "]"
 	}
-	saved, err := s.store.SaveBaitRecipe(ctx, database.BaitRecipe{
+	recipeModel := database.BaitRecipe{
 		UserID:           userID,
 		BaitItemID:       baitItemID,
 		RecipeName:       persistName,
@@ -567,9 +552,58 @@ func (s *Service) CraftOplosanWithParams(
 		AromaLabel:       profile.AromaLabel,
 		QualityTier:      profile.QualityTier,
 		TimesCrafted:     1,
-	})
+	}
+
+	// Prefer single-transaction atomic craft on stores that support AtomicBaitCrafter (PostgresStore & MemoryStore) (B04).
+	if atomicStore, ok := s.store.(database.AtomicBaitCrafter); ok {
+		craftedStack, saved, errA := atomicStore.CraftBaitAtomic(ctx, userID, filteredIngs, baitItemID, 5, profile.SpeciesAffinity, recipeModel)
+		if errA != nil {
+			return nil, nil, BaitPhysicsProfile{}, errA
+		}
+		s.mu.Lock()
+		s.craftedProfiles[baitItemID] = profile
+		s.mu.Unlock()
+		if !params.SaveRecipe {
+			saved = nil
+		}
+		return craftedStack, saved, profile, nil
+	}
+
+	deducted := make(map[string]int, len(filteredIngs))
+	rollbackIngredients := func(addedBaitID string) {
+		rCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if addedBaitID != "" {
+			_, _ = s.store.AdjustInventoryItem(rCtx, userID, "prepared_bait", addedBaitID, -5, nil)
+		}
+		for ingID, qty := range deducted {
+			_, _ = s.store.AdjustInventoryItem(rCtx, userID, "bait_ingredient", ingID, qty, nil)
+		}
+	}
+
+	for ingID, qty := range filteredIngs {
+		if _, err := s.store.AdjustInventoryItem(ctx, userID, "bait_ingredient", ingID, -qty, nil); err != nil {
+			rollbackIngredients("")
+			return nil, nil, BaitPhysicsProfile{}, err
+		}
+		deducted[ingID] = qty
+	}
+
+	s.mu.Lock()
+	s.craftedProfiles[baitItemID] = profile
+	s.mu.Unlock()
+
+	craftedStack, err := s.store.AdjustInventoryItem(ctx, userID, "prepared_bait", baitItemID, 5, profile.SpeciesAffinity)
 	if err != nil {
-		return craftedStack, nil, profile, err
+		rollbackIngredients("")
+		return nil, nil, BaitPhysicsProfile{}, err
+	}
+
+	// Always persist recipe chemistry metadata keyed to BaitItemID so physics & banned-ingredient checks survive server restarts!
+	saved, err := s.store.SaveBaitRecipe(ctx, recipeModel)
+	if err != nil {
+		rollbackIngredients(baitItemID)
+		return nil, nil, BaitPhysicsProfile{}, err
 	}
 	if !params.SaveRecipe {
 		saved = nil

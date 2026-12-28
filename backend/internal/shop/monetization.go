@@ -464,8 +464,13 @@ func (m *MonetizationService) VerifyAndFulfillGooglePlay(
 	}
 
 	var prof *database.PlayerProfile
-	if prod.GrantVIPDays > 0 {
-		prof, err = m.store.SetVIPStatus(ctx, userID, 1, time.Now().UTC().Add(time.Duration(prod.GrantVIPDays)*24*time.Hour))
+	if prod.GrantVIPDays > 0 && !pur.IdempotentReplay {
+		now := time.Now().UTC()
+		base := now
+		if curProf, _, errP := m.store.GetProfileAndCurrencies(ctx, userID); errP == nil && curProf != nil && curProf.VIPExpiresAt != nil && curProf.VIPExpiresAt.After(base) {
+			base = *curProf.VIPExpiresAt
+		}
+		prof, err = m.store.SetVIPStatus(ctx, userID, 1, base.Add(time.Duration(prod.GrantVIPDays)*24*time.Hour))
 		if err != nil {
 			return pur, curr, nil, err
 		}

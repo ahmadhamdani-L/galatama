@@ -101,17 +101,29 @@ static func _resolve_material_for_name(rname: String, base_mat: StandardMaterial
 		return get_pbr_mat("concrete", Color(0.92, 0.91, 0.88), Vector3(0.85, 0.85, 0.85), 0.88, 0.0, 1.05, true, false)
 	if "towel" in low:
 		return get_pbr_mat("towel", Color(0.96, 0.97, 0.99), Vector3(4.0, 4.0, 4.0), 0.92, 0.0, 1.10)
+	if "stainless" in low or "chrome" in low or "aluminum" in low or "iron" in low or "steel" in low or "pole" in low or "tower" in low or "alloy" in low or "paddle" in low or "motorcover" in low or "goldtrim" in low:
+		var m_tint := Color(0.96, 0.97, 0.99) if ("stainless" in low or "chrome" in low or "alu" in low) else base_c.lightened(0.35)
+		return get_pbr_mat("metal", m_tint, Vector3(2.8, 2.8, 2.8), clampf(base_r, 0.20, 0.48), maxf(0.58, base_m), 0.55)
 	if "tacklebag" in low or "canvas" in low or "umbrella" in low or "umb" in low:
 		var t_col := base_c.lightened(0.45) if ("umb" in low) else Color(0.75, 0.80, 0.88)
 		return get_pbr_mat("canvas", t_col, Vector3(3.2, 3.2, 3.2), 0.82, 0.0, 0.95)
-	if "plasticchair" in low or "paintbucket" in low or "baitbowl" in low:
-		# Subtle micro-grain roughness on molded Galatama plastic chair/bucket/bowl so light wraps organically!
-		return get_pbr_mat("metal", base_c.lightened(0.18), Vector3(3.5, 3.5, 3.5), clampf(base_r, 0.28, 0.46), 0.04, 0.22)
+	if "plasticchair" in low or "paintbucket" in low or "baitbowl" in low or "floatblue" in low:
+		# Subtle micro-grain roughness on molded Galatama plastic chair/bucket/bowl/aerator float!
+		return get_pbr_mat("metal", base_c.lightened(0.18), Vector3(3.5, 3.5, 3.5), clampf(base_r, 0.28, 0.46), 0.04, 0.24)
+	if "scooterbody" in low:
+		return get_pbr_mat("metal", base_c.lightened(0.12), Vector3(3.0, 3.0, 3.0), 0.24, 0.34, 0.16)
+	if "scooterdarkplastic" in low:
+		return get_pbr_mat("cargo", base_c.lightened(0.18), Vector3(4.0, 4.0, 4.0), 0.58, 0.06, 0.38)
+	if "seatvinyl" in low:
+		return get_pbr_mat("sneaker", Color(0.18, 0.19, 0.22), Vector3(5.0, 5.0, 5.0), 0.48, 0.04, 0.52)
+	if "tire" in low:
+		return get_pbr_mat("concrete", Color(0.16, 0.17, 0.18), Vector3(6.0, 6.0, 6.0), 0.88, 0.0, 0.95)
+	if "sachet" in low:
+		return get_pbr_mat("metal", base_c.lightened(0.28), Vector3(3.0, 3.0, 3.0), 0.26, 0.42, 0.32)
+	if "coconut" in low:
+		return get_pbr_mat("wood", Color(0.56, 0.44, 0.26), Vector3(2.5, 2.5, 2.5), 0.86, 0.0, 1.15, true, false)
 	if "carbon" in low or "blank" in low:
 		return get_pbr_mat("carbon", Color(0.88, 0.92, 0.96), Vector3(5.0, 5.0, 5.0), 0.28, 0.44, 1.10)
-	if "stainless" in low or "chrome" in low or "aluminum" in low or "iron" in low or "steel" in low or "pole" in low or "tower" in low or "alloy" in low or "paddle" in low:
-		var m_tint := Color(0.96, 0.97, 0.99) if ("stainless" in low or "chrome" in low or "alu" in low) else base_c.lightened(0.35)
-		return get_pbr_mat("metal", m_tint, Vector3(2.8, 2.8, 2.8), clampf(base_r, 0.20, 0.48), maxf(0.58, base_m), 0.55)
 	if "roof" in low or "zinc" in low or "genteng" in low or "canopy" in low and "tree" not in low and "sunlit" not in low and "deep" not in low:
 		return get_pbr_mat("roof", Color(0.96, 0.94, 0.92), Vector3(1.8, 1.8, 1.8), 0.66, 0.16, 1.25, true, false)
 	if "bamboo" in low or "thatch" in low or "saung" in low or "woven" in low:

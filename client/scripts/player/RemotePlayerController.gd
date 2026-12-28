@@ -22,11 +22,14 @@ var is_fighting_remote: bool = false
 var _snapshots: Array[Dictionary] = []
 var _humanoid: Node3D
 var _fishing_rig: Node3D
+var _remote_collider: CollisionShape3D
 var _name_label: Label3D
 var _emote_label: Label3D
 var _emote_timer: float = 0.0
 var _fight_pulse: float = 0.0
 var _lod_frame_counter: int = 0
+var _current_lod_tier: int = 0
+var _lod_stagger_offset: int = 0
 
 
 func _ready() -> void:
@@ -42,6 +45,8 @@ func apply_initial_snapshot(snap: Dictionary) -> void:
 	clan_tag = String(snap.get("clan_tag", ""))
 	vip_tier = int(snap.get("vip_tier", 0))
 	station_id = int(snap.get("station_id", 0))
+	if _remote_collider != null:
+		_remote_collider.disabled = (station_id > 0)
 	anim_state = String(snap.get("anim_state", "idle"))
 	rod_equipped = bool(snap.get("rod_equipped", false))
 	is_connected = bool(snap.get("connected", true))
@@ -207,6 +212,8 @@ func push_network_snapshot(delta_info: Dictionary) -> void:
 
 func apply_station_update(new_station_id: int, pos: Vector3, yaw: float) -> void:
 	station_id = new_station_id
+	if _remote_collider != null:
+		_remote_collider.disabled = (station_id > 0)
 	if station_id == 0:
 		_humanoid.set_stance(false)
 		on_remote_fight_event("line_retrieved")
@@ -246,20 +253,38 @@ func _process(delta: float) -> void:
 		if _emote_timer <= 0.0 and _emote_label != null:
 			_emote_label.visible = false
 
+	# Staggered distance LOD evaluation across 50 players (never spikes all 49 on the same frame!)
+	_lod_frame_counter = (_lod_frame_counter + 1) % 12
+	var is_low := (GraphicsSettingsManager != null and GraphicsSettingsManager.current_preset == GraphicsSettingsManager.Preset.LOW)
+	if (_lod_frame_counter == _lod_stagger_offset) and _humanoid != null:
+		var ref_pos := Vector3.ZERO
+		if RoomManager != null and RoomManager._local_player != null:
+			ref_pos = RoomManager._local_player.global_position
+		var dist_sq := global_position.distance_squared_to(ref_pos)
+		var near_sq := 49.0 if is_low else (121.0 if GraphicsSettingsManager.current_preset == GraphicsSettingsManager.Preset.MEDIUM else 256.0)
+		var mid_sq := 196.0 if is_low else (484.0 if GraphicsSettingsManager.current_preset == GraphicsSettingsManager.Preset.MEDIUM else 1024.0)
+		var next_tier := 0 if dist_sq < near_sq else (1 if dist_sq < mid_sq else 2)
+		_current_lod_tier = next_tier
+		if _humanoid.has_method("set_lod_tier"):
+			_humanoid.set_lod_tier(next_tier, is_low)
+		if _name_label != null:
+			_name_label.visible = (dist_sq <= mid_sq)
+
 	if is_fighting_remote and _humanoid != null:
 		_fight_pulse += delta * 4.8
 		_humanoid.set_rod_bend(0.62 + sin(_fight_pulse) * 0.25)
 
 	if _fishing_rig != null and _humanoid != null:
-		_lod_frame_counter = (_lod_frame_counter + 1) % 3
-		var throttle_far := false
-		if GraphicsSettingsManager.current_preset < 2 and RoomManager._local_player != null:
-			throttle_far = global_position.distance_squared_to(RoomManager._local_player.global_position) > 484.0 # > 22m
-		if not throttle_far or _lod_frame_counter == 0 or _fishing_rig.is_in_flight:
-			var step_dt := delta * (3.0 if throttle_far and not _fishing_rig.is_in_flight else 1.0)
-			_fishing_rig.update_frame(step_dt, _humanoid.get_rod_tip_world_position())
+		var active_rig: bool = _fishing_rig.has_bobber or _fishing_rig.is_in_flight or is_fighting_remote
+		if active_rig:
+			var stride := 6 if (is_low and _current_lod_tier >= 1 and not _fishing_rig.is_in_flight) else (3 if _current_lod_tier >= 1 else 1)
+			if stride == 1 or ((_lod_frame_counter + _lod_stagger_offset) % stride == 0):
+				_fishing_rig.update_frame(delta * float(stride), _humanoid.get_rod_tip_world_position())
 
 	if _snapshots.is_empty():
+		return
+	# Stationary seated remote player with no incoming movement snapshots needs zero per-frame lerp!
+	if station_id > 0 and _snapshots.size() == 1 and global_position.distance_squared_to(_snapshots[0]["pos"]) < 0.0004:
 		return
 
 	var render_time := (Time.get_ticks_msec() / 1000.0) - INTERPOLATION_DELAY_SEC
@@ -317,7 +342,22 @@ func _refresh_nameplate() -> void:
 
 
 func _build_remote_humanoid() -> void:
+	var sb := StaticBody3D.new()
+	sb.name = "RemoteAnglerColliderBody"
+	sb.collision_layer = 1
+	sb.collision_mask = 0
+	_remote_collider = CollisionShape3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.28
+	cap.height = 1.65
+	_remote_collider.shape = cap
+	_remote_collider.position = Vector3(0.0, 0.85, 0.0)
+	sb.add_child(_remote_collider)
+	add_child(sb)
+
+	_lod_stagger_offset = absi(get_instance_id()) % 12
 	_humanoid = HumanoidVisualScript.new()
+	_humanoid.is_remote_actor = true
 	add_child(_humanoid)
 	_humanoid.apply_appearance("angler_jacket_blue", "cap_galatama", true)
 

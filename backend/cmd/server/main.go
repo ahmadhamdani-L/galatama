@@ -39,6 +39,18 @@ func main() {
 			)
 			os.Exit(1)
 		}
+		if strings.TrimSpace(os.Getenv("DATABASE_URL")) == "" {
+			logger.Error("missing_production_database_url",
+				"hint", "APP_ENV=production requires DATABASE_URL (in-memory storage fallback is forbidden in production)",
+			)
+			os.Exit(1)
+		}
+		if strings.TrimSpace(os.Getenv("REDIS_URL")) == "" {
+			logger.Error("missing_production_redis_url",
+				"hint", "APP_ENV=production requires REDIS_URL (in-memory coordinator fallback is forbidden in production)",
+			)
+			os.Exit(1)
+		}
 	} else if jwtSecret == devJWTSecret {
 		logger.Warn("using_dev_default_jwt_secret", "env", appEnv)
 	}
@@ -119,6 +131,7 @@ func main() {
 		AllowedOrigins: allowedOrigins,
 		GoogleVerifier: &auth.HTTPTokenInfoVerifier{
 			AllowedClientID: googleClientID,
+			RequireAudience: appEnv == "production" || appEnv == "prod",
 		},
 		ReceiptVerifier:   receiptVerifier,
 		AdMobSecret:       os.Getenv("ADMOB_SSV_SECRET"),

@@ -34,6 +34,26 @@ var _last_sent_drag: float = -1.0
 
 func _ready() -> void:
 	NetworkManager.message_received.connect(_on_ws_message)
+	RoomManager.room_left.connect(func(_r): reset_fight_state())
+
+
+func reset_fight_state() -> void:
+	is_fighting = false
+	can_land = false
+	active_encounter_id = ""
+	current_tension = 0.0
+	current_stamina_ratio = 1.0
+	current_reel_rate = 0.0
+	current_line_out_speed = 0.0
+	current_headshake = 0.0
+	current_fish_pull_dir = 0.0
+	current_tangle_risk = false
+	current_tackle_hint = ""
+	_last_sent_reel = -1.0
+	_last_sent_angle = -1.0
+	_last_sent_steer = -9.0
+	_last_sent_drag = -1.0
+	HapticManager.update_fight_haptics(0.0, false, 0.0, 0.0, 0.0, 0.0)
 
 
 func set_local_fight_controls(reel_rate: float, rod_angle_deg: float, rod_steer: float = 0.0) -> void:

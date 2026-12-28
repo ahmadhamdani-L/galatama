@@ -70,6 +70,17 @@ type PlayerProfile struct {
 	UpdatedAt       time.Time `json:"updated_at"`
 }
 
+// IsVIPActive returns true only when the player has a VIP tier and their expiry timestamp is still in the future.
+func (p *PlayerProfile) IsVIPActive(now time.Time) bool {
+	if p == nil || p.VIPTier <= 0 {
+		return false
+	}
+	if p.VIPExpiresAt != nil && !p.VIPExpiresAt.After(now) {
+		return false
+	}
+	return true
+}
+
 type Currencies struct {
 	UserID         string    `json:"user_id"`
 	GoldBalance    int64     `json:"gold_balance"`
@@ -90,16 +101,17 @@ type CurrencyMutation struct {
 }
 
 type CurrencyTransaction struct {
-	ID             string       `json:"id"`
-	UserID         string       `json:"user_id"`
-	IdempotencyKey string       `json:"idempotency_key"`
-	Currency       CurrencyType `json:"currency_type"`
-	Delta          int64        `json:"delta"`
-	BalanceAfter   int64        `json:"balance_after"`
-	Reason         string       `json:"reason"`
-	ReferenceType  string       `json:"reference_type,omitempty"`
-	ReferenceID    string       `json:"reference_id,omitempty"`
-	CreatedAt      time.Time    `json:"created_at"`
+	ID               string       `json:"id"`
+	UserID           string       `json:"user_id"`
+	IdempotencyKey   string       `json:"idempotency_key"`
+	Currency         CurrencyType `json:"currency_type"`
+	Delta            int64        `json:"delta"`
+	BalanceAfter     int64        `json:"balance_after"`
+	Reason           string       `json:"reason"`
+	ReferenceType    string       `json:"reference_type,omitempty"`
+	ReferenceID      string       `json:"reference_id,omitempty"`
+	IdempotentReplay bool         `json:"idempotent_replay,omitempty"`
+	CreatedAt        time.Time    `json:"created_at"`
 }
 
 type RoomHistoryRecord struct {
@@ -192,6 +204,7 @@ type Store interface {
 	CreateOrLoginGoogleUser(ctx context.Context, newUserID, googleSub, email, displayName, refreshHash string) (*User, *PlayerProfile, *Currencies, error)
 	LinkGuestToGoogle(ctx context.Context, userID, googleSub, email string) (*User, error)
 	UpdateRefreshToken(ctx context.Context, userID, refreshHash string) error
+	DeleteUserAccount(ctx context.Context, userID string) error
 
 	// Profile & Economy
 	GetProfileAndCurrencies(ctx context.Context, userID string) (*PlayerProfile, *Currencies, error)
@@ -254,4 +267,24 @@ type Store interface {
 	ListSeasonPassClaims(ctx context.Context, userID, seasonID string) ([]SeasonPassClaim, error)
 	RecordSeasonPassClaim(ctx context.Context, userID, seasonID string, tier int, track string) (bool, error)
 	ListClanWarStandings(ctx context.Context, limit int) ([]ClanWarEntry, error)
+}
+
+// AtomicBaitCrafter executes ingredient deduction, prepared bait grant, and recipe persistence in a single atomic transaction (B04).
+type AtomicBaitCrafter interface {
+	CraftBaitAtomic(ctx context.Context, userID string, ingredients map[string]int, baitItemID string, batchQty int, affinity map[string]float64, rec BaitRecipe) (*InventoryStack, *BaitRecipe, error)
+}
+
+// TournamentPayoutOutboxItem represents a durable prize payout queued for idempotent delivery across crashes (B13).
+type TournamentPayoutOutboxItem struct {
+	IdempotencyKey string
+	TournamentID   string
+	UserID         string
+	Currency       CurrencyType
+	Delta          int64
+}
+
+// TournamentPayoutOutbox persists and drains pending tournament rewards durably (B13).
+type TournamentPayoutOutbox interface {
+	EnqueueTournamentPayouts(ctx context.Context, items []TournamentPayoutOutboxItem) error
+	DrainPendingTournamentPayouts(ctx context.Context, limit int) (delivered int, remaining int, err error)
 }

@@ -50,11 +50,15 @@ type GoogleTokenVerifier interface {
 // HTTPTokenInfoVerifier validates Google ID tokens against Google's official OAuth2 tokeninfo endpoint.
 type HTTPTokenInfoVerifier struct {
 	AllowedClientID string
+	RequireAudience bool
 	HTTPClient      *http.Client
 }
 
 func (v *HTTPTokenInfoVerifier) VerifyIDToken(ctx context.Context, idToken string) (*GoogleIdentity, error) {
 	if strings.TrimSpace(idToken) == "" {
+		return nil, ErrInvalidCredentials
+	}
+	if v.RequireAudience && strings.TrimSpace(v.AllowedClientID) == "" {
 		return nil, ErrInvalidCredentials
 	}
 	client := v.HTTPClient
@@ -132,47 +136,50 @@ func NewService(store database.Store, jwtSecret string, accessTTL time.Duration,
 }
 
 func (s *Service) RegisterOrRecoverGuest(ctx context.Context, displayName, guestDeviceID, guestSecret string) (*AuthResponse, error) {
-	// Recovery path when existing guest credentials are supplied
-	if guestDeviceID != "" && guestSecret != "" {
+	// Recovery path when existing guest credentials are supplied: NEVER silently create a replacement account on unknown credentials!
+	if guestDeviceID != "" || guestSecret != "" {
+		if guestDeviceID == "" || guestSecret == "" {
+			return nil, ErrInvalidCredentials
+		}
 		u, err := s.store.GetUserByGuestDevice(ctx, guestDeviceID)
 		if err != nil {
-			if !errors.Is(err, database.ErrNotFound) {
-				return nil, err
-			}
-		} else {
-			if u.IsSuspended {
-				return nil, database.ErrSuspended
-			}
-			expectedHash := hashOpaqueSecret(guestSecret)
-			if subtle.ConstantTimeCompare([]byte(u.GuestSecretHash), []byte(expectedHash)) != 1 {
+			if errors.Is(err, database.ErrNotFound) {
 				return nil, ErrInvalidCredentials
 			}
-			refreshRaw, refreshHash, err := generateScopedRefreshPair(u.ID)
-			if err != nil {
-				return nil, err
-			}
-			if err := s.store.UpdateRefreshToken(ctx, u.ID, refreshHash); err != nil {
-				return nil, err
-			}
-			prof, curr, err := s.store.GetProfileAndCurrencies(ctx, u.ID)
-			if err != nil {
-				return nil, err
-			}
-			access, err := s.signJWT(u.ID, string(u.AuthProvider))
-			if err != nil {
-				return nil, err
-			}
-			return &AuthResponse{
-				AccessToken:   access,
-				RefreshToken:  refreshRaw,
-				ExpiresInSec:  int64(s.accessTTL.Seconds()),
-				GuestDeviceID: guestDeviceID,
-				GuestSecret:   guestSecret,
-				User:          u,
-				Profile:       prof,
-				Currencies:    curr,
-			}, nil
+			return nil, err
 		}
+		if u.IsSuspended {
+			return nil, database.ErrSuspended
+		}
+		expectedHash := hashOpaqueSecret(guestSecret)
+		if subtle.ConstantTimeCompare([]byte(u.GuestSecretHash), []byte(expectedHash)) != 1 {
+			return nil, ErrInvalidCredentials
+		}
+		refreshRaw, refreshHash, err := generateScopedRefreshPair(u.ID)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.store.UpdateRefreshToken(ctx, u.ID, refreshHash); err != nil {
+			return nil, err
+		}
+		prof, curr, err := s.store.GetProfileAndCurrencies(ctx, u.ID)
+		if err != nil {
+			return nil, err
+		}
+		access, err := s.signJWT(u.ID, string(u.AuthProvider))
+		if err != nil {
+			return nil, err
+		}
+		return &AuthResponse{
+			AccessToken:   access,
+			RefreshToken:  refreshRaw,
+			ExpiresInSec:  int64(s.accessTTL.Seconds()),
+			GuestDeviceID: guestDeviceID,
+			GuestSecret:   guestSecret,
+			User:          u,
+			Profile:       prof,
+			Currencies:    curr,
+		}, nil
 	}
 
 	// Fresh guest account path

@@ -1,47 +1,50 @@
 # Inventaris Otomatis Repositori — GALATAMA INDONESIA ONLINE
 
-> Dihasilkan otomatis dari filesystem oleh `tools/generate_inventory.py` pada `2026-12-26T14:44:46Z`.
+> Dihasilkan otomatis dari filesystem oleh `tools/generate_inventory.py` pada `2026-12-28T00:08:00Z`.
 
 ## Ringkasan Kuantitatif Aktual
 
 | Kategori | Jumlah Aktual | Total Ukuran |
 | --- | ---: | ---: |
-| Model 3D (`.glb`) | **21** | 8.48 MB |
-| Audio (`.wav`) | **21** | 1.24 MB |
-| Tekstur / Gambar Client (`.png`) | **8** | 14.61 MB |
+| Model 3D (`.glb`) | **24** | 3.97 MB |
+| Audio (`.wav`) | **26** | 2.12 MB |
+| Tekstur / Gambar Client (`.png`) | **66** | 20.83 MB |
 | Shader (`.gdshader`) | **11** | — |
-| Scene Godot (`.tscn`) | **7** | — |
-| Script Client GDScript (`.gd`) | **30** | — |
-| Script Test / Tool GDScript (`tools/*.gd`) | **2** | — |
-| Autoload Godot (`project.godot`) | **8** | — |
-| File Go Backend (`.go`) | **45** (13 test files) | — |
-| Package Go | **22** | — |
-| File Migrasi SQL (`.sql`) | **6** | — |
-| Tabel PostgreSQL (`CREATE TABLE`) | **21** | — |
+| Scene Godot (`.tscn`) | **8** | — |
+| Script Client GDScript (`.gd`) | **34** | — |
+| Script Test / Tool GDScript (`tools/*.gd`) | **5** | — |
+| Autoload Godot (`project.godot`) | **9** | — |
+| File Go Backend (`.go`) | **61** (26 test files) | — |
+| Package Go | **23** | — |
+| File Migrasi SQL (`.sql`) | **20** | — |
+| Tabel PostgreSQL (`CREATE TABLE`) | **25** | — |
 
 ## Daftar Model 3D (`.glb`)
 
-- `client/assets/models/aerator_kincir.glb` (16.9 KB)
-- `client/assets/models/angler_humanoid.glb` (3626.8 KB)
-- `client/assets/models/bait_prep_station.glb` (4277.9 KB)
-- `client/assets/models/bawal_merah.glb` (79.8 KB)
-- `client/assets/models/bendera_merah_putih.glb` (7.8 KB)
-- `client/assets/models/bobber_galatama.glb` (12.6 KB)
-- `client/assets/models/fishing_rod_spinning.glb` (90.6 KB)
-- `client/assets/models/galatama_banner.glb` (5.6 KB)
-- `client/assets/models/ikan_mas_galatama.glb` (83.1 KB)
-- `client/assets/models/landing_net_hand.glb` (10.5 KB)
-- `client/assets/models/lapak_station.glb` (102.6 KB)
-- `client/assets/models/lele_galatama.glb` (134.3 KB)
-- `client/assets/models/motor_matic_parkir.glb` (29.9 KB)
-- `client/assets/models/patin_jambal.glb` (92.1 KB)
-- `client/assets/models/saung_bambu.glb` (8.4 KB)
-- `client/assets/models/toren_air.glb` (11.2 KB)
-- `client/assets/models/tropical_banana_cluster.glb` (10.8 KB)
-- `client/assets/models/tropical_coconut_palm.glb` (22.5 KB)
-- `client/assets/models/tropical_shade_tree.glb` (20.4 KB)
-- `client/assets/models/umbrella_lapak.glb` (8.4 KB)
-- `client/assets/models/warung_kopi.glb` (34.0 KB)
+- `client/assets/models/aerator_kincir.glb` (26.4 KB)
+- `client/assets/models/angler_humanoid.glb` (2128.8 KB)
+- `client/assets/models/bait_prep_station.glb` (465.6 KB)
+- `client/assets/models/bawal_merah.glb` (85.1 KB)
+- `client/assets/models/bendera_merah_putih.glb` (11.6 KB)
+- `client/assets/models/bobber_galatama.glb` (21.4 KB)
+- `client/assets/models/fish_arapaima.glb` (82.7 KB)
+- `client/assets/models/fish_gurame.glb` (80.5 KB)
+- `client/assets/models/fish_nila.glb` (82.5 KB)
+- `client/assets/models/fishing_rod_spinning.glb` (294.6 KB)
+- `client/assets/models/galatama_banner.glb` (8.3 KB)
+- `client/assets/models/ikan_mas_galatama.glb` (89.0 KB)
+- `client/assets/models/landing_net_hand.glb` (24.4 KB)
+- `client/assets/models/lapak_station.glb` (189.8 KB)
+- `client/assets/models/lele_galatama.glb` (138.4 KB)
+- `client/assets/models/motor_matic_parkir.glb` (54.2 KB)
+- `client/assets/models/patin_jambal.glb` (98.4 KB)
+- `client/assets/models/saung_bambu.glb` (13.9 KB)
+- `client/assets/models/toren_air.glb` (20.3 KB)
+- `client/assets/models/tropical_banana_cluster.glb` (15.4 KB)
+- `client/assets/models/tropical_coconut_palm.glb` (36.3 KB)
+- `client/assets/models/tropical_shade_tree.glb` (36.4 KB)
+- `client/assets/models/umbrella_lapak.glb` (11.3 KB)
+- `client/assets/models/warung_kopi.glb` (46.3 KB)
 
 ## Daftar Audio (`.wav`)
 
@@ -52,16 +55,21 @@
 - `client/assets/audio/bite_alarm_strike.wav` (19.9 KB)
 - `client/assets/audio/bobber_nibble.wav` (13.0 KB)
 - `client/assets/audio/bobber_splash.wav` (24.2 KB)
+- `client/assets/audio/camera_shutter.wav` (10.4 KB)
 - `client/assets/audio/cast_whoosh.wav` (20.7 KB)
+- `client/assets/audio/chum_splash.wav` (29.3 KB)
+- `client/assets/audio/fight_bgm_babon.wav` (323.0 KB)
 - `client/assets/audio/fish_thrash_splash.wav` (29.3 KB)
 - `client/assets/audio/glosor_bell.wav` (23.3 KB)
 - `client/assets/audio/hook_set_whip.wav` (16.4 KB)
 - `client/assets/audio/lapak_draw_drum.wav` (28.5 KB)
 - `client/assets/audio/line_tension_whine_loop.wav` (48.3 KB)
+- `client/assets/audio/lobby_bgm_nusantara.wav` (508.2 KB)
 - `client/assets/audio/net_scoop_land.wav` (31.1 KB)
 - `client/assets/audio/reel_crank_loop.wav` (43.1 KB)
 - `client/assets/audio/reel_drag_clicker_loop.wav` (43.1 KB)
 - `client/assets/audio/rod_pump_flex.wav` (19.0 KB)
+- `client/assets/audio/rod_snap_crack.wav` (26.7 KB)
 - `client/assets/audio/toa_panitia_chime.wav` (55.2 KB)
 - `client/assets/audio/ui_tap.wav` (3.3 KB)
 - `client/assets/audio/weigh_foul_buzzer.wav` (26.7 KB)
@@ -84,6 +92,7 @@
 ## Daftar Scene (`.tscn`)
 
 - `client/scenes/fishing/BobberRig.tscn`
+- `client/scenes/main/BootSplash.tscn`
 - `client/scenes/main/Main.tscn`
 - `client/scenes/player/LocalPlayer.tscn`
 - `client/scenes/player/RemotePlayer.tscn`
@@ -100,12 +109,14 @@
 - `EconomyController` -> `res://scripts/economy/EconomyController.gd`
 - `InventoryController` -> `res://scripts/economy/InventoryController.gd`
 - `GraphicsSettingsManager` -> `res://scripts/ui/GraphicsSettingsManager.gd`
+- `LocalizationManager` -> `res://scripts/ui/LocalizationManager.gd`
 - `RoomManager` -> `res://scripts/room/RoomManager.gd`
 
 ## Daftar Package Go Backend
 
 - `backend/cmd/loadtest`
 - `backend/cmd/server`
+- `backend/cmd/showcase5p`
 - `backend/internal/auth`
 - `backend/internal/chat`
 - `backend/internal/clan`
@@ -150,6 +161,10 @@
 - `clan_members`
 - `purchases`
 - `chat_reports`
+- `player_daily_retention`
+- `player_ad_ticket_progress`
+- `player_season_pass_claims`
+- `tournament_payout_outbox`
 
 ## Daftar Migrasi SQL
 
@@ -159,3 +174,17 @@
 - `backend/migrations/000002_gameplay_seed_and_moderation.up.sql`
 - `backend/migrations/000003_bait_profile_persistence.down.sql`
 - `backend/migrations/000003_bait_profile_persistence.up.sql`
+- `backend/migrations/000004_authentic_bait_catalog.down.sql`
+- `backend/migrations/000004_authentic_bait_catalog.up.sql`
+- `backend/migrations/000005_expanded_gear_and_leader.down.sql`
+- `backend/migrations/000005_expanded_gear_and_leader.up.sql`
+- `backend/migrations/000006_cosmetics_and_chum.down.sql`
+- `backend/migrations/000006_cosmetics_and_chum.up.sql`
+- `backend/migrations/000007_retention_ads_and_global_rank.down.sql`
+- `backend/migrations/000007_retention_ads_and_global_rank.up.sql`
+- `backend/migrations/000008_season_pass_and_clan_war.down.sql`
+- `backend/migrations/000008_season_pass_and_clan_war.up.sql`
+- `backend/migrations/000009_audit_integrity_fixes.down.sql`
+- `backend/migrations/000009_audit_integrity_fixes.up.sql`
+- `backend/migrations/000010_outbox_and_catalog_sync.down.sql`
+- `backend/migrations/000010_outbox_and_catalog_sync.up.sql`

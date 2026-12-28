@@ -127,6 +127,7 @@ var _spectate_cam: Camera3D
 var _spectate_target_pid: String = ""
 var _spectate_angle: float = 0.0
 var _event_reminded_key: String = ""
+var _event_id: String = ""
 var _lapak_rec_card: PanelContainer
 var _lapak_rec_title_lbl: Label
 var _lapak_rec_desc_lbl: Label
@@ -354,7 +355,12 @@ func _process(delta: float) -> void:
 		if _trophy_timer <= 0.0 and _trophy_banner != null:
 			_trophy_banner.visible = false
 
-	if _ingame_hud_root.visible and (_tourney_ctrl_ref == null or _tourney_ctrl_ref.remaining_seconds <= 0):
+	var tourney_clock_owned: bool = (
+		RoomManager.current_room_type == "tournament"
+		and _tourney_ctrl_ref != null
+		and (_tourney_ctrl_ref.remaining_seconds > 0 or _tourney_ctrl_ref.state == "ENDING")
+	)
+	if _ingame_hud_root.visible and not tourney_clock_owned:
 		_session_clock_sec = maxf(0.0, _session_clock_sec - delta)
 		_round_clock_lbl.text = _format_hms(int(_session_clock_sec))
 
@@ -466,6 +472,16 @@ func _connect_signals() -> void:
 	AuthenticationManager.auth_failed.connect(_on_auth_failed)
 	AuthenticationManager.profile_updated.connect(func(_p: Dictionary):
 		_refresh_telemetry_bar()
+	)
+	AuthenticationManager.account_deleted.connect(func():
+		if RoomManager.current_mode == RoomManager.GameMode.ONLINE_MULTIPLAYER:
+			RoomManager.leave_online_room()
+		_drawer_modal.visible = false
+		_ingame_hud_root.visible = false
+		_fishing_panel.visible = false
+		_lobby_panel.visible = false
+		_auth_panel.visible = true
+		_auth_status_lbl.text = "Akun berhasil dihapus permanen." if (LocalizationManager == null or LocalizationManager.current_lang == "id") else "Account permanently deleted."
 	)
 	NetworkManager.socket_authenticated.connect(_on_ws_authenticated)
 	NetworkManager.socket_disconnected.connect(_on_ws_disconnected)
@@ -1342,7 +1358,7 @@ func _build_pond_rules_settings_modal() -> void:
 
 	var gfx_b := Button.new()
 	gfx_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	gfx_b.custom_minimum_size = Vector2(0, 38)
+	gfx_b.custom_minimum_size = Vector2(0, 48)
 	gfx_b.add_theme_font_size_override("font_size", 12)
 	gfx_b.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.11, 0.18, 0.25, 0.94), 12, Color(0.55, 0.80, 0.95, 0.35), 1))
 	gfx_b.pressed.connect(func():
@@ -1356,7 +1372,7 @@ func _build_pond_rules_settings_modal() -> void:
 
 	var vib_b := Button.new()
 	vib_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	vib_b.custom_minimum_size = Vector2(0, 38)
+	vib_b.custom_minimum_size = Vector2(0, 48)
 	vib_b.add_theme_font_size_override("font_size", 12)
 	vib_b.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.11, 0.18, 0.25, 0.94), 12, Color(0.55, 0.80, 0.95, 0.35), 1))
 	vib_b.pressed.connect(func():
@@ -1370,7 +1386,7 @@ func _build_pond_rules_settings_modal() -> void:
 	_settings_vib_btn = vib_b
 
 	_settings_lang_btn = Button.new()
-	_settings_lang_btn.custom_minimum_size = Vector2(0, 38)
+	_settings_lang_btn.custom_minimum_size = Vector2(0, 48)
 	_settings_lang_btn.add_theme_font_size_override("font_size", 12)
 	_settings_lang_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.12, 0.22, 0.28, 0.95), 12, Color(0.98, 0.80, 0.26, 0.55), 1))
 	_settings_lang_btn.text = LocalizationManager.get_current_badge() if LocalizationManager != null else "ID"
@@ -1434,7 +1450,7 @@ func _build_pond_rules_settings_modal() -> void:
 
 	var shop_b := Button.new()
 	shop_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	shop_b.custom_minimum_size = Vector2(0, 36)
+	shop_b.custom_minimum_size = Vector2(0, 48)
 	shop_b.add_theme_font_size_override("font_size", 12)
 	shop_b.text = "Toko Peralatan"
 	Art.primary(shop_b)
@@ -1444,7 +1460,7 @@ func _build_pond_rules_settings_modal() -> void:
 
 	var rec_b := Button.new()
 	rec_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	rec_b.custom_minimum_size = Vector2(0, 36)
+	rec_b.custom_minimum_size = Vector2(0, 48)
 	rec_b.add_theme_font_size_override("font_size", 12)
 	rec_b.text = "🏆 Rekor & Misi"
 	rec_b.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.11, 0.22, 0.28, 0.94), 12, Color(0.50, 0.85, 0.95, 0.42), 1))
@@ -1633,19 +1649,15 @@ func _build_auth_and_lobby_panels() -> void:
 	auth_vbox.add_theme_constant_override("separation", 12)
 	_auth_panel.add_child(auth_vbox)
 	var brand := VBoxContainer.new()
-	brand.add_theme_constant_override("separation", -10)
+	brand.add_theme_constant_override("separation", 4)
 	auth_vbox.add_child(brand)
-	Art.heading(brand, "GALATAMA", 58, Color("#fff7e5"))
-	Art.heading(brand, "I N D O N E S I A", 28)
-	var stripe := VBoxContainer.new()
-	stripe.add_theme_constant_override("separation", 0)
-	stripe.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	auth_vbox.add_child(stripe)
-	for tone in [Color("#ef4136"), Color.WHITE]:
-		var bar := ColorRect.new()
-		bar.color = tone
-		bar.custom_minimum_size = Vector2(66, 4)
-		stripe.add_child(bar)
+	var logo_tr := TextureRect.new()
+	logo_tr.texture = preload("res://assets/branding/galatama_logo_emblem.png")
+	logo_tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	logo_tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	logo_tr.custom_minimum_size = Vector2(360, 148)
+	logo_tr.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	brand.add_child(logo_tr)
 	_auth_subtitle_lbl = Art.heading(auth_vbox, "Pilih lapakmu. Buru babon!", 17, Color("#cde3d9"))
 
 	_server_input = LineEdit.new()
@@ -1970,8 +1982,15 @@ func _build_venue_browser() -> void:
 	Art.primary(_event_join_btn)
 	_event_join_btn.pressed.connect(func():
 		AudioManager.play_ui_tap()
+		if not _event_is_live:
+			var wait_hms := _format_hms(int(_event_countdown_sec))
+			var msg_wait := "⏰ %s belum dimulai — tunggu %s lagi (tiket aman)." % [_event_title_str, wait_hms]
+			if LocalizationManager != null and LocalizationManager.current_lang != "id":
+				msg_wait = "⏰ %s hasn't started yet — %s remaining (ticket safe)." % [_event_title_str, wait_hms]
+			_show_trophy_toast(msg_wait)
+			return
 		_auto_draw_on_join = true
-		RoomManager.join_quickplay(_event_pond_id, "tournament")
+		RoomManager.join_quickplay(_event_pond_id, "tournament", _event_id)
 	)
 	ev_row.add_child(_event_join_btn)
 
@@ -2305,11 +2324,24 @@ func _on_ws_disconnected(_reason: String) -> void:
 			_reconnect_banner.visible = true
 
 
-func _on_ws_authenticated(_payload: Dictionary) -> void:
+func _on_ws_authenticated(payload: Dictionary) -> void:
 	if _reconnect_banner != null:
 		_reconnect_banner.visible = false
 	if _was_disconnected_in_room:
 		_was_disconnected_in_room = false
+		var resumable := String(payload.get("resumable_room_id", ""))
+		if resumable.is_empty():
+			if RoomManager.current_mode == RoomManager.GameMode.ONLINE_MULTIPLAYER:
+				RoomManager.leave_online_room()
+			_ingame_hud_root.visible = false
+			_fishing_panel.visible = false
+			_auth_panel.visible = false
+			_lobby_panel.visible = true
+			_refresh_telemetry_bar()
+			RoomManager.fetch_public_rooms()
+			RoomManager.fetch_pond_records()
+			_show_trophy_toast(LocalizationManager.t("ui_room_expired_lobby") if (LocalizationManager != null and LocalizationManager.t("ui_room_expired_lobby") != "ui_room_expired_lobby") else "Sesi kolam sebelumnya telah berakhir — kembali ke Lobi.")
+			return
 		_show_trophy_toast(LocalizationManager.t("ui_reconnected_ok") if LocalizationManager != null else "✓ Tersambung kembali ke server kolam!")
 		return
 	_auth_panel.visible = false
@@ -2381,12 +2413,14 @@ func _refresh_scheduled_event_banner() -> void:
 	if typeof(act) == TYPE_DICTIONARY and not (act as Dictionary).is_empty():
 		var ad: Dictionary = act
 		_event_is_live = true
+		_event_id = String(ad.get("event_id", ""))
 		_event_title_str = String(ad.get("title", "Galatama Akbar"))
 		_event_pond_id = String(ad.get("pond_id", "pond_jakarta_lele"))
 		_event_countdown_sec = float(maxi(0, int(se.get("ends_in_sec", 0))))
 	elif typeof(nxt) == TYPE_DICTIONARY and not (nxt as Dictionary).is_empty():
 		var nd: Dictionary = nxt
 		_event_is_live = false
+		_event_id = String(nd.get("event_id", ""))
 		_event_title_str = String(nd.get("title", "Galatama Akbar"))
 		_event_pond_id = String(nd.get("pond_id", "pond_jakarta_lele"))
 		_event_countdown_sec = float(maxi(0, int(se.get("starts_in_sec", 0))))
@@ -2406,8 +2440,14 @@ func _render_event_banner_text() -> void:
 	var clock_str := _format_hms(int(_event_countdown_sec))
 	if _event_is_live:
 		_event_banner_lbl.text = LocalizationManager.t("event_live_fmt", [_event_title_str, clock_str]) if LocalizationManager != null else ("🏆 LIVE: %s · Sisa %s" % [_event_title_str, clock_str])
+		if _event_join_btn != null:
+			_event_join_btn.disabled = false
+			_event_join_btn.text = LocalizationManager.t("event_join_btn") if LocalizationManager != null else "Gabung Event"
 	else:
 		_event_banner_lbl.text = LocalizationManager.t("event_next_fmt", [_event_title_str, clock_str]) if LocalizationManager != null else ("⏰ Event Akbar: %s · Mulai %s" % [_event_title_str, clock_str])
+		if _event_join_btn != null:
+			_event_join_btn.disabled = true
+			_event_join_btn.text = "⏳ " + clock_str
 
 
 func _on_room_list_updated(rooms: Array, ponds: Dictionary) -> void:
@@ -2490,6 +2530,9 @@ func _on_room_list_updated(rooms: Array, ponds: Dictionary) -> void:
 
 func _on_room_joined(_info: Dictionary) -> void:
 	_was_disconnected_in_room = false
+	if _tourney_ctrl_ref != null:
+		_tourney_ctrl_ref.state = "WAITING"
+		_tourney_ctrl_ref.remaining_seconds = 0
 	if _reconnect_banner != null:
 		_reconnect_banner.visible = false
 	_auth_panel.visible = false

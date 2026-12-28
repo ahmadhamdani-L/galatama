@@ -19,6 +19,8 @@ services:
       - ./backend/migrations/000006_cosmetics_and_chum.up.sql:/docker-entrypoint-initdb.d/000006_cosmetics_and_chum.up.sql:ro
       - ./backend/migrations/000007_retention_ads_and_global_rank.up.sql:/docker-entrypoint-initdb.d/000007_retention_ads_and_global_rank.up.sql:ro
       - ./backend/migrations/000008_season_pass_and_clan_war.up.sql:/docker-entrypoint-initdb.d/000008_season_pass_and_clan_war.up.sql:ro
+      - ./backend/migrations/000009_audit_integrity_fixes.up.sql:/docker-entrypoint-initdb.d/000009_audit_integrity_fixes.up.sql:ro
+      - ./backend/migrations/000010_outbox_and_catalog_sync.up.sql:/docker-entrypoint-initdb.d/000010_outbox_and_catalog_sync.up.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U galatama -d galatama"]
       interval: 5s

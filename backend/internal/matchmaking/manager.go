@@ -91,6 +91,8 @@ func NewManager(
 			for _, row := range rows {
 				hof.ObserveValidCatch(row.PondID, row.HolderName, row.SpeciesName, row.WeightKg, row.StationID)
 			}
+		} else if logger != nil {
+			logger.Warn("hall_of_fame_hydrate_failed", "error", err)
 		}
 		cancel()
 	}
@@ -212,7 +214,7 @@ func (m *Manager) ListPublicRooms(pondID string, roomType room.RoomType) []room.
 	list := make([]room.Summary, 0, len(m.rooms))
 	for _, rm := range m.rooms {
 		sum := rm.GetSummary()
-		if sum.RoomType == room.TypePrivate || sum.State == room.StateClosed {
+		if sum.RoomType == room.TypePrivate || sum.State == room.StateClosed || sum.State == room.StateEnding {
 			continue
 		}
 		if pondID != "" && sum.PondID != pondID {
@@ -340,7 +342,7 @@ func (m *Manager) CreateRoom(ctx context.Context, spec CreateRoomSpec) (*room.Ro
 
 	go rm.Run(m.rootCtx)
 
-	_ = m.store.RecordRoomStart(ctx, database.RoomHistoryRecord{
+	if errRoom := m.store.RecordRoomStart(ctx, database.RoomHistoryRecord{
 		RoomID:           roomID,
 		PondID:           spec.PondID,
 		RoomType:         string(spec.RoomType),
@@ -350,9 +352,22 @@ func (m *Manager) CreateRoom(ctx context.Context, spec CreateRoomSpec) (*room.Ro
 		WeatherCondition: "clear",
 		WaterTurbidity:   0.32,
 		StartedAt:        time.Now().UTC(),
-	})
+	}); errRoom != nil && m.logger != nil {
+		m.logger.Error("record_room_start_failed", "room_id", roomID, "error", errRoom)
+	}
 	if tournRec != nil && m.store != nil {
-		_ = m.store.CreateTournamentRecord(ctx, *tournRec)
+		if errT := m.store.CreateTournamentRecord(ctx, *tournRec); errT != nil {
+			if m.logger != nil {
+				m.logger.Error("create_tournament_record_failed", "room_id", roomID, "tournament_id", tournRec.ID, "error", errT)
+			}
+			m.mu.Lock()
+			delete(m.rooms, roomID)
+			if inviteCode != "" {
+				delete(m.byInviteCode, inviteCode)
+			}
+			m.mu.Unlock()
+			return nil, fmt.Errorf("persist tournament record: %w", errT)
+		}
 	}
 	m.syncRoomToRedis(rm)
 	return rm, nil
@@ -542,27 +557,56 @@ func (m *Manager) JoinPlayerToRoom(
 		m.clearPlayerMapping(req.PlayerID, prevRoomID)
 	}
 
-	// Validate tournament ticket fee before admitting non-reconnecting entrant
-	if target.Type() == room.TypeTournament && req.ResumeToken == "" && m.store != nil {
-		tID := target.ID()
+	// Admit player into room BEFORE charging tournament ticket or persisting tournament_entries,
+	// so full/closed rooms NEVER charge tickets or leave orphan entries!
+	res, err := target.Join(ctx, req)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	// Validate & collect tournament entry ticket only for newly admitted (non-reconnecting) entrants
+	if target.Type() == room.TypeTournament && !res.Reconnected && req.ResumeToken == "" && m.store != nil {
+		tID := target.TournamentID()
+		if tID == "" {
+			_ = target.Leave(ctx, req.PlayerID, "invalid_tournament")
+			return nil, nil, errors.New("tournament room missing authoritative tournament UUID")
+		}
 		txRec, _, errFee := m.store.ApplyCurrencyMutation(ctx, database.CurrencyMutation{
 			UserID:         req.PlayerID,
 			IdempotencyKey: "tourney_entry:" + tID + ":" + req.PlayerID,
 			Currency:       database.CurrencyTicket,
 			Delta:          -1,
 			Reason:         "tournament_entry",
-			ReferenceType:  "room",
+			ReferenceType:  "tournament",
 			ReferenceID:    tID,
 		})
 		if errFee != nil {
+			_ = target.Leave(ctx, req.PlayerID, "entry_fee_failed")
 			return nil, nil, errFee
 		}
-		_ = m.store.RegisterTournamentEntry(ctx, tID, req.PlayerID, 0, txRec.ID)
-	}
-
-	res, err := target.Join(ctx, req)
-	if err != nil {
-		return nil, nil, err
+		if errReg := m.store.RegisterTournamentEntry(ctx, tID, req.PlayerID, res.StationID, txRec.ID); errReg != nil {
+			if m.logger != nil {
+				m.logger.Error("register_tournament_entry_failed", "tournament_id", tID, "user_id", req.PlayerID, "error", errReg)
+			}
+			_ = target.Leave(ctx, req.PlayerID, "entry_persist_failed")
+			if !txRec.IdempotentReplay {
+				rCtx, cancelR := context.WithTimeout(context.Background(), 3*time.Second)
+				_, _, errRef := m.store.ApplyCurrencyMutation(rCtx, database.CurrencyMutation{
+					UserID:         req.PlayerID,
+					IdempotencyKey: "tourney_entry_refund:" + tID + ":" + req.PlayerID,
+					Currency:       database.CurrencyTicket,
+					Delta:          1,
+					Reason:         "tournament_entry_refund",
+					ReferenceType:  "tournament",
+					ReferenceID:    tID,
+				})
+				cancelR()
+				if errRef != nil && m.logger != nil {
+					m.logger.Error("tournament_entry_refund_failed", "tournament_id", tID, "user_id", req.PlayerID, "error", errRef)
+				}
+			}
+			return nil, nil, fmt.Errorf("register tournament entry: %w", errReg)
+		}
 	}
 
 	m.mu.Lock()

@@ -126,6 +126,7 @@ type JoinRoomPayload struct {
 	RoomType    string `json:"room_type"` // "public" | "private" | "tournament" | "casual"
 	PondID      string `json:"pond_id"`   // e.g. "pond_subang"
 	RoomID      string `json:"room_id"`   // for mode == "direct"
+	EventID     string `json:"event_id,omitempty"`
 	InviteCode  string `json:"invite_code"`
 	Password    string `json:"password"`
 	ResumeToken string `json:"resume_token,omitempty"`

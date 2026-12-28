@@ -1,0 +1,21 @@
+internal package,statements reached,statements instrumented,percent
+auth,154,232,66.4
+chat,27,29,93.1
+clan,10,12,83.3
+database,967,1582,61.1
+economy,166,259,64.1
+fishai,284,322,88.2
+fishing,590,690,85.5
+friends,30,37,81.1
+inventory,295,351,84.0
+leaderboard,122,142,85.9
+matchmaking,259,328,79.0
+player,15,22,68.2
+redis,29,87,33.3
+room,989,1429,69.2
+rules,67,78,85.9
+security,107,132,81.1
+server,1033,1327,77.8
+shop,322,421,76.5
+tournament,103,126,81.7
+websocket,367,531,69.1

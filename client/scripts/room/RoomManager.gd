@@ -196,15 +196,18 @@ func create_room_rest(pond_id: String, room_type: String, password: String = "",
 	)
 
 
-func join_quickplay(pond_id: String = "pond_subang", room_type: String = "public") -> void:
+func join_quickplay(pond_id: String = "pond_subang", room_type: String = "public", event_id: String = "") -> void:
 	if not NetworkManager.is_socket_authenticated():
 		room_status_message.emit(LocalizationManager.t("ctrl_wait_ws_auth") if LocalizationManager != null else "Menunggu autentikasi WebSocket...")
 		return
-	NetworkManager.send_message("JOIN_ROOM", {
+	var payload := {
 		"mode": "quickplay",
 		"pond_id": pond_id,
 		"room_type": room_type,
-	})
+	}
+	if not event_id.strip_edges().is_empty():
+		payload["event_id"] = event_id.strip_edges()
+	NetworkManager.send_message("JOIN_ROOM", payload)
 
 
 func join_busiest_room(fallback_pond_id: String = "pond_jakarta_lele") -> void:
@@ -365,6 +368,9 @@ func _on_socket_authenticated(payload: Dictionary) -> void:
 	if not resumable.is_empty() and not saved_resume.is_empty():
 		room_status_message.emit(LocalizationManager.t("ctrl_resuming_room", [resumable]) if LocalizationManager != null else ("Memulihkan sesi kolam aktif (%s)..." % resumable))
 		join_direct_room(resumable, "", saved_resume)
+	elif current_mode == GameMode.ONLINE_MULTIPLAYER and not current_room_id.is_empty():
+		# Server confirmed there is no active room to resume after reconnect; clear stale local room cleanly.
+		leave_online_room()
 
 
 func _on_socket_disconnected(reason: String) -> void:
@@ -456,6 +462,8 @@ func _handle_room_joined(payload: Dictionary) -> void:
 	var resume_tok := String(payload.get("resume_token", ""))
 	if not resume_tok.is_empty():
 		NetworkManager.set_resume_token(resume_tok, current_room_id)
+	if typeof(payload.get("currencies")) == TYPE_DICTIONARY and not (payload["currencies"] as Dictionary).is_empty():
+		EconomyController.apply_server_balances(payload["currencies"])
 
 	var spawn: Dictionary = payload.get("spawn", {})
 	var spawn_pos := Vector3(

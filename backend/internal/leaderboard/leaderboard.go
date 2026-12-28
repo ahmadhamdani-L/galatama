@@ -25,6 +25,10 @@ type Entry struct {
 	BestSpecies      string    `json:"best_species,omitempty"`
 	TotalWeightKg    float64   `json:"total_weight_kg"`
 	TotalCatchCount  int       `json:"total_catch_count"`
+	WilayahAWeightKg float64   `json:"wilayah_a_weight_kg,omitempty"`
+	WilayahBWeightKg float64   `json:"wilayah_b_weight_kg,omitempty"`
+	WilayahAStation  int       `json:"-"`
+	WilayahBStation  int       `json:"-"`
 	RibbonCount      int       `json:"ribbon_count,omitempty"`
 	TournamentPoints int       `json:"tournament_points"`
 	FirstBestAt      time.Time `json:"-"`
@@ -173,6 +177,13 @@ func (b *Board) RecordCatchWithMeta(playerID, displayName, avatarID, species str
 		e.RibbonCount++
 	}
 	e.TotalWeightKg = math.Round((e.TotalWeightKg+wRounded)*1000) / 1000
+	if stationID >= 1 && stationID <= 25 {
+		e.WilayahAWeightKg = math.Round((e.WilayahAWeightKg+wRounded)*1000) / 1000
+		e.WilayahAStation = stationID
+	} else if stationID >= 26 && stationID <= 50 {
+		e.WilayahBWeightKg = math.Round((e.WilayahBWeightKg+wRounded)*1000) / 1000
+		e.WilayahBStation = stationID
+	}
 	if wRounded > e.BestFishKg {
 		e.BestFishKg = wRounded
 		e.BestSpecies = species
@@ -225,16 +236,26 @@ func (b *Board) CategoriesSnapshot() GalatamaCategories {
 	}
 
 	// Juara Total Berat Wilayah A (North Bank Lapak 1..25) & Wilayah B (South Bank Lapak 26..50)
+	// Attribute each catch strictly to the bank where it was caught so switching lapak never migrates weight across banks.
 	for i := range list {
 		item := list[i]
-		if item.StationID >= 1 && item.StationID <= 25 {
-			if cats.TotalWilayahA == nil || item.TotalWeightKg > cats.TotalWilayahA.TotalWeightKg {
+		if item.WilayahAWeightKg > 0 {
+			if cats.TotalWilayahA == nil || item.WilayahAWeightKg > cats.TotalWilayahA.TotalWeightKg {
 				cp := item
+				cp.TotalWeightKg = item.WilayahAWeightKg
+				if item.WilayahAStation > 0 {
+					cp.StationID = item.WilayahAStation
+				}
 				cats.TotalWilayahA = &cp
 			}
-		} else if item.StationID >= 26 && item.StationID <= 50 {
-			if cats.TotalWilayahB == nil || item.TotalWeightKg > cats.TotalWilayahB.TotalWeightKg {
+		}
+		if item.WilayahBWeightKg > 0 {
+			if cats.TotalWilayahB == nil || item.WilayahBWeightKg > cats.TotalWilayahB.TotalWeightKg {
 				cp := item
+				cp.TotalWeightKg = item.WilayahBWeightKg
+				if item.WilayahBStation > 0 {
+					cp.StationID = item.WilayahBStation
+				}
 				cats.TotalWilayahB = &cp
 			}
 		}

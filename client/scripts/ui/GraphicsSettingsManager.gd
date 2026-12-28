@@ -64,9 +64,10 @@ func apply_preset(preset_idx: int, persist: bool = true) -> void:
 				_world_env.environment.glow_enabled = false
 			if _water_mat != null:
 				_water_mat.set_shader_parameter("quality_tier", 0)
-			_set_detail_lod_scale(0.62)
-			_scale_particles(0.45)
-			_configure_point_lights(4, 0.72)
+			_set_detail_lod_scale(0.55)
+			_scale_particles(0.35)
+			_configure_point_lights(2, 0.72)
+			_set_arena_low_mode(true)
 
 		Preset.MEDIUM:
 			if vp != null:
@@ -82,6 +83,7 @@ func apply_preset(preset_idx: int, persist: bool = true) -> void:
 			_set_detail_lod_scale(1.0)
 			_scale_particles(0.78)
 			_configure_point_lights(8, 0.88)
+			_set_arena_low_mode(false)
 
 		Preset.HIGH:
 			if vp != null:
@@ -98,10 +100,32 @@ func apply_preset(preset_idx: int, persist: bool = true) -> void:
 			_set_detail_lod_scale(1.4)
 			_scale_particles(1.0)
 			_configure_point_lights(32, 1.0)
+			_set_arena_low_mode(false)
 
 	if persist:
 		_save_preset()
 	preset_changed.emit(current_preset)
+
+
+func _set_arena_low_mode(is_low: bool) -> void:
+	if _detail_props_group == null or _detail_props_group.get_parent() == null:
+		return
+	var arena_root := _detail_props_group.get_parent()
+	# On LOW preset, lower water mesh tessellation & pause decorative ambient underwater fish (keep fight/weigh fish 100% active!)
+	var water_inst := arena_root.get_node_or_null("GalatamaWaterSurface") as MeshInstance3D
+	if water_inst != null and water_inst.mesh is PlaneMesh:
+		var pm := water_inst.mesh as PlaneMesh
+		pm.subdivide_width = 20 if is_low else 56
+		pm.subdivide_depth = 10 if is_low else 24
+	if arena_root.get("fish_visuals") != null:
+		var fv = arena_root.get("fish_visuals")
+		if fv.get("_ambient_fish") != null:
+			for af in fv._ambient_fish:
+				if is_instance_valid(af):
+					af.visible = not is_low
+					af.set_process(not is_low)
+					for ap in af.find_children("*", "AnimationPlayer", true, false):
+						(ap as AnimationPlayer).active = not is_low
 
 
 func _configure_point_lights(max_active_lights: int, range_mult: float) -> void:

@@ -19,6 +19,7 @@ import (
 	"galatama/backend/internal/player"
 	"galatama/backend/internal/room"
 	"galatama/backend/internal/security"
+	"galatama/backend/internal/tournament"
 
 	gws "github.com/gorilla/websocket"
 )
@@ -726,6 +727,21 @@ func (c *ClientSession) handleJoinRoom(pid string, env *InboundEnvelope) {
 		return
 	}
 
+	// Enforce server-side schedule window whenever a client requests a scheduled Galatama Akbar event (B09).
+	if evID := strings.TrimSpace(p.EventID); evID != "" {
+		ev, active := tournament.IsScheduledEventActive(evID, time.Now().UTC())
+		if ev == nil {
+			c.sendError(env.ReqID, "ERR_EVENT_NOT_FOUND", "scheduled tournament event does not exist")
+			return
+		}
+		if !active {
+			c.sendError(env.ReqID, "ERR_EVENT_NOT_ACTIVE", "scheduled tournament event has not started yet")
+			return
+		}
+		p.PondID = ev.PondID
+		p.RoomType = string(room.TypeTournament)
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 
@@ -784,7 +800,8 @@ func (c *ClientSession) handleJoinRoom(pid string, env *InboundEnvelope) {
 	c.resumeHint = ""
 	c.stateMu.Unlock()
 
-	c.sendEnvelope(env.ReqID, MsgRoomJoined, map[string]any{
+	_, latestCurr, _ := c.gateway.store.GetProfileAndCurrencies(ctx, pid)
+	joinPayload := map[string]any{
 		"room_id":      res.RoomSummary.RoomID,
 		"pond_id":      res.RoomSummary.PondID,
 		"room_type":    res.RoomSummary.RoomType,
@@ -793,7 +810,11 @@ func (c *ClientSession) handleJoinRoom(pid string, env *InboundEnvelope) {
 		"spawn":        res.Transform,
 		"resume_token": res.ResumeToken,
 		"reconnected":  res.Reconnected,
-	})
+	}
+	if latestCurr != nil {
+		joinPayload["currencies"] = latestCurr
+	}
+	c.sendEnvelope(env.ReqID, MsgRoomJoined, joinPayload)
 
 	// Automatically push initial ROOM_SNAPSHOT upon join so clients synchronize peers without extra RTT
 	rm.RequestSnapshot(pid, env.ReqID)

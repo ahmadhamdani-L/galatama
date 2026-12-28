@@ -82,8 +82,8 @@ Inventaris kini dihasilkan otomatis oleh [`tools/generate_inventory.py`](../tool
 
 ---
 
-## 4. Risiko Tersisa & Blocker Konkret
+## 4. Risiko Tersisa & Blocker Konkret (Diperbarui Pasca Audit Rilis 2026-12-28)
 
-1. **Pengujian Perangkat Android Fisik (Hardware Blocker)**: Lingkungan eksekusi saat ini adalah macOS (`darwin/arm64`) tanpa perangkat Android terhubung (`adb`) atau Android NDK/APK signing keystore; seluruh verifikasi client dilakukan pada Godot 4.5.1 headless & desktop OpenGL/Vulkan. Profiling GPU/thermal Android nyata perlu dijalankan pada device fisik sebelum rilis komersial.
-2. **PostgreSQL & Redis Live Integration Test**: Docker daemon tidak dijalankan dalam sesi benchmark ini sehingga load test 100–1.000 CCU menggunakan `MemoryStore` + `MemoryCoordinator`. Driver `PostgresStore` (`pgxpool`) dan `RedisCoordinator` (`go-redis`) terkompilasi penuh dan terverifikasi lewat `go vet`/`go build`, tetapi latensi query PostgreSQL/Redis live di bawah 1.000 CCU perlu diuji ulang di staging Docker/Supabase.
-3. **Warning Headless Dummy Audio di `check_angler.gd`**: `verify_all_upgrades_e2e.gd` kini keluar dengan **0 ObjectDB leaks**, namun `check_angler.gd` masih mencatat 1 pasang `AudioStreamWAV`/`AudioStreamPlaybackWAV` karena driver audio dummy Godot headless menyimpan referensi playback pada scene aktif `change_scene_to_file` hingga proses berakhir.
+1. **Pengujian Perangkat Android Fisik & Release Signing (Hardware/Release Blocker)**: Lingkungan eksekusi saat ini adalah macOS (`darwin/arm64`) tanpa perangkat Android fisik terhubung (`adb`) atau Android release keystore; seluruh verifikasi client dilakukan pada Godot 4.5.1 headless & desktop Metal/GLES3. Profiling FPS/GPU/thermal Android fisik dan signed `.aab` wajib dijalankan sebelum rilis publik.
+2. **Staging Load Test di Cloud Linux**: Pengujian live PostgreSQL 16 + Redis 7 telah diverifikasi secara lokal melalui Docker/Colima untuk seluruh migrasi (`000001`–`000009`) dan fixture regresi, namun uji beban 1.000+ CCU terhadap database produksi tetap harus dijalankan di lingkungan staging Linux sebelum open launch.
+3. **Kredensial Eksternal Live**: Google OAuth Client ID, Google Play Service Account JSON, dan AdMob SSV Public Key belum dikonfigurasi dengan kredensial produksi (diuji dengan test double lokal).

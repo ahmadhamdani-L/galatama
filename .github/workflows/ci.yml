@@ -44,13 +44,21 @@ jobs:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
 
-      - name: Apply SQL migrations 000001..000008
+      - name: Apply & verify SQL migrations 000001..000010 (up -> down -> up)
         env:
           PGPASSWORD: galatama_dev_password
         run: |
           sudo apt-get update && sudo apt-get install -y postgresql-client
           for f in backend/migrations/0000*.up.sql; do
-            echo "Applying $f ..."
+            echo "Applying UP $f ..."
+            psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U galatama -d galatama -f "$f"
+          done
+          for f in $(ls -r backend/migrations/0000*.down.sql); do
+            echo "Applying DOWN $f ..."
+            psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U galatama -d galatama -f "$f"
+          done
+          for f in backend/migrations/0000*.up.sql; do
+            echo "Re-applying UP $f ..."
             psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U galatama -d galatama -f "$f"
           done
 
@@ -81,8 +89,9 @@ jobs:
           glbs = glob.glob("client/assets/models/**/*.glb", recursive=True)
           wavs = glob.glob("client/assets/audio/*.wav")
           print(f"Found {len(glbs)} GLB models and {len(wavs)} WAV audio assets")
-          assert len(glbs) >= 21, f"Expected >=21 GLB models, got {len(glbs)}"
+          assert len(glbs) >= 24, f"Expected >=24 GLB models, got {len(glbs)}"
           assert len(wavs) >= 26, f"Expected >=26 WAV audio files, got {len(wavs)}"
+          assert os.path.exists("docs/PRIVACY_POLICY.md"), "Missing docs/PRIVACY_POLICY.md"
           locales = {}
           for lang in ("id", "en", "th", "vi", "pt"):
               lp = f"client/assets/locales/{lang}.json"

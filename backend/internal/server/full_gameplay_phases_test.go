@@ -288,18 +288,18 @@ func TestShopBaitCraftingSocialFriendsClanAndMonetizationSecurity(t *testing.T) 
 		}
 	}
 
-	// 3. Buy cosmetic hat + bait ingredients, craft Galatama Oplosan, and equip both!
-	buyHat := postJSON(t, ts.URL+"/api/v1/shop/buy-equipment", tokA, map[string]any{
-		"equipment_id":    "hat_caping_sunda",
+	// 3. Buy rendered 3D cosmetic + bait ingredients, craft Galatama Oplosan, and equip both!
+	buyCosmetic := postJSON(t, ts.URL+"/api/v1/shop/buy-equipment", tokA, map[string]any{
+		"equipment_id":    "cosmetic_starlight_cyan",
 		"currency":        "diamond",
-		"idempotency_key": "buy_hat_1",
+		"idempotency_key": "buy_cosmetic_1",
 	})
-	if buyHat.StatusCode != http.StatusOK {
-		t.Fatalf("buy cosmetic hat failed: %d", buyHat.StatusCode)
+	if buyCosmetic.StatusCode != http.StatusOK {
+		t.Fatalf("buy cosmetic starlight failed: %d", buyCosmetic.StatusCode)
 	}
-	eqHat := postJSON(t, ts.URL+"/api/v1/inventory/equip", tokA, map[string]any{"equipment_id": "hat_caping_sunda"})
-	if eqHat.StatusCode != http.StatusOK {
-		t.Fatalf("equip hat failed: %d", eqHat.StatusCode)
+	eqCosmetic := postJSON(t, ts.URL+"/api/v1/inventory/equip", tokA, map[string]any{"equipment_id": "cosmetic_starlight_cyan"})
+	if eqCosmetic.StatusCode != http.StatusOK {
+		t.Fatalf("equip cosmetic failed: %d", eqCosmetic.StatusCode)
 	}
 
 	_ = postJSON(t, ts.URL+"/api/v1/shop/buy-ingredient", tokA, map[string]any{

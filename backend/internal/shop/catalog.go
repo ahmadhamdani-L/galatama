@@ -88,9 +88,12 @@ func (s *Service) BuyEquipment(
 		return nil, ErrNotPurchasable
 	}
 
-	_, updatedCurr, err := s.economy.SpendCurrency(ctx, userID, idempotencyKey, payCurrency, price, "shop_buy_equipment", "equipment", equipmentID)
+	txRec, updatedCurr, err := s.economy.SpendCurrency(ctx, userID, idempotencyKey, payCurrency, price, "shop_buy_equipment", "equipment", equipmentID)
 	if err != nil {
 		return nil, err
+	}
+	if txRec != nil && txRec.IdempotentReplay {
+		return updatedCurr, nil
 	}
 	if err := s.store.GrantEquipmentOwnership(ctx, userID, equipmentID, "shop"); err != nil && !errors.Is(err, database.ErrConflict) {
 		return nil, err
@@ -145,9 +148,12 @@ func (s *Service) RepairEquipment(
 	if cost < 15 {
 		cost = 15
 	}
-	_, updatedCurr, err := s.economy.SpendCurrency(ctx, userID, idempotencyKey, database.CurrencyGold, cost, "shop_repair_equipment", "equipment", equipmentID)
+	txRec, updatedCurr, err := s.economy.SpendCurrency(ctx, userID, idempotencyKey, database.CurrencyGold, cost, "shop_repair_equipment", "equipment", equipmentID)
 	if err != nil {
 		return nil, nil, 0, err
+	}
+	if txRec != nil && txRec.IdempotentReplay {
+		return curOwned, updatedCurr, 0, nil
 	}
 	repaired, err := s.store.AdjustEquipmentDurability(ctx, userID, equipmentID, missing)
 	if err != nil {
@@ -183,9 +189,20 @@ func (s *Service) BuyBaitIngredient(
 	}
 
 	totalCost := found.GoldPrice * int64(quantity)
-	_, curr, err := s.economy.SpendCurrency(ctx, userID, idempotencyKey, database.CurrencyGold, totalCost, "shop_buy_ingredient", "ingredient", ingredientID)
+	txRec, curr, err := s.economy.SpendCurrency(ctx, userID, idempotencyKey, database.CurrencyGold, totalCost, "shop_buy_ingredient", "ingredient", ingredientID)
 	if err != nil {
 		return nil, nil, err
+	}
+	if txRec != nil && txRec.IdempotentReplay {
+		// Prevent duplicate inventory grant on idempotent purchase retry!
+		inv, _ := s.store.ListPlayerInventory(ctx, userID)
+		for i := range inv {
+			if inv[i].ItemType == "bait_ingredient" && inv[i].ItemID == ingredientID {
+				stCopy := inv[i]
+				return &stCopy, curr, nil
+			}
+		}
+		return &database.InventoryStack{UserID: userID, ItemType: "bait_ingredient", ItemID: ingredientID}, curr, nil
 	}
 	st, err := s.store.AdjustInventoryItem(ctx, userID, "bait_ingredient", ingredientID, quantity, nil)
 	if err != nil {
@@ -236,11 +253,20 @@ func (s *Service) BuyVIPPass(
 	default:
 		return nil, nil, errors.New("vip duration must be 7 or 30 days")
 	}
-	_, curr, err := s.economy.SpendCurrency(ctx, userID, idempotencyKey, database.CurrencyDiamond, cost, "vip_pass", "vip_days", "")
+	txRec, curr, err := s.economy.SpendCurrency(ctx, userID, idempotencyKey, database.CurrencyDiamond, cost, "vip_pass", "vip_days", "")
 	if err != nil {
 		return nil, nil, err
 	}
-	expires := time.Now().UTC().Add(time.Duration(days) * 24 * time.Hour)
+	if txRec != nil && txRec.IdempotentReplay {
+		prof, _, errP := s.store.GetProfileAndCurrencies(ctx, userID)
+		return prof, curr, errP
+	}
+	now := time.Now().UTC()
+	base := now
+	if curProf, _, errP := s.store.GetProfileAndCurrencies(ctx, userID); errP == nil && curProf != nil && curProf.VIPExpiresAt != nil && curProf.VIPExpiresAt.After(base) {
+		base = *curProf.VIPExpiresAt
+	}
+	expires := base.Add(time.Duration(days) * 24 * time.Hour)
 	prof, err := s.store.SetVIPStatus(ctx, userID, 1, expires)
 	return prof, curr, err
 }

@@ -471,6 +471,9 @@ func (m *MemoryStore) RegisterTournamentEntry(_ context.Context, tournamentID, u
 func (m *MemoryStore) FinalizeTournamentResults(_ context.Context, tournamentID string, results []TournamentResultRecord) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if _, alreadyFinalized := m.tourneyResults[tournamentID]; alreadyFinalized {
+		return nil
+	}
 	if t, ok := m.tournaments[tournamentID]; ok {
 		t.Status = "completed"
 	}
@@ -660,6 +663,7 @@ func (m *MemoryStore) RecordVerifiedPurchase(ctx context.Context, p PurchaseReco
 	if existing, dup := m.purchasesByOrder[p.ExternalOrderID]; dup {
 		curr := cloneCurrencies(m.currencies[p.UserID])
 		cp := *existing
+		cp.IdempotentReplay = true
 		m.mu.Unlock()
 		return &cp, curr, nil
 	}
@@ -942,4 +946,120 @@ func (m *MemoryStore) ListClanWarStandings(_ context.Context, limit int) ([]Clan
 		entries[i].Rank = i + 1
 	}
 	return entries, nil
+}
+
+// CraftBaitAtomic deducts ingredients, credits prepared_bait, and saves recipe metadata under a single mutex lock (B04).
+func (m *MemoryStore) CraftBaitAtomic(_ context.Context, userID string, ingredients map[string]int, baitItemID string, batchQty int, affinity map[string]float64, rec BaitRecipe) (*InventoryStack, *BaitRecipe, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.inventory[userID] == nil {
+		m.inventory[userID] = make(map[string]*InventoryStack)
+	}
+	for ingID, qty := range ingredients {
+		if qty <= 0 {
+			continue
+		}
+		st := m.inventory[userID]["bait_ingredient:"+ingID]
+		if st == nil || st.Quantity < qty {
+			return nil, nil, ErrInsufficientFunds
+		}
+	}
+	now := time.Now().UTC()
+	for ingID, qty := range ingredients {
+		if qty <= 0 {
+			continue
+		}
+		st := m.inventory[userID]["bait_ingredient:"+ingID]
+		st.Quantity -= qty
+		st.UpdatedAt = now
+	}
+	bKey := "prepared_bait:" + baitItemID
+	crafted := m.inventory[userID][bKey]
+	if crafted == nil {
+		crafted = &InventoryStack{UserID: userID, ItemType: "prepared_bait", ItemID: baitItemID}
+		m.inventory[userID][bKey] = crafted
+	}
+	crafted.Quantity += batchQty
+	if len(affinity) > 0 {
+		cpAff := make(map[string]float64, len(affinity))
+		for k, v := range affinity {
+			cpAff[k] = v
+		}
+		crafted.Affinity = cpAff
+	}
+	crafted.UpdatedAt = now
+
+	if m.recipes[userID] == nil {
+		m.recipes[userID] = make(map[string]*BaitRecipe)
+	}
+	if rec.ID == "" {
+		rec.ID = newRandomID("rcp_")
+	}
+	if rec.CreatedAt.IsZero() {
+		rec.CreatedAt = now
+	}
+	cpRec := rec
+	cpRec.IngredientRatios = make(map[string]int, len(rec.IngredientRatios))
+	for k, v := range rec.IngredientRatios {
+		cpRec.IngredientRatios[k] = v
+	}
+	rKey := rec.BaitItemID
+	if rKey == "" {
+		rKey = rec.RecipeName
+	}
+	if existing, ok := m.recipes[userID][rKey]; ok && existing != nil {
+		cpRec.ID = existing.ID
+		cpRec.TimesCrafted = existing.TimesCrafted + rec.TimesCrafted
+	}
+	m.recipes[userID][rKey] = &cpRec
+	cpStack := *crafted
+	return &cpStack, &cpRec, nil
+}
+
+func (m *MemoryStore) EnqueueTournamentPayouts(_ context.Context, items []TournamentPayoutOutboxItem) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, it := range items {
+		if it.IdempotencyKey == "" || it.Delta <= 0 {
+			continue
+		}
+		if _, exists := m.payoutOutbox[it.IdempotencyKey]; !exists {
+			m.payoutOutbox[it.IdempotencyKey] = it
+		}
+	}
+	return nil
+}
+
+func (m *MemoryStore) DrainPendingTournamentPayouts(ctx context.Context, limit int) (int, int, error) {
+	m.mu.RLock()
+	pending := make([]TournamentPayoutOutboxItem, 0, len(m.payoutOutbox))
+	for _, it := range m.payoutOutbox {
+		pending = append(pending, it)
+	}
+	m.mu.RUnlock()
+	if limit > 0 && len(pending) > limit {
+		pending = pending[:limit]
+	}
+	delivered := 0
+	for _, it := range pending {
+		_, _, err := m.ApplyCurrencyMutation(ctx, CurrencyMutation{
+			UserID:         it.UserID,
+			IdempotencyKey: it.IdempotencyKey,
+			Currency:       it.Currency,
+			Delta:          it.Delta,
+			Reason:         "tournament_prize",
+			ReferenceType:  "tournament",
+			ReferenceID:    it.TournamentID,
+		})
+		if err == nil {
+			m.mu.Lock()
+			delete(m.payoutOutbox, it.IdempotencyKey)
+			m.mu.Unlock()
+			delivered++
+		}
+	}
+	m.mu.RLock()
+	rem := len(m.payoutOutbox)
+	m.mu.RUnlock()
+	return delivered, rem, nil
 }

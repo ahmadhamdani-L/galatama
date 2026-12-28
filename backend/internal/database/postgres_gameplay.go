@@ -263,6 +263,9 @@ func (s *PostgresStore) SaveBaitRecipe(ctx context.Context, rec BaitRecipe) (*Ba
 	if rec.BaitSize == "" {
 		rec.BaitSize = "medium"
 	}
+	if strings.TrimSpace(rec.BaitItemID) == "" {
+		rec.BaitItemID = "bait_recipe_" + strings.ToLower(strings.ReplaceAll(strings.TrimSpace(rec.RecipeName), " ", "_"))
+	}
 	var out BaitRecipe
 	var storedIng []byte
 	err := s.pool.QueryRow(ctx, `
@@ -271,8 +274,8 @@ func (s *PostgresStore) SaveBaitRecipe(ctx context.Context, rec BaitRecipe) (*Ba
 			liquid_ratio, knead_level, firmness, bait_size, texture_class, aroma_label, quality_tier, times_crafted
 		)
 		VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-		ON CONFLICT (user_id, recipe_name) DO UPDATE SET
-			bait_item_id = EXCLUDED.bait_item_id,
+		ON CONFLICT (user_id, bait_item_id) DO UPDATE SET
+			recipe_name = EXCLUDED.recipe_name,
 			ingredients_json = EXCLUDED.ingredients_json,
 			target_species = EXCLUDED.target_species,
 			liquid_ratio = EXCLUDED.liquid_ratio,
@@ -387,11 +390,14 @@ func (s *PostgresStore) RecordLandedCatch(ctx context.Context, attempt FishingAt
 
 	var existing CatchRecord
 	err = tx.QueryRow(ctx, `
-		SELECT id::text, encounter_id, user_id::text, COALESCE(room_id,''), COALESCE(tournament_id::text,''), pond_id, species_id, rarity, weight_kg::float8, length_cm::float8, is_trophy, gold_awarded, xp_awarded, caught_at
+		SELECT id::text, encounter_id, user_id::text, COALESCE(room_id,''), COALESCE(tournament_id::text,''), pond_id, species_id,
+		       COALESCE(species_name,''), rarity, weight_kg::float8, length_cm::float8, COALESCE(hook_location,'mouth'), is_valid_catch,
+		       is_trophy, gold_awarded, xp_awarded, caught_at
 		FROM catch_records WHERE encounter_id = $1
 	`, catch.EncounterID).Scan(
 		&existing.ID, &existing.EncounterID, &existing.UserID, &existing.RoomID, &existing.TournamentID, &existing.PondID,
-		&existing.SpeciesID, &existing.Rarity, &existing.WeightKg, &existing.LengthCm, &existing.IsTrophy, &existing.GoldAwarded, &existing.XPAwarded, &existing.CaughtAt,
+		&existing.SpeciesID, &existing.SpeciesName, &existing.Rarity, &existing.WeightKg, &existing.LengthCm,
+		&existing.HookLocation, &existing.IsValidCatch, &existing.IsTrophy, &existing.GoldAwarded, &existing.XPAwarded, &existing.CaughtAt,
 	)
 	if err == nil {
 		_ = tx.Commit(ctx)
@@ -417,14 +423,24 @@ func (s *PostgresStore) RecordLandedCatch(ctx context.Context, attempt FishingAt
 	if catch.TournamentID != "" {
 		tournParam = catch.TournamentID
 	}
+	hookLoc := catch.HookLocation
+	if hookLoc == "" {
+		hookLoc = "mouth"
+	}
+	speciesName := catch.SpeciesName
+	if speciesName == "" {
+		speciesName = catch.SpeciesID
+	}
 	err = tx.QueryRow(ctx, `
-		INSERT INTO catch_records (encounter_id, user_id, room_id, tournament_id, pond_id, species_id, rarity, weight_kg, length_cm, is_trophy, gold_awarded, xp_awarded)
-		VALUES ($1, $2, NULLIF($3,''), $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		INSERT INTO catch_records (encounter_id, user_id, room_id, tournament_id, pond_id, species_id, species_name, rarity, weight_kg, length_cm, hook_location, is_valid_catch, is_trophy, gold_awarded, xp_awarded)
+		VALUES ($1, $2, NULLIF($3,''), $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 		RETURNING id::text, caught_at
-	`, catch.EncounterID, catch.UserID, catch.RoomID, tournParam, catch.PondID, catch.SpeciesID, catch.Rarity, catch.WeightKg, catch.LengthCm, catch.IsTrophy, catch.GoldAwarded, catch.XPAwarded).Scan(&catch.ID, &catch.CaughtAt)
+	`, catch.EncounterID, catch.UserID, catch.RoomID, tournParam, catch.PondID, catch.SpeciesID, speciesName, catch.Rarity, catch.WeightKg, catch.LengthCm, hookLoc, catch.IsValidCatch, catch.IsTrophy, catch.GoldAwarded, catch.XPAwarded).Scan(&catch.ID, &catch.CaughtAt)
 	if err != nil {
 		return nil, nil, nil, nil, mapPgError(err)
 	}
+	catch.HookLocation = hookLoc
+	catch.SpeciesName = speciesName
 
 	var newXP int64
 	var totalCatches int
@@ -499,7 +515,9 @@ func (s *PostgresStore) ListRecentCatches(ctx context.Context, userID string, li
 		limit = 20
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT id::text, encounter_id, user_id::text, COALESCE(room_id,''), COALESCE(tournament_id::text,''), pond_id, species_id, rarity, weight_kg::float8, length_cm::float8, is_trophy, gold_awarded, xp_awarded, caught_at
+		SELECT id::text, encounter_id, user_id::text, COALESCE(room_id,''), COALESCE(tournament_id::text,''), pond_id, species_id,
+		       COALESCE(NULLIF(species_name,''), species_id), rarity, weight_kg::float8, length_cm::float8,
+		       COALESCE(NULLIF(hook_location,''), 'mouth'), is_valid_catch, is_trophy, gold_awarded, xp_awarded, caught_at
 		FROM catch_records WHERE user_id = $1 ORDER BY caught_at DESC LIMIT $2
 	`, userID, limit)
 	if err != nil {
@@ -510,7 +528,7 @@ func (s *PostgresStore) ListRecentCatches(ctx context.Context, userID string, li
 	out := make([]CatchRecord, 0)
 	for rows.Next() {
 		var c CatchRecord
-		if err := rows.Scan(&c.ID, &c.EncounterID, &c.UserID, &c.RoomID, &c.TournamentID, &c.PondID, &c.SpeciesID, &c.Rarity, &c.WeightKg, &c.LengthCm, &c.IsTrophy, &c.GoldAwarded, &c.XPAwarded, &c.CaughtAt); err != nil {
+		if err := rows.Scan(&c.ID, &c.EncounterID, &c.UserID, &c.RoomID, &c.TournamentID, &c.PondID, &c.SpeciesID, &c.SpeciesName, &c.Rarity, &c.WeightKg, &c.LengthCm, &c.HookLocation, &c.IsValidCatch, &c.IsTrophy, &c.GoldAwarded, &c.XPAwarded, &c.CaughtAt); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -573,7 +591,7 @@ func (s *PostgresStore) FinalizeTournamentResults(ctx context.Context, tournamen
 
 	_, _ = tx.Exec(ctx, `UPDATE tournaments SET status = 'completed' WHERE id = $1`, tournamentID)
 	for _, r := range results {
-		_, err := tx.Exec(ctx, `
+		tag, err := tx.Exec(ctx, `
 			INSERT INTO tournament_results (tournament_id, user_id, final_rank, best_fish_kg, total_weight_kg, total_catch_count, tournament_points, reward_gold, reward_tickets)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 			ON CONFLICT (tournament_id, user_id) DO NOTHING
@@ -581,7 +599,8 @@ func (s *PostgresStore) FinalizeTournamentResults(ctx context.Context, tournamen
 		if err != nil {
 			return mapPgError(err)
 		}
-		if r.FinalRank == 1 {
+		// Only increment tournaments_won when this result row is inserted for the first time (idempotent retries!).
+		if r.FinalRank == 1 && tag.RowsAffected() > 0 {
 			_, _ = tx.Exec(ctx, `UPDATE player_profiles SET tournaments_won = tournaments_won + 1 WHERE user_id = $1`, r.UserID)
 			_ = upsertPgAchievement(ctx, tx, r.UserID, "tournament_champion", 1, 1)
 		}
@@ -725,7 +744,19 @@ func (s *PostgresStore) LeaveClan(ctx context.Context, userID string) error {
 	if err != nil {
 		return mapPgError(err)
 	}
-	_, _ = tx.Exec(ctx, `UPDATE clans SET member_count = GREATEST(1, member_count - 1) WHERE id = $1`, clanID)
+	var remaining int
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM clan_members WHERE clan_id = $1`, clanID).Scan(&remaining); err != nil {
+		return mapPgError(err)
+	}
+	if remaining <= 0 {
+		if _, err := tx.Exec(ctx, `DELETE FROM clans WHERE id = $1`, clanID); err != nil {
+			return mapPgError(err)
+		}
+	} else {
+		if _, err := tx.Exec(ctx, `UPDATE clans SET member_count = $2 WHERE id = $1`, clanID, remaining); err != nil {
+			return mapPgError(err)
+		}
+	}
 	return tx.Commit(ctx)
 }
 
@@ -780,6 +811,7 @@ func (s *PostgresStore) RecordVerifiedPurchase(ctx context.Context, p PurchaseRe
 		FROM purchases WHERE external_order_id = $1
 	`, p.ExternalOrderID).Scan(&existing.ID, &existing.UserID, &existing.StoreProvider, &existing.ProductSKU, &existing.ExternalOrderID, &existing.AmountMinorUnits, &existing.CurrencyCode, &existing.Status, &existing.GrantTxID, &existing.CreatedAt)
 	if err == nil {
+		existing.IdempotentReplay = true
 		_, curr, errC := s.GetProfileAndCurrencies(ctx, p.UserID)
 		return &existing, curr, errC
 	}
@@ -1046,4 +1078,187 @@ func (s *PostgresStore) ListClanWarStandings(ctx context.Context, limit int) ([]
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// CraftBaitAtomic deducts ingredients, adds prepared_bait, and saves bait_recipes inside a single PostgreSQL transaction (B04).
+func (s *PostgresStore) CraftBaitAtomic(ctx context.Context, userID string, ingredients map[string]int, baitItemID string, batchQty int, affinity map[string]float64, rec BaitRecipe) (*InventoryStack, *BaitRecipe, error) {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	for ingID, qty := range ingredients {
+		if qty <= 0 {
+			continue
+		}
+		var cur int
+		err := tx.QueryRow(ctx, `
+			SELECT quantity FROM player_inventory
+			WHERE user_id = $1 AND item_type = 'bait_ingredient' AND item_id = $2
+			FOR UPDATE
+		`, userID, ingID).Scan(&cur)
+		if err != nil || cur < qty {
+			return nil, nil, ErrInsufficientFunds
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE player_inventory SET quantity = quantity - $3, updated_at = NOW()
+			WHERE user_id = $1 AND item_type = 'bait_ingredient' AND item_id = $2
+		`, userID, ingID, qty); err != nil {
+			return nil, nil, mapPgError(err)
+		}
+	}
+
+	rawAff, _ := json.Marshal(affinity)
+	if len(affinity) == 0 {
+		rawAff = []byte("{}")
+	}
+	var crafted InventoryStack
+	err = tx.QueryRow(ctx, `
+		INSERT INTO player_inventory (user_id, item_type, item_id, quantity, metadata, updated_at)
+		VALUES ($1, 'prepared_bait', $2, $3, $4::jsonb, NOW())
+		ON CONFLICT (user_id, item_type, item_id) DO UPDATE SET
+			quantity = player_inventory.quantity + EXCLUDED.quantity,
+			metadata = EXCLUDED.metadata,
+			updated_at = NOW()
+		RETURNING user_id::text, item_type, item_id, quantity, updated_at
+	`, userID, baitItemID, batchQty, string(rawAff)).Scan(&crafted.UserID, &crafted.ItemType, &crafted.ItemID, &crafted.Quantity, &crafted.UpdatedAt)
+	if err != nil {
+		return nil, nil, mapPgError(err)
+	}
+	crafted.Affinity = affinity
+
+	rawIng, _ := json.Marshal(rec.IngredientRatios)
+	if rec.LiquidRatio <= 0 {
+		rec.LiquidRatio = 0.50
+	}
+	if rec.KneadLevel <= 0 {
+		rec.KneadLevel = 0.55
+	}
+	if rec.BaitSize == "" {
+		rec.BaitSize = "medium"
+	}
+	if strings.TrimSpace(rec.BaitItemID) == "" {
+		rec.BaitItemID = baitItemID
+	}
+	var outRec BaitRecipe
+	var storedIng []byte
+	err = tx.QueryRow(ctx, `
+		INSERT INTO bait_recipes (
+			user_id, bait_item_id, recipe_name, ingredients_json, target_species,
+			liquid_ratio, knead_level, firmness, bait_size, texture_class, aroma_label, quality_tier, times_crafted
+		)
+		VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+		ON CONFLICT (user_id, bait_item_id) DO UPDATE SET
+			recipe_name = EXCLUDED.recipe_name,
+			ingredients_json = EXCLUDED.ingredients_json,
+			target_species = EXCLUDED.target_species,
+			liquid_ratio = EXCLUDED.liquid_ratio,
+			knead_level = EXCLUDED.knead_level,
+			firmness = EXCLUDED.firmness,
+			bait_size = EXCLUDED.bait_size,
+			texture_class = EXCLUDED.texture_class,
+			aroma_label = EXCLUDED.aroma_label,
+			quality_tier = EXCLUDED.quality_tier,
+			times_crafted = bait_recipes.times_crafted + EXCLUDED.times_crafted,
+			updated_at = NOW()
+		RETURNING id::text, user_id::text, COALESCE(bait_item_id,''), recipe_name, ingredients_json, COALESCE(target_species,''),
+		          liquid_ratio::float8, knead_level::float8, firmness::float8, COALESCE(bait_size,'medium'),
+		          COALESCE(texture_class,'soft_dough'), COALESCE(aroma_label,''), COALESCE(quality_tier,'average'),
+		          times_crafted, created_at
+	`, userID, rec.BaitItemID, rec.RecipeName, string(rawIng), rec.TargetSpecies,
+		rec.LiquidRatio, rec.KneadLevel, rec.Firmness, rec.BaitSize, rec.TextureClass, rec.AromaLabel, rec.QualityTier, rec.TimesCrafted).Scan(
+		&outRec.ID, &outRec.UserID, &outRec.BaitItemID, &outRec.RecipeName, &storedIng, &outRec.TargetSpecies,
+		&outRec.LiquidRatio, &outRec.KneadLevel, &outRec.Firmness, &outRec.BaitSize,
+		&outRec.TextureClass, &outRec.AromaLabel, &outRec.QualityTier,
+		&outRec.TimesCrafted, &outRec.CreatedAt,
+	)
+	if err != nil {
+		return nil, nil, mapPgError(err)
+	}
+	_ = json.Unmarshal(storedIng, &outRec.IngredientRatios)
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, nil, err
+	}
+	return &crafted, &outRec, nil
+}
+
+func (s *PostgresStore) EnqueueTournamentPayouts(ctx context.Context, items []TournamentPayoutOutboxItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	for _, it := range items {
+		if it.IdempotencyKey == "" || it.Delta <= 0 {
+			continue
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO tournament_payout_outbox (idempotency_key, tournament_id, user_id, currency_type, delta, status)
+			VALUES ($1, $2, $3, $4, $5, 'pending')
+			ON CONFLICT (idempotency_key) DO NOTHING
+		`, it.IdempotencyKey, it.TournamentID, it.UserID, string(it.Currency), it.Delta); err != nil {
+			return mapPgError(err)
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *PostgresStore) DrainPendingTournamentPayouts(ctx context.Context, limit int) (int, int, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT idempotency_key, tournament_id, user_id::text, currency_type, delta
+		FROM tournament_payout_outbox
+		WHERE status = 'pending'
+		ORDER BY created_at ASC
+		LIMIT $1
+	`, limit)
+	if err != nil {
+		return 0, 0, mapPgError(err)
+	}
+	pending := make([]TournamentPayoutOutboxItem, 0)
+	for rows.Next() {
+		var it TournamentPayoutOutboxItem
+		var cStr string
+		if err := rows.Scan(&it.IdempotencyKey, &it.TournamentID, &it.UserID, &cStr, &it.Delta); err != nil {
+			rows.Close()
+			return 0, 0, err
+		}
+		it.Currency = CurrencyType(cStr)
+		pending = append(pending, it)
+	}
+	rows.Close()
+
+	delivered := 0
+	for _, it := range pending {
+		_, _, errM := s.ApplyCurrencyMutation(ctx, CurrencyMutation{
+			UserID:         it.UserID,
+			IdempotencyKey: it.IdempotencyKey,
+			Currency:       it.Currency,
+			Delta:          it.Delta,
+			Reason:         "tournament_prize",
+			ReferenceType:  "tournament",
+			ReferenceID:    it.TournamentID,
+		})
+		if errM != nil {
+			_, _ = s.pool.Exec(ctx, `
+				UPDATE tournament_payout_outbox SET attempts = attempts + 1, last_error = $2 WHERE idempotency_key = $1
+			`, it.IdempotencyKey, errM.Error())
+			continue
+		}
+		_, _ = s.pool.Exec(ctx, `
+			UPDATE tournament_payout_outbox SET status = 'delivered', attempts = attempts + 1, delivered_at = NOW(), last_error = ''
+			WHERE idempotency_key = $1
+		`, it.IdempotencyKey)
+		delivered++
+	}
+	var rem int
+	_ = s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM tournament_payout_outbox WHERE status = 'pending'`).Scan(&rem)
+	return delivered, rem, nil
 }

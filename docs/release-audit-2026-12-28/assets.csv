@@ -1,0 +1,122 @@
+client asset,bytes,metadata,literal filename in client source
+client/assets/audio/ambience_empang_loop.wav,258030,"22050 Hz, 1 channels, 5.85s",True
+client/assets/audio/ambience_night_empang_loop.wav,258030,"22050 Hz, 1 channels, 5.85s",True
+client/assets/audio/ambience_rain_empang_loop.wav,256706,"22050 Hz, 1 channels, 5.82s",True
+client/assets/audio/bait_knead_mix.wav,25622,"22050 Hz, 1 channels, 0.58s",True
+client/assets/audio/bite_alarm_strike.wav,20330,"22050 Hz, 1 channels, 0.46s",True
+client/assets/audio/bobber_nibble.wav,13274,"22050 Hz, 1 channels, 0.30s",True
+client/assets/audio/bobber_splash.wav,24740,"22050 Hz, 1 channels, 0.56s",True
+client/assets/audio/camera_shutter.wav,10628,"22050 Hz, 1 channels, 0.24s",True
+client/assets/audio/cast_whoosh.wav,21212,"22050 Hz, 1 channels, 0.48s",True
+client/assets/audio/chum_splash.wav,30032,"22050 Hz, 1 channels, 0.68s",True
+client/assets/audio/fight_bgm_babon.wav,330794,"22050 Hz, 1 channels, 7.50s",True
+client/assets/audio/fish_thrash_splash.wav,30032,"22050 Hz, 1 channels, 0.68s",True
+client/assets/audio/glosor_bell.wav,23858,"22050 Hz, 1 channels, 0.54s",True
+client/assets/audio/hook_set_whip.wav,16802,"22050 Hz, 1 channels, 0.38s",True
+client/assets/audio/lapak_draw_drum.wav,29150,"22050 Hz, 1 channels, 0.66s",True
+client/assets/audio/line_tension_whine_loop.wav,49436,"22050 Hz, 1 channels, 1.12s",True
+client/assets/audio/lobby_bgm_nusantara.wav,520424,"22050 Hz, 1 channels, 11.80s",True
+client/assets/audio/net_scoop_land.wav,31796,"22050 Hz, 1 channels, 0.72s",True
+client/assets/audio/reel_crank_loop.wav,44144,"22050 Hz, 1 channels, 1.00s",True
+client/assets/audio/reel_drag_clicker_loop.wav,44144,"22050 Hz, 1 channels, 1.00s",True
+client/assets/audio/rod_pump_flex.wav,19448,"22050 Hz, 1 channels, 0.44s",True
+client/assets/audio/rod_snap_crack.wav,27386,"22050 Hz, 1 channels, 0.62s",True
+client/assets/audio/toa_panitia_chime.wav,56492,"22050 Hz, 1 channels, 1.28s",True
+client/assets/audio/ui_tap.wav,3350,"22050 Hz, 1 channels, 0.07s",True
+client/assets/audio/weigh_foul_buzzer.wav,27386,"22050 Hz, 1 channels, 0.62s",True
+client/assets/audio/weigh_valid_fanfare.wav,50758,"22050 Hz, 1 channels, 1.15s",True
+client/assets/branding/galatama_app_icon.png,563649,512x512,True
+client/assets/branding/galatama_boot_splash.png,1245669,1280x720,True
+client/assets/branding/galatama_logo_emblem.png,54021,900x360,True
+client/assets/icons/fish_arapaima.png,19262,320x200,True
+client/assets/icons/fish_bawal.png,96756,320x200,True
+client/assets/icons/fish_gurame.png,37552,320x200,True
+client/assets/icons/fish_ikan_mas.png,95245,320x200,True
+client/assets/icons/fish_lele.png,83490,320x200,True
+client/assets/icons/fish_nila.png,34338,320x200,True
+client/assets/icons/fish_patin.png,81458,320x200,True
+client/assets/icons/shop_hat_bucket.png,56338,224x224,True
+client/assets/icons/shop_hat_peci.png,51722,224x224,True
+client/assets/icons/shop_hook_bobber.png,52439,224x224,True
+client/assets/icons/shop_line.png,69552,224x224,True
+client/assets/icons/shop_reel.png,66922,224x224,True
+client/assets/icons/shop_rod_bamboo.png,48963,224x224,True
+client/assets/icons/shop_rod_carbon.png,49320,224x224,True
+client/assets/icons/shop_skin_jersey.png,57491,224x224,True
+client/assets/icons/shop_vip_ticket.png,59128,224x224,True
+client/assets/jawa.png,408666,1536x512,True
+client/assets/jersey_folds.png,143019,256x256,True
+client/assets/lele.png,489333,1280x720,True
+client/assets/locales/en.json,30070,551 raw keys,False
+client/assets/locales/id.json,31375,551 raw keys,False
+client/assets/locales/pt.json,30616,551 raw keys,False
+client/assets/locales/th.json,52295,551 raw keys,False
+client/assets/locales/vi.json,33462,551 raw keys,False
+client/assets/models/aerator_kincir.glb,27000,"484 triangles, UV all primitives True, 0 clips, 0 skins",True
+client/assets/models/angler_humanoid.glb,2179840,"21008 triangles, UV all primitives True, 52 clips, 1 skins",True
+client/assets/models/bait_prep_station.glb,476728,"11010 triangles, UV all primitives True, 0 clips, 2 skins",True
+client/assets/models/bawal_merah.glb,87148,"1148 triangles, UV all primitives True, 5 clips, 1 skins",True
+client/assets/models/bendera_merah_putih.glb,11928,"272 triangles, UV all primitives True, 0 clips, 0 skins",True
+client/assets/models/bobber_galatama.glb,21872,"500 triangles, UV all primitives True, 0 clips, 0 skins",True
+client/assets/models/fish_arapaima.glb,84732,"908 triangles, UV all primitives True, 5 clips, 1 skins",True
+client/assets/models/fish_gurame.glb,82416,"828 triangles, UV all primitives True, 5 clips, 1 skins",True
+client/assets/models/fish_nila.glb,84432,"904 triangles, UV all primitives True, 5 clips, 1 skins",True
+client/assets/models/fishing_rod_spinning.glb,301716,"5028 triangles, UV all primitives True, 0 clips, 1 skins",True
+client/assets/models/galatama_banner.glb,8492,"92 triangles, UV all primitives True, 0 clips, 0 skins",True
+client/assets/models/ikan_mas_galatama.glb,91124,"1268 triangles, UV all primitives True, 5 clips, 1 skins",True
+client/assets/models/landing_net_hand.glb,25012,"404 triangles, UV all primitives True, 0 clips, 0 skins",True
+client/assets/models/lapak_station.glb,194368,"4408 triangles, UV all primitives True, 0 clips, 0 skins",True
+client/assets/models/lele_galatama.glb,141684,"2424 triangles, UV all primitives True, 5 clips, 1 skins",True
+client/assets/models/motor_matic_parkir.glb,55520,"1292 triangles, UV all primitives True, 0 clips, 0 skins",True
+client/assets/models/patin_jambal.glb,100800,"1376 triangles, UV all primitives True, 5 clips, 1 skins",True
+client/assets/models/saung_bambu.glb,14272,"204 triangles, UV all primitives True, 0 clips, 0 skins",True
+client/assets/models/toren_air.glb,20756,"488 triangles, UV all primitives True, 0 clips, 0 skins",True
+client/assets/models/tropical_banana_cluster.glb,15740,"216 triangles, UV all primitives True, 0 clips, 0 skins",True
+client/assets/models/tropical_coconut_palm.glb,37156,"680 triangles, UV all primitives True, 0 clips, 0 skins",True
+client/assets/models/tropical_shade_tree.glb,37252,"988 triangles, UV all primitives True, 0 clips, 0 skins",True
+client/assets/models/umbrella_lapak.glb,11580,"132 triangles, UV all primitives True, 0 clips, 0 skins",True
+client/assets/models/warung_kopi.glb,47404,"684 triangles, UV all primitives True, 0 clips, 0 skins",True
+client/assets/racikan.png,368619,1536x1024,True
+client/assets/tackle.png,313531,1254x1254,True
+client/assets/textures/angler_face_albedo.png,284778,512x512,True
+client/assets/textures/angler_jersey_atlas.png,784872,1024x512,True
+client/assets/textures/faces/face_female_focus.png,316307,512x512,True
+client/assets/textures/faces/face_female_happy.png,313708,512x512,True
+client/assets/textures/faces/face_female_neutral.png,308567,512x512,True
+client/assets/textures/faces/face_female_shocked.png,316290,512x512,True
+client/assets/textures/faces/face_male_focus.png,311091,512x512,True
+client/assets/textures/faces/face_male_happy.png,308805,512x512,True
+client/assets/textures/faces/face_male_neutral.png,301581,512x512,True
+client/assets/textures/faces/face_male_shocked.png,311098,512x512,True
+client/assets/textures/fish_arapaima_albedo.png,204185,512x512,True
+client/assets/textures/fish_bawal_albedo.png,531631,1024x512,True
+client/assets/textures/fish_carp_albedo.png,486232,1024x512,True
+client/assets/textures/fish_gurame_albedo.png,188202,512x512,True
+client/assets/textures/fish_lele_albedo.png,451492,1024x512,True
+client/assets/textures/fish_nila_albedo.png,208069,512x512,True
+client/assets/textures/fish_patin_albedo.png,359051,1024x512,True
+client/assets/textures/pbr/bamboo_woven.png,583654,512x512,True
+client/assets/textures/pbr/bamboo_woven_nrm.png,500642,512x512,True
+client/assets/textures/pbr/brushed_metal.png,319400,512x512,True
+client/assets/textures/pbr/brushed_metal_nrm.png,194508,512x512,True
+client/assets/textures/pbr/carbon_weave.png,339534,512x512,True
+client/assets/textures/pbr/carbon_weave_nrm.png,348315,512x512,True
+client/assets/textures/pbr/cargo_ripstop.png,456553,512x512,True
+client/assets/textures/pbr/cargo_ripstop_nrm.png,311715,512x512,True
+client/assets/textures/pbr/concrete_weathered.png,511390,512x512,True
+client/assets/textures/pbr/concrete_weathered_nrm.png,391952,512x512,True
+client/assets/textures/pbr/corrugated_roof.png,334384,512x512,True
+client/assets/textures/pbr/corrugated_roof_nrm.png,291320,512x512,True
+client/assets/textures/pbr/mossy_curb.png,507516,512x512,True
+client/assets/textures/pbr/mossy_curb_nrm.png,413614,512x512,True
+client/assets/textures/pbr/sneaker_mesh.png,541228,512x512,True
+client/assets/textures/pbr/sneaker_mesh_nrm.png,473909,512x512,True
+client/assets/textures/pbr/tackle_canvas.png,564105,512x512,True
+client/assets/textures/pbr/tackle_canvas_nrm.png,473158,512x512,True
+client/assets/textures/pbr/towel_terry.png,610555,512x512,True
+client/assets/textures/pbr/towel_terry_nrm.png,494132,512x512,True
+client/assets/textures/pbr/tropical_foliage.png,529825,512x512,True
+client/assets/textures/pbr/tropical_foliage_nrm.png,429730,512x512,True
+client/assets/textures/pbr/wood_warung.png,456265,512x512,True
+client/assets/textures/pbr/wood_warung_nrm.png,354076,512x512,True
+client/assets/venues.png,873280,1536x1024,True

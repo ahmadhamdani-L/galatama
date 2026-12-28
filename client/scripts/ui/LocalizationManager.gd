@@ -406,6 +406,12 @@ func translate_equipment_name(eq_id: String, fallback: String) -> String:
 
 func translate_species_name(species_id_or_raw: String) -> String:
 	var low := species_id_or_raw.to_lower()
+	if "arapaima" in low:
+		return t("sp_arapaima")
+	if "gurame" in low or "gourami" in low:
+		return t("sp_gurame")
+	if "nila" in low or "tilapia" in low:
+		return t("sp_nila_merah")
 	if "lele" in low or "catfish" in low:
 		return t("sp_lele_master")
 	if "patin" in low or "jambal" in low or "pangasius" in low:

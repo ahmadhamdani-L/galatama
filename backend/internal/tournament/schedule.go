@@ -176,3 +176,18 @@ func BuildDailySchedule(now time.Time) DailyScheduleView {
 	}
 	return view
 }
+
+// IsScheduledEventActive validates whether a given scheduled Galatama Akbar event_id is currently within its active WIB window.
+func IsScheduledEventActive(eventID string, now time.Time) (*ScheduledEvent, bool) {
+	if eventID == "" {
+		return nil, false
+	}
+	view := BuildDailySchedule(now)
+	for i := range view.Schedule {
+		if view.Schedule[i].EventID == eventID {
+			ev := view.Schedule[i]
+			return &ev, ev.IsActive
+		}
+	}
+	return nil, false
+}

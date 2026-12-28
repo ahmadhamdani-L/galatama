@@ -31,12 +31,25 @@ func (inst *Instance) handleGetPublicProfile(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	catches, _ := inst.Store.ListRecentCatches(r.Context(), targetID, 10)
-	achs, _ := inst.Store.ListAchievements(r.Context(), targetID)
+	anns, _ := inst.Store.ListAchievements(r.Context(), targetID)
+	// Explicit public profile privacy boundary (S05): expose only public angler display/stats, never private billing/VIP expiry or bait loadouts.
+	publicProf := map[string]any{
+		"user_id":           prof.UserID,
+		"display_name":      prof.DisplayName,
+		"avatar_id":         prof.AvatarID,
+		"character_skin":    prof.CharacterSkin,
+		"level":             prof.Level,
+		"xp":                prof.XP,
+		"total_catches":     prof.TotalCatches,
+		"heaviest_catch_kg": prof.HeaviestCatchKg,
+		"tournaments_won":   prof.TournamentsWon,
+		"clan_tag":          prof.ClanTag,
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"profile":        prof,
+		"profile":        publicProf,
 		"online":         inst.Gateway.IsPlayerOnline(targetID),
 		"recent_catches": catches,
-		"achievements":   achs,
+		"achievements":   anns,
 	})
 }
 
@@ -409,14 +422,49 @@ func (inst *Instance) handleFriendRoomInvite(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "ERR_BAD_JSON", err.Error())
 		return
 	}
-	blocked, _ := inst.Store.IsBlockedBetween(r.Context(), claims.Subject, req.FriendUserID)
+	targetID := strings.TrimSpace(req.FriendUserID)
+	if targetID == "" || targetID == claims.Subject {
+		writeError(w, http.StatusBadRequest, "ERR_INVALID_TARGET", "valid friend_user_id is required")
+		return
+	}
+	// Fail-closed block check (S06)
+	blocked, errBlk := inst.Store.IsBlockedBetween(r.Context(), claims.Subject, targetID)
+	if errBlk != nil {
+		inst.Logger.Error("invite_block_check_failed", "error", errBlk)
+		writeError(w, http.StatusServiceUnavailable, "ERR_INVITE_AUTH", "unable to verify invitation eligibility")
+		return
+	}
 	if blocked {
 		writeError(w, http.StatusForbidden, "ERR_BLOCKED", "cannot invite this player")
 		return
 	}
+	// Require accepted friendship before sending room invitations (S06)
+	rels, errRel := inst.Store.ListFriendRelations(r.Context(), claims.Subject)
+	if errRel != nil {
+		inst.Logger.Error("invite_friend_check_failed", "error", errRel)
+		writeError(w, http.StatusServiceUnavailable, "ERR_INVITE_AUTH", "unable to verify friendship")
+		return
+	}
+	isFriend := false
+	for _, rel := range rels {
+		if rel.FriendUserID == targetID && rel.Status == "accepted" {
+			isFriend = true
+			break
+		}
+	}
+	if !isFriend {
+		writeError(w, http.StatusForbidden, "ERR_NOT_FRIENDS", "only accepted friends can receive room invitations")
+		return
+	}
+	// Require inviter to actually be an active member of the room being invited to (S06)
+	activeRoomID := inst.Matchmaking.ResumableRoomForPlayer(claims.Subject)
 	roomID := strings.TrimSpace(req.RoomID)
 	if roomID == "" {
-		roomID = inst.Matchmaking.ResumableRoomForPlayer(claims.Subject)
+		roomID = activeRoomID
+	}
+	if roomID == "" || roomID != activeRoomID {
+		writeError(w, http.StatusForbidden, "ERR_NOT_ROOM_MEMBER", "you must be inside the room to invite a friend")
+		return
 	}
 	rm, ok := inst.Matchmaking.GetRoom(roomID)
 	if !ok {
@@ -429,7 +477,7 @@ func (inst *Instance) handleFriendRoomInvite(w http.ResponseWriter, r *http.Requ
 		senderName = prof.DisplayName
 	}
 	sum := rm.GetSummary()
-	delivered := inst.Gateway.PushToPlayer(req.FriendUserID, websocket.MsgInvitationRecv, map[string]any{
+	delivered := inst.Gateway.PushToPlayer(targetID, websocket.MsgInvitationRecv, map[string]any{
 		"from_player_id": claims.Subject,
 		"from_name":      senderName,
 		"room_id":        sum.RoomID,
@@ -642,6 +690,29 @@ func (inst *Instance) handleClaimDailyQuest(w http.ResponseWriter, r *http.Reque
 	})
 }
 
+func (inst *Instance) handleClaimSeasonTier(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	var req struct {
+		Tier int `json:"tier"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "ERR_BAD_JSON", err.Error())
+		return
+	}
+	// Unified with canonical Season Pass claim path so both endpoints share one catalog and one claim lock.
+	curr, view, def, statusCode, errCode, errMsg := inst.claimCanonicalSeasonPass(r.Context(), claims.Subject, req.Tier, "free")
+	if errCode != "" {
+		writeError(w, statusCode, errCode, errMsg)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"claimed_season_tier": def,
+		"currencies":          curr,
+		"season_pass":         view,
+		"retention":           inst.Retention.GetStatus(claims.Subject),
+	})
+}
+
 func (inst *Instance) handleUpdateMyProfile(w http.ResponseWriter, r *http.Request) {
 	claims, _ := auth.ClaimsFromContext(r.Context())
 	var req struct {
@@ -670,6 +741,28 @@ func (inst *Instance) handleUpdateMyProfile(w http.ResponseWriter, r *http.Reque
 	inst.Matchmaking.SyncPlayerProfileInRoom(claims.Subject, prof)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"profile": prof,
+	})
+}
+
+func (inst *Instance) handleDeleteMyAccount(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	if roomID := inst.Matchmaking.ResumableRoomForPlayer(claims.Subject); roomID != "" {
+		if rm, ok := inst.Matchmaking.GetRoom(roomID); ok {
+			_ = rm.Leave(r.Context(), claims.Subject, "account_deleted")
+		}
+	}
+	if err := inst.Store.DeleteUserAccount(r.Context(), claims.Subject); err != nil {
+		if errors.Is(err, database.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "ERR_NOT_FOUND", "account not found")
+			return
+		}
+		inst.Logger.Error("delete_account_failed", "user_id", claims.Subject, "error", err)
+		writeError(w, http.StatusInternalServerError, "ERR_DELETE_ACCOUNT", "failed to delete account")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"deleted": true,
+		"user_id": claims.Subject,
 	})
 }
 
@@ -745,7 +838,7 @@ func (inst *Instance) buildSeasonPassView(ctx context.Context, userID string) (m
 		"season_name":  "Galatama Pass: Musim Nusantara 1",
 		"player_xp":    prof.XP,
 		"current_tier": currentTier,
-		"is_vip":       prof.VIPTier > 0,
+		"is_vip":       prof.IsVIPActive(time.Now().UTC()),
 		"tiers":        tiers,
 	}, nil
 }
@@ -760,6 +853,90 @@ func (inst *Instance) handleGetSeasonPassStatus(w http.ResponseWriter, r *http.R
 	writeJSON(w, http.StatusOK, map[string]any{"season_pass": view})
 }
 
+func (inst *Instance) claimCanonicalSeasonPass(ctx context.Context, userID string, tier int, track string) (*database.Currencies, map[string]any, seasonPassTierDef, int, string, string) {
+	track = strings.ToLower(strings.TrimSpace(track))
+	if track == "" {
+		track = "free"
+	}
+	if tier < 1 || tier > 10 || (track != "free" && track != "vip") {
+		return nil, nil, seasonPassTierDef{}, http.StatusBadRequest, "ERR_INVALID_TIER", "tier must be 1..10 and track free|vip"
+	}
+	prof, _, err := inst.Store.GetProfileAndCurrencies(ctx, userID)
+	if err != nil {
+		return nil, nil, seasonPassTierDef{}, http.StatusInternalServerError, "ERR_PROFILE", err.Error()
+	}
+	def := defaultSeasonPassTiers()[tier-1]
+	if prof.XP < def.RequiredXP {
+		return nil, nil, def, http.StatusBadRequest, "ERR_TIER_LOCKED", "season pass tier not yet unlocked"
+	}
+	if track == "vip" && !prof.IsVIPActive(time.Now().UTC()) {
+		return nil, nil, def, http.StatusForbidden, "ERR_VIP_REQUIRED", "active VIP status required for VIP Season Pass track"
+	}
+	// Check existing claims before crediting so already-claimed requests fail fast.
+	existingClaims, err := inst.Store.ListSeasonPassClaims(ctx, userID, currentSeasonPassID)
+	if err != nil {
+		return nil, nil, def, http.StatusInternalServerError, "ERR_SEASON_PASS_CLAIM", err.Error()
+	}
+	for _, c := range existingClaims {
+		if c.Tier == tier && c.Track == track {
+			return nil, nil, def, http.StatusConflict, "ERR_ALREADY_CLAIMED", "season pass tier reward already claimed"
+		}
+	}
+
+	var gDelta, dDelta int64
+	var tDelta int
+	if track == "free" {
+		gDelta, tDelta = def.FreeGold, def.FreeTickets
+	} else {
+		gDelta, dDelta, tDelta = def.VIPGold, def.VIPDiamonds, def.VIPTickets
+	}
+
+	// Apply idempotent currency mutations BEFORE recording the claim row so a transient storage failure
+	// leaves the tier safely retryable without losing rewards, while idempotency keys prevent double credit.
+	var curr *database.Currencies
+	applySP := func(cType database.CurrencyType, delta int64, suffix string) error {
+		if delta <= 0 {
+			return nil
+		}
+		_, c, errM := inst.Store.ApplyCurrencyMutation(ctx, database.CurrencyMutation{
+			UserID:         userID,
+			IdempotencyKey: fmt.Sprintf("sp:%s:%s:%d:%s:%s", currentSeasonPassID, userID, tier, track, suffix),
+			Currency:       cType,
+			Delta:          delta,
+			Reason:         "season_pass_claim",
+			ReferenceType:  "season_pass",
+			ReferenceID:    fmt.Sprintf("%s_t%d_%s", currentSeasonPassID, tier, track),
+		})
+		if errM == nil && c != nil {
+			curr = c
+		}
+		return errM
+	}
+	if err := applySP(database.CurrencyGold, gDelta, "g"); err != nil {
+		return nil, nil, def, http.StatusInternalServerError, "ERR_SEASON_PASS_REWARD", err.Error()
+	}
+	if err := applySP(database.CurrencyDiamond, dDelta, "d"); err != nil {
+		return nil, nil, def, http.StatusInternalServerError, "ERR_SEASON_PASS_REWARD", err.Error()
+	}
+	if err := applySP(database.CurrencyTicket, int64(tDelta), "t"); err != nil {
+		return nil, nil, def, http.StatusInternalServerError, "ERR_SEASON_PASS_REWARD", err.Error()
+	}
+
+	inserted, err := inst.Store.RecordSeasonPassClaim(ctx, userID, currentSeasonPassID, tier, track)
+	if err != nil {
+		return nil, nil, def, http.StatusInternalServerError, "ERR_SEASON_PASS_CLAIM", err.Error()
+	}
+	if !inserted {
+		return nil, nil, def, http.StatusConflict, "ERR_ALREADY_CLAIMED", "season pass tier reward already claimed"
+	}
+
+	if curr == nil {
+		_, curr, _ = inst.Store.GetProfileAndCurrencies(ctx, userID)
+	}
+	view, _ := inst.buildSeasonPassView(ctx, userID)
+	return curr, view, def, http.StatusOK, "", ""
+}
+
 func (inst *Instance) handleClaimSeasonPassReward(w http.ResponseWriter, r *http.Request) {
 	claims, _ := auth.ClaimsFromContext(r.Context())
 	var req struct {
@@ -770,80 +947,11 @@ func (inst *Instance) handleClaimSeasonPassReward(w http.ResponseWriter, r *http
 		writeError(w, http.StatusBadRequest, "ERR_BAD_JSON", err.Error())
 		return
 	}
-	track := strings.ToLower(strings.TrimSpace(req.Track))
-	if track == "" {
-		track = "free"
-	}
-	if req.Tier < 1 || req.Tier > 10 || (track != "free" && track != "vip") {
-		writeError(w, http.StatusBadRequest, "ERR_INVALID_TIER", "tier must be 1..10 and track free|vip")
+	curr, view, _, statusCode, errCode, errMsg := inst.claimCanonicalSeasonPass(r.Context(), claims.Subject, req.Tier, req.Track)
+	if errCode != "" {
+		writeError(w, statusCode, errCode, errMsg)
 		return
 	}
-	prof, _, err := inst.Store.GetProfileAndCurrencies(r.Context(), claims.Subject)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "ERR_PROFILE", err.Error())
-		return
-	}
-	def := defaultSeasonPassTiers()[req.Tier-1]
-	if prof.XP < def.RequiredXP {
-		writeError(w, http.StatusBadRequest, "ERR_TIER_LOCKED", "season pass tier not yet unlocked")
-		return
-	}
-	if track == "vip" && prof.VIPTier <= 0 {
-		writeError(w, http.StatusForbidden, "ERR_VIP_REQUIRED", "VIP status required for VIP Season Pass track")
-		return
-	}
-	inserted, err := inst.Store.RecordSeasonPassClaim(r.Context(), claims.Subject, currentSeasonPassID, req.Tier, track)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "ERR_SEASON_PASS_CLAIM", err.Error())
-		return
-	}
-	if !inserted {
-		writeError(w, http.StatusConflict, "ERR_ALREADY_CLAIMED", "season pass tier reward already claimed")
-		return
-	}
-
-	var gDelta, dDelta int64
-	var tDelta int
-	if track == "free" {
-		gDelta, tDelta = def.FreeGold, def.FreeTickets
-	} else {
-		gDelta, dDelta, tDelta = def.VIPGold, def.VIPDiamonds, def.VIPTickets
-	}
-	var curr *database.Currencies
-	applySP := func(cType database.CurrencyType, delta int64, suffix string) error {
-		if delta <= 0 {
-			return nil
-		}
-		_, c, errM := inst.Store.ApplyCurrencyMutation(r.Context(), database.CurrencyMutation{
-			UserID:         claims.Subject,
-			IdempotencyKey: fmt.Sprintf("sp:%s:%s:%d:%s:%s", currentSeasonPassID, claims.Subject, req.Tier, track, suffix),
-			Currency:       cType,
-			Delta:          delta,
-			Reason:         "season_pass_claim",
-			ReferenceType:  "season_pass",
-			ReferenceID:    fmt.Sprintf("%s_t%d_%s", currentSeasonPassID, req.Tier, track),
-		})
-		if errM == nil && c != nil {
-			curr = c
-		}
-		return errM
-	}
-	if err := applySP(database.CurrencyGold, gDelta, "g"); err != nil {
-		writeError(w, http.StatusInternalServerError, "ERR_SEASON_PASS_REWARD", err.Error())
-		return
-	}
-	if err := applySP(database.CurrencyDiamond, dDelta, "d"); err != nil {
-		writeError(w, http.StatusInternalServerError, "ERR_SEASON_PASS_REWARD", err.Error())
-		return
-	}
-	if err := applySP(database.CurrencyTicket, int64(tDelta), "t"); err != nil {
-		writeError(w, http.StatusInternalServerError, "ERR_SEASON_PASS_REWARD", err.Error())
-		return
-	}
-	if curr == nil {
-		_, curr, _ = inst.Store.GetProfileAndCurrencies(r.Context(), claims.Subject)
-	}
-	view, _ := inst.buildSeasonPassView(r.Context(), claims.Subject)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"currencies":  curr,
 		"season_pass": view,

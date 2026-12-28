@@ -318,11 +318,11 @@ func _build_hud_elements() -> void:
 	# 4-Step Non-Blocking First-Time Angler Coach-Mark Bar
 	_coach_pill = PanelContainer.new()
 	_coach_pill.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.07, 0.16, 0.20, 0.92), 14, Color(0.38, 0.94, 0.72, 0.65), 1))
-	_coach_pill.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	_coach_pill.offset_left = 256
-	_coach_pill.offset_top = 84
-	_coach_pill.offset_right = 684
-	_coach_pill.offset_bottom = 122
+	_coach_pill.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_coach_pill.offset_left = -240
+	_coach_pill.offset_top = 104
+	_coach_pill.offset_right = 240
+	_coach_pill.offset_bottom = 142
 	_coach_pill.visible = false
 	add_child(_coach_pill)
 	var c_row := HBoxContainer.new()
@@ -1410,6 +1410,14 @@ func _refresh_rig_stoper_buttons() -> void:
 		var arrow := "▾" if _tactics_open else "▴"
 		var short_rig := "Glosor" if rt == "glosor" else "Pelampung"
 		var short_dep := "Dasar" if (rt == "glosor" or ds == "bottom") else ("Dangkal" if ds == "shallow" else "Tengah")
+		if LocalizationManager != null:
+			var r_full := LocalizationManager.t("hud_rig_glosor" if rt == "glosor" else "hud_rig_float")
+			var r_parts := r_full.split(":")
+			short_rig = r_parts[r_parts.size() - 1].strip_edges()
+			var d_key := "hud_depth_bottom" if (rt == "glosor" or ds == "bottom") else ("hud_depth_shallow" if ds == "shallow" else "hud_depth_mid")
+			var d_full := LocalizationManager.t(d_key)
+			var d_parts := d_full.split(":")
+			short_dep = d_parts[d_parts.size() - 1].strip_edges()
 		_tactics_toggle_btn.text = "⚙ %s · %s  %s" % [short_rig, short_dep, arrow]
 
 

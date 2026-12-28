@@ -108,11 +108,12 @@ func _run() -> void:
 	if rm._local_player != null and rm._local_player.get("_humanoid") != null:
 		var hum = rm._local_player._humanoid
 		hum.apply_appearance("angler_batik_gold", "peci_jawara", false)
-		if hum.get("_peci_mesh") == null or hum.get("_bucket_mesh") == null or hum.get("_glasses_mesh") == null or hum.get("_eyelid_mesh") == null:
-			printerr("QA_FAIL: missing new 3D cosmetic/eyelid meshes on HumanoidAnglerVisual!")
+		var hair_dict: Dictionary = hum.get("_hair_meshes") if typeof(hum.get("_hair_meshes")) == TYPE_DICTIONARY else {}
+		if hum.get("_body_mesh") == null or hum.get("_female_body_mesh") == null or hair_dict.size() < 4:
+			printerr("QA_FAIL: missing sculpted body/hair meshes on HumanoidAnglerVisual! hairs=%d" % hair_dict.size())
 			quit(1)
 			return
-		print("QA_3D_MESHES_OK: HatPeciMesh + HatBucketMesh + AccessoryGlassesMesh + EyelidBlinkMesh verified!")
+		print("QA_3D_MESHES_OK: Male+Female sculpted bodies + %d sculpted hairstyles verified (hats intentionally removed per user request)!" % hair_dict.size())
 	await _pause(0.35)
 	await _snap(prefix + "02_pond_3d_peci.png")
 

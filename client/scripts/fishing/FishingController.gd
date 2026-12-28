@@ -54,6 +54,27 @@ const FISHDEX_SPECIES := [
 		"habitat": "Arena Monster Bekasi & Jakarta · Tarikan Agresif",
 		"tip": "Siapkan senar PE Braid & kendurkan Drag saat ikan ngamuk lari!",
 	},
+	{
+		"id": "gurame",
+		"name": "Gurame Soang Galatama",
+		"family": "gurame",
+		"habitat": "Kolam Cikole Asri & Subang · Tenang di Zona Tengah",
+		"tip": "Suka umpan wangi Pandan & Pelet Halus dengan stoper tengah.",
+	},
+	{
+		"id": "nila_merah",
+		"name": "Nila Merah Bangkok",
+		"family": "nila",
+		"habitat": "Cikole & Subang · Aktif Siang Zona Pinggir-Tengah",
+		"tip": "Gunakan Jagung Manis + Vanili Wangi pada pelampung halus.",
+	},
+	{
+		"id": "arapaima",
+		"name": "Arapaima Gigas (Event Boss)",
+		"family": "arapaima",
+		"habitat": "Telaga Bogor VIP & Bekasi Monster · Zona Palung Dalam",
+		"tip": "Monster Event Legendaris! Wajib joran Carbon/Titan, senar PE & umpan Daging/Tuna.",
+	},
 ]
 
 var state_machine: Node
@@ -115,11 +136,16 @@ func _ready() -> void:
 func _reset_local_state() -> void:
 	AudioManager.stop_fight_loops()
 	HapticManager.update_fight_haptics(0.0, false, 0.0, 0.0, 0.0, 0.0)
+	if _fight != null and _fight.has_method("reset_fight_state"):
+		_fight.reset_fight_state()
+	elif _fight != null:
+		_fight.is_fighting = false
+		_fight.can_land = false
+		_fight.active_encounter_id = ""
+		_fight.current_reel_rate = 0.0
 	if not _offline_phase.is_empty():
 		if RoomManager._arena_node != null:
 			RoomManager._arena_node.fish_visuals.hide_active_fight_fish()
-		_fight.can_land = false
-		_fight.current_reel_rate = 0.0
 	active_encounter_id = ""
 	hook_baited = false
 	current_bait_condition = 0.0
@@ -274,10 +300,16 @@ func record_fishdex_catch(payload: Dictionary) -> void:
 		return
 	var raw_id: String = String(payload.get("species_id", "lele_master"))
 	var sid: String = raw_id
-	var known_ids := ["lele_master", "ikan_mas", "ikan_mas_babon", "patin_galatama", "bawal_monster"]
+	var known_ids := ["lele_master", "ikan_mas", "ikan_mas_babon", "patin_galatama", "bawal_monster", "gurame", "nila_merah", "arapaima"]
 	if not (sid in known_ids):
 		var lower_nm := String(payload.get("species_name", "")).to_lower()
-		if "patin" in lower_nm or "patin" in sid:
+		if "arapaima" in lower_nm or "arapaima" in sid:
+			sid = "arapaima"
+		elif "gurame" in lower_nm or "gurame" in sid:
+			sid = "gurame"
+		elif "nila" in lower_nm or "nila" in sid:
+			sid = "nila_merah"
+		elif "patin" in lower_nm or "patin" in sid:
 			sid = "patin_galatama"
 		elif "bawal" in lower_nm or "bawal" in sid:
 			sid = "bawal_monster"

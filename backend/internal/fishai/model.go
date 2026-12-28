@@ -136,6 +136,57 @@ var GalatamaSpeciesCatalog = []SpeciesProfile{
 		GoldPerKg:        55.0,
 		BaseXP:           120,
 	},
+	{
+		SpeciesID:        "gurame",
+		DisplayName:      "Gurame Soang Galatama",
+		BaseRarity:       "uncommon",
+		BiteStyle:        "carp_lift",
+		SpawnWeight:      12.0,
+		MinWeightKg:      1.60,
+		MaxWeightKg:      6.40,
+		TrophyThreshold:  4.50,
+		LengthFactorCm:   24.5,
+		LengthExponent:   0.32,
+		BaseStamina:      135.0,
+		BurstStrength:    0.78,
+		BaseEscapeChance: 0.11,
+		GoldPerKg:        38.0,
+		BaseXP:           68,
+	},
+	{
+		SpeciesID:        "nila_merah",
+		DisplayName:      "Nila Merah Bangkok",
+		BaseRarity:       "common",
+		BiteStyle:        "carp_lift",
+		SpawnWeight:      14.0,
+		MinWeightKg:      0.95,
+		MaxWeightKg:      3.60,
+		TrophyThreshold:  2.60,
+		LengthFactorCm:   25.0,
+		LengthExponent:   0.32,
+		BaseStamina:      96.0,
+		BurstStrength:    0.64,
+		BaseEscapeChance: 0.09,
+		GoldPerKg:        30.0,
+		BaseXP:           44,
+	},
+	{
+		SpeciesID:        "arapaima",
+		DisplayName:      "Arapaima Gigas (Event Boss)",
+		BaseRarity:       "legendary",
+		BiteStyle:        "patin_steady",
+		SpawnWeight:      2.5,
+		MinWeightKg:      10.50,
+		MaxWeightKg:      26.80,
+		TrophyThreshold:  15.00,
+		LengthFactorCm:   46.0,
+		LengthExponent:   0.37,
+		BaseStamina:      235.0,
+		BurstStrength:    1.25,
+		BaseEscapeChance: 0.19,
+		GoldPerKg:        82.0,
+		BaseXP:           240,
+	},
 }
 
 type RolledFish struct {
@@ -411,8 +462,32 @@ func RollEncounterForZone(rng *rand.Rand, ctx EncounterRollContext) RolledFish {
 				w *= 3.8
 			case "bawal":
 				w *= 1.4
+			case "arapaima":
+				w *= 0.05
 			default:
 				w *= 0.25
+			}
+		} else if ctx.PondID == "pond_cikole" {
+			switch sp.SpeciesID {
+			case "gurame":
+				w *= 2.4
+			case "nila_merah":
+				w *= 2.1
+			case "arapaima":
+				w *= 0.05
+			}
+		} else if ctx.PondID == "pond_subang" {
+			switch sp.SpeciesID {
+			case "gurame":
+				w *= 1.4
+			case "nila_merah":
+				w *= 1.4
+			case "arapaima":
+				w *= 0.05
+			}
+		} else if ctx.PondID == "pond_bogor_vip" || ctx.PondID == "pond_bekasi" {
+			if sp.SpeciesID == "arapaima" {
+				w *= 2.8
 			}
 		}
 		if mult, ok := ctx.BaitAffinity[sp.SpeciesID]; ok && mult > 0 {

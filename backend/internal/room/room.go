@@ -282,6 +282,7 @@ func NewRoom(cfg Config, logger *slog.Logger, auditor *security.Auditor, onBroad
 func (r *Room) ID() string          { return r.cfg.RoomID }
 func (r *Room) PondID() string      { return r.cfg.PondID }
 func (r *Room) Type() RoomType      { return r.cfg.RoomType }
+func (r *Room) TournamentID() string { return r.tournamentID() }
 func (r *Room) InviteCode() string  { return r.cfg.InviteCode }
 func (r *Room) PasswordHash() string { return r.cfg.PasswordHash }
 
@@ -361,6 +362,7 @@ func (r *Room) Run(ctx context.Context) {
 	peakPlayers := 0
 	joinSpawnCounter := 0
 	remainingSec := 0
+	endingSec := 0
 	tournamentPaidOut := false
 	if r.cfg.RoomType == TypeTournament && r.cfg.Tournament != nil {
 		remainingSec = r.cfg.Tournament.DurationSeconds
@@ -664,8 +666,19 @@ func (r *Room) Run(ctx context.Context) {
 					"results":           results,
 					"categories":        board.CategoriesSnapshot(),
 				}, "")
+				if len(members) == 0 {
+					updateSummary()
+					r.Close()
+					return
+				}
 			}
 			updateSummary()
+		} else if r.cfg.RoomType == TypeTournament && state == StateEnding {
+			endingSec++
+			if len(members) == 0 || endingSec >= 15 {
+				r.Close()
+				return
+			}
 		}
 	}, accObj)
 

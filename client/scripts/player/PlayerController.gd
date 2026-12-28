@@ -30,6 +30,7 @@ var _is_charging_cast: bool = false
 
 var _humanoid: Node3D
 var _fishing_rig: Node3D
+var _body_collider: CollisionShape3D
 var _name_label: Label3D
 var _emote_label: Label3D
 var _breath_time := 0.0
@@ -255,8 +256,12 @@ func on_fish_landed(is_valid_catch: bool = true, species := "lele_master") -> vo
 	if _humanoid != null:
 		_humanoid.show_net_catch(species)
 		if is_valid_catch:
+			if _humanoid.has_method("set_facial_expression"):
+				_humanoid.set_facial_expression("happy", 3.6)
 			_humanoid.play_one_shot("fish_landing", 0.85, "waiting_bite" if (seated_station_id > 0 and rod_equipped) else ("sitting_lapak" if seated_station_id > 0 else "idle_standing"), 0.12)
 		else:
+			if _humanoid.has_method("set_facial_expression"):
+				_humanoid.set_facial_expression("shocked", 2.8)
 			# Foul-hooked invalid catch: inspect & release calmly without celebration!
 			_humanoid.play_one_shot("looking_pond", 0.90, "sitting_lapak" if seated_station_id > 0 else "idle_standing", 0.16)
 
@@ -282,10 +287,14 @@ func on_line_cleared(reason: String = "") -> void:
 		if seated_station_id > 0:
 			match reason:
 				"line_snapped", "rod_snapped", "fish_escaped":
+					if _humanoid.has_method("set_facial_expression"):
+						_humanoid.set_facial_expression("shocked", 2.6)
 					_humanoid.play_one_shot("lost_fish", 1.18, "waiting_bite", 0.06)
 				"line_retrieved":
 					_humanoid.play_one_shot("retrieve_line", 1.24, "waiting_bite")
 				"bite_missed":
+					if _humanoid.has_method("set_facial_expression"):
+						_humanoid.set_facial_expression("shocked", 2.0)
 					_humanoid.play_one_shot("missed_bite", 0.92, "waiting_bite")
 				_:
 					_humanoid.play_blended("waiting_bite" if rod_equipped else "sitting_lapak", 0.20)
@@ -296,14 +305,34 @@ func on_line_cleared(reason: String = "") -> void:
 			_fishing_rig.clear_cast()
 
 
+func apply_local_character_custom(custom: Dictionary) -> void:
+	HumanoidVisualScript.save_local_customization(custom)
+	if _humanoid != null and _humanoid.has_method("apply_character_customization"):
+		_humanoid.apply_character_customization(
+			String(custom.get("gender", "male")),
+			String(custom.get("hairstyle", "short")),
+			String(custom.get("hair_color", "jet_black")),
+			String(custom.get("skin_tone", "sawo_matang")),
+			bool(custom.get("wear_cap", true))
+		)
+
+
 func apply_station_state(station_id: int, pos: Vector3, yaw_rad: float) -> void:
+	var prev_station := seated_station_id
 	seated_station_id = station_id
-	global_position = pos
+	velocity = Vector3.ZERO
+	if _body_collider != null:
+		_body_collider.disabled = (station_id > 0)
+	global_position = pos if station_id > 0 else _clamp_to_walkway(pos)
 	if station_id == 0:
 		_humanoid.set_stance(false)
 		on_line_cleared()
 		if _humanoid != null:
-			_humanoid.play_blended("rod_holding" if rod_equipped else "idle_standing", 0.20)
+			var next_stand := "rod_holding" if rod_equipped else "idle_standing"
+			if prev_station > 0:
+				_humanoid.play_one_shot("stand_up", 0.42, next_stand, 0.14)
+			else:
+				_humanoid.play_blended(next_stand, 0.20)
 	else:
 		# Automatically ready spinning rod in both hands when sitting at a Galatama lapak
 		if not rod_equipped:
@@ -316,7 +345,11 @@ func apply_station_state(station_id: int, pos: Vector3, yaw_rad: float) -> void:
 		if _humanoid != null:
 			_humanoid.rotation.y = yaw_rad
 			_humanoid.set_rod_visible(rod_equipped)
-			_humanoid.play_blended("waiting_bite" if rod_equipped else "sitting_lapak", 0.20)
+			var next_sit := "waiting_bite" if rod_equipped else "sitting_lapak"
+			if prev_station == 0:
+				_humanoid.play_one_shot("sit_down", 0.44, next_sit, 0.14)
+			else:
+				_humanoid.play_blended(next_sit, 0.20)
 	_refresh_nameplate()
 
 
@@ -477,17 +510,29 @@ func _physics_process(delta: float) -> void:
 
 	var net_anim := "idle"
 	if input_dir.length_squared() > 0.001:
-		input_dir = input_dir.normalized()
-		var next_pos := global_position + Vector3(input_dir.x, 0.0, input_dir.y) * WALK_SPEED_MPS * delta
-		global_position = _clamp_to_walkway(next_pos)
-		var target_yaw := atan2(input_dir.x, input_dir.y)
+		var input_mag := clampf(input_dir.length(), 0.25, 1.0)
+		var dir_norm := input_dir.normalized()
+		var sprint_mult := 1.25 if Input.is_key_pressed(KEY_SHIFT) else 1.0
+		var move_speed := WALK_SPEED_MPS * input_mag * sprint_mult
+		# Physics-driven CharacterBody3D sliding so walking anglers cannot clip through lapak stalls,
+		# pond curb, shelter posts, Warung Kopi, Saung Bambu, motorbikes, trees, or bamboo fences.
+		velocity = Vector3(dir_norm.x, 0.0, dir_norm.y) * move_speed
+		move_and_slide()
+		global_position = _clamp_to_walkway(Vector3(global_position.x, 0.0, global_position.z))
+		var target_yaw := atan2(dir_norm.x, dir_norm.y)
 		if _humanoid != null:
 			var yaw_diff := absf(angle_difference(_humanoid.rotation.y, target_yaw))
 			_humanoid.rotation.y = lerp_angle(_humanoid.rotation.y, target_yaw, minf(1.0, delta * 14.0))
-			_humanoid.play_blended("turning" if yaw_diff > 0.85 else "walking", 0.18, 1.15)
+			var norm_spd := clampf(get_real_velocity().length() / (WALK_SPEED_MPS * 1.25), 0.0, 1.0)
+			if _humanoid.has_method("set_locomotion_speed"):
+				_humanoid.set_locomotion_speed(maxf(0.45 * input_mag, norm_spd))
+			_humanoid.play_blended("turning" if yaw_diff > 0.85 else ("walk_brisk" if sprint_mult > 1.05 else "walking"), 0.18, 1.15)
 		net_anim = "walk"
 	else:
+		velocity = Vector3.ZERO
 		if _humanoid != null:
+			if _humanoid.has_method("set_locomotion_speed"):
+				_humanoid.set_locomotion_speed(0.0)
 			_humanoid.play_blended("rod_holding" if rod_equipped else "idle_standing", 0.22)
 		net_anim = "equip_rod" if rod_equipped else "idle"
 
@@ -537,6 +582,20 @@ func _clamp_to_walkway(pos: Vector3) -> Vector3:
 
 
 func _build_humanoid_and_camera() -> void:
+	# Configure 3D capsule physics body for obstacle-aware XZ sliding
+	motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
+	collision_layer = 2
+	collision_mask = 1
+	safe_margin = 0.02
+	_body_collider = CollisionShape3D.new()
+	_body_collider.name = "AnglerBodyCollider"
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.30
+	cap.height = 1.65
+	_body_collider.shape = cap
+	_body_collider.position = Vector3(0.0, 0.85, 0.0)
+	add_child(_body_collider)
+
 	_humanoid = HumanoidVisualScript.new()
 	add_child(_humanoid)
 	_humanoid.apply_appearance("angler_jacket_blue", "cap_galatama", false)

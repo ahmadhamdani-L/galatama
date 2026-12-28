@@ -579,7 +579,8 @@ func _build_drawer_layout() -> void:
 		["all", "Semua Koleksi"],
 		["rod_reel", "Joran & Reel"],
 		["line_cosmetic", "Senar & Jersey"],
-		["ingredients", "Bahan & Umpan Oplosan"],
+		["character", "Karakter"],
+		["ingredients", "Bahan Umpan"],
 	]:
 		var fid: String = String(fpair[0])
 		var fb := Button.new()
@@ -1202,6 +1203,9 @@ func _build_fishdex_view() -> void:
 			"ikan_mas_babon": ["dex_babon_h", "dex_babon_t"],
 			"patin_galatama": ["dex_patin_h", "dex_patin_t"],
 			"bawal_monster": ["dex_bawal_h", "dex_bawal_t"],
+			"gurame": ["dex_gurame_h", "dex_gurame_t"],
+			"nila_merah": ["dex_nila_h", "dex_nila_t"],
+			"arapaima": ["dex_arapaima_h", "dex_arapaima_t"],
 		}
 		var hab_txt := String(sp["habitat"])
 		var tip_txt := String(sp["tip"])
@@ -1290,6 +1294,11 @@ func _rebuild_shop_tab() -> void:
 			Color(0.98, 0.82, 0.28, 0.78) if active_f else Color(0.60, 0.75, 0.88, 0.18),
 			1
 		))
+
+	# 0. Interactive Character Studio (Gender Pria/Wanita, Hairstyles, Hair Color, Skin Tone, Cap Toggle)
+	if _shop_filter == "character":
+		_build_character_custom_panel()
+		return
 
 	# 1. Top Featured Tournament Passes, 2x Ad Free Ticket & Fast Craft Banner Cards
 	if _shop_filter == "all":
@@ -2078,15 +2087,47 @@ func _rebuild_social_tab() -> void:
 	link_card.add_child(lv)
 	var g_in := LineEdit.new()
 	g_in.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	g_in.secret = true
 	g_in.placeholder_text = LocalizationManager.t("soc_google_ph") if LocalizationManager != null else "Token Google Sign-In untuk cadangkan progres akun Guest..."
 	lv.add_child(g_in)
 	var g_btn := Button.new()
 	g_btn.text = LocalizationManager.t("soc_link_google") if LocalizationManager != null else "Tautkan Google"
+	g_btn.custom_minimum_size = Vector2(0, 44)
 	g_btn.pressed.connect(func():
 		if not g_in.text.strip_edges().is_empty():
 			AuthenticationManager.link_guest_to_google(g_in.text.strip_edges())
+			g_in.text = ""
 	)
 	lv.add_child(g_btn)
+
+	# 5. Privacy & Permanent Account Deletion (Google Play Data Safety S07)
+	var del_card := PanelContainer.new()
+	del_card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.16, 0.07, 0.08, 0.90), 15, Color(0.92, 0.34, 0.34, 0.45), 1))
+	_social_box.add_child(del_card)
+	var dv := HBoxContainer.new()
+	dv.add_theme_constant_override("separation", 10)
+	del_card.add_child(dv)
+	var del_lbl := Label.new()
+	del_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	del_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	del_lbl.add_theme_font_size_override("font_size", 12)
+	del_lbl.modulate = Color(0.96, 0.80, 0.80)
+	del_lbl.text = "Privasi & Data Akun: Hapus akun dan seluruh data profil secara permanen." if (LocalizationManager == null or LocalizationManager.current_lang == "id") else "Account Privacy: Permanently delete your account and all stored game data."
+	dv.add_child(del_lbl)
+	var del_btn := Button.new()
+	del_btn.custom_minimum_size = Vector2(168, 48)
+	del_btn.text = "Hapus Akun" if (LocalizationManager == null or LocalizationManager.current_lang == "id") else "Delete Account"
+	del_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.45, 0.12, 0.14, 0.95), 12, Color(0.98, 0.42, 0.42, 0.80), 1))
+	del_btn.set_meta("armed", false)
+	del_btn.pressed.connect(func():
+		if not bool(del_btn.get_meta("armed", false)):
+			del_btn.set_meta("armed", true)
+			del_btn.text = "Konfirmasi Hapus?" if (LocalizationManager == null or LocalizationManager.current_lang == "id") else "Confirm Delete?"
+			return
+		del_btn.disabled = true
+		AuthenticationManager.delete_my_account()
+	)
+	dv.add_child(del_btn)
 
 
 func _rebuild_quests_tab() -> void:
@@ -2408,6 +2449,9 @@ func _rebuild_guide_tab() -> void:
 			["ikan_mas_babon", LocalizationManager.t("guide_mas_t"), LocalizationManager.t("guide_mas_b")],
 			["bawal", LocalizationManager.t("guide_bawal_t"), LocalizationManager.t("guide_bawal_b")],
 			["patin", LocalizationManager.t("guide_patin_t"), LocalizationManager.t("guide_patin_b")],
+			["gurame", LocalizationManager.t("sp_gurame"), LocalizationManager.t("dex_gurame_h") + "\n💡 " + LocalizationManager.t("dex_gurame_t")],
+			["nila_merah", LocalizationManager.t("sp_nila_merah"), LocalizationManager.t("dex_nila_h") + "\n💡 " + LocalizationManager.t("dex_nila_t")],
+			["arapaima", LocalizationManager.t("sp_arapaima"), LocalizationManager.t("dex_arapaima_h") + "\n💡 " + LocalizationManager.t("dex_arapaima_t")],
 			["", LocalizationManager.t("guide_anti_t"), LocalizationManager.t("guide_anti_b")],
 		]
 	else:
@@ -2416,6 +2460,9 @@ func _rebuild_guide_tab() -> void:
 			["ikan_mas_babon", "Ikan Mas & Babon", "Gurih Wangi + Bank Panic Surge"],
 			["bawal", "Bawal Merah", "Kacang Mede + Gigi Tajam (PE / Neklin)"],
 			["patin", "Patin Jambal", "Roti Santan + Counter-Steer"],
+			["gurame", "Gurame Soang Galatama", "Kolam Cikole & Subang · Suka Pandan & Pelet Halus"],
+			["nila_merah", "Nila Merah Bangkok", "Aktif Siang · Suka Jagung Manis & Vanili"],
+			["arapaima", "Arapaima Gigas (Event Boss)", "Monster Event Bogor VIP & Bekasi · Wajib Carbon/Titan & PE!"],
 			["", "⚠ Anti-Zonk & Anti Joran Patah", "Seimbangkan joran & senar, hindari overdosis essen!"],
 		]
 	for item in entries:
@@ -2443,3 +2490,150 @@ func _rebuild_guide_tab() -> void:
 		gb.modulate = Color(0.88, 0.94, 0.98)
 		gb.text = String(item[2])
 		gv.add_child(gb)
+
+
+func _build_character_custom_panel() -> void:
+	var custom: Dictionary = HumanoidAnglerVisual.load_local_customization()
+
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.07, 0.13, 0.18, 0.95), 16, Color(0.98, 0.80, 0.28, 0.52), 2))
+	_shop_box.add_child(card)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 12)
+	card.add_child(v)
+
+	var hdr := Label.new()
+	hdr.add_theme_font_size_override("font_size", 16)
+	hdr.modulate = Color(1.0, 0.88, 0.42)
+	hdr.text = "👤 STUDIO KARAKTER PEMANCING — PRIA / WANITA, RAMBUT & WAJAH"
+	v.add_child(hdr)
+
+	var apply_fn := func(next_cfg: Dictionary):
+		HumanoidAnglerVisual.save_local_customization(next_cfg)
+		if RoomManager != null and RoomManager._local_player != null and RoomManager._local_player.has_method("apply_local_character_custom"):
+			RoomManager._local_player.apply_local_character_custom(next_cfg)
+		if RoomManager != null and RoomManager.has_signal("room_status_message"):
+			RoomManager.room_status_message.emit(LocalizationManager.t("char_saved") if LocalizationManager != null else "Tampilan karakter diperbarui!")
+		_rebuild_shop_tab()
+
+	# 1. Gender selector (Pria / Wanita)
+	var g_lbl := Label.new()
+	g_lbl.add_theme_font_size_override("font_size", 13)
+	g_lbl.modulate = Color(0.86, 0.94, 0.96)
+	g_lbl.text = LocalizationManager.t("char_gender") if LocalizationManager != null else "Model Karakter"
+	v.add_child(g_lbl)
+	var g_row := HBoxContainer.new()
+	g_row.add_theme_constant_override("separation", 8)
+	v.add_child(g_row)
+	for gp in [["male", "♂ " + (LocalizationManager.t("char_male") if LocalizationManager != null else "Pria")], ["female", "♀ " + (LocalizationManager.t("char_female") if LocalizationManager != null else "Wanita")]]:
+		var gid: String = gp[0]
+		var gb := Button.new()
+		gb.text = gp[1]
+		gb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		gb.custom_minimum_size = Vector2(0, 38)
+		if String(custom["gender"]) == gid:
+			Style.primary(gb)
+		gb.pressed.connect(func():
+			AudioManager.play_ui_tap()
+			var nxt := custom.duplicate(true)
+			nxt["gender"] = gid
+			if gid == "female" and String(nxt["hairstyle"]) == "short":
+				nxt["hairstyle"] = "ponytail"
+				nxt["wear_cap"] = false
+			elif gid == "male" and String(nxt["hairstyle"]) in ["ponytail", "bob"]:
+				nxt["hairstyle"] = "short"
+			apply_fn.call(nxt)
+		)
+		g_row.add_child(gb)
+
+	# 2. Hairstyle selector (4 sculpted 3D meshes!)
+	var h_lbl := Label.new()
+	h_lbl.add_theme_font_size_override("font_size", 13)
+	h_lbl.modulate = Color(0.86, 0.94, 0.96)
+	h_lbl.text = LocalizationManager.t("char_hairstyle") if LocalizationManager != null else "Gaya Rambut 3D"
+	v.add_child(h_lbl)
+	var h_row := HBoxContainer.new()
+	h_row.add_theme_constant_override("separation", 8)
+	v.add_child(h_row)
+	for hp in [["short", "Cepak Rapi"], ["side_part", "Belah Samping"], ["ponytail", "Kuncir Kuda"], ["bob", "Bob Sebahu"]]:
+		var hid: String = hp[0]
+		var hb := Button.new()
+		hb.text = hp[1]
+		hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hb.custom_minimum_size = Vector2(0, 36)
+		if String(custom["hairstyle"]) == hid:
+			Style.primary(hb)
+		hb.pressed.connect(func():
+			AudioManager.play_ui_tap()
+			var nxt := custom.duplicate(true)
+			nxt["hairstyle"] = hid
+			if hid in ["ponytail", "bob"]:
+				nxt["wear_cap"] = false
+			apply_fn.call(nxt)
+		)
+		h_row.add_child(hb)
+
+	# 3. Hair Color selector
+	var hc_lbl := Label.new()
+	hc_lbl.add_theme_font_size_override("font_size", 13)
+	hc_lbl.modulate = Color(0.86, 0.94, 0.96)
+	hc_lbl.text = LocalizationManager.t("char_hair_color") if LocalizationManager != null else "Warna Rambut"
+	v.add_child(hc_lbl)
+	var hc_row := HBoxContainer.new()
+	hc_row.add_theme_constant_override("separation", 8)
+	v.add_child(hc_row)
+	for hcp in [["jet_black", "Hitam"], ["dark_brown", "Coklat"], ["chestnut", "Chestnut"], ["burgundy", "Burgundy"], ["ash_silver", "Perak"]]:
+		var cid: String = hcp[0]
+		var cb := Button.new()
+		cb.text = hcp[1]
+		cb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cb.custom_minimum_size = Vector2(0, 34)
+		if String(custom["hair_color"]) == cid:
+			Style.primary(cb)
+		cb.pressed.connect(func():
+			AudioManager.play_ui_tap()
+			var nxt := custom.duplicate(true)
+			nxt["hair_color"] = cid
+			apply_fn.call(nxt)
+		)
+		hc_row.add_child(cb)
+
+	# 4. Skin Tone selector
+	var sk_lbl := Label.new()
+	sk_lbl.add_theme_font_size_override("font_size", 13)
+	sk_lbl.modulate = Color(0.86, 0.94, 0.96)
+	sk_lbl.text = LocalizationManager.t("char_skin_tone") if LocalizationManager != null else "Warna Kulit"
+	v.add_child(sk_lbl)
+	var sk_row := HBoxContainer.new()
+	sk_row.add_theme_constant_override("separation", 8)
+	v.add_child(sk_row)
+	for skp in [["sawo_matang", "Sawo Matang"], ["cerah", "Cerah"], ["kuning_langsat", "Kuning Langsat"], ["eksotis", "Eksotis"]]:
+		var sid: String = skp[0]
+		var sb := Button.new()
+		sb.text = skp[1]
+		sb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sb.custom_minimum_size = Vector2(0, 34)
+		if String(custom["skin_tone"]) == sid:
+			Style.primary(sb)
+		sb.pressed.connect(func():
+			AudioManager.play_ui_tap()
+			var nxt := custom.duplicate(true)
+			nxt["skin_tone"] = sid
+			apply_fn.call(nxt)
+		)
+		sk_row.add_child(sb)
+
+	# 5. Galatama Cap toggle
+	var cap_row := HBoxContainer.new()
+	cap_row.add_theme_constant_override("separation", 10)
+	v.add_child(cap_row)
+	var cap_cb := CheckButton.new()
+	cap_cb.text = LocalizationManager.t("char_wear_cap") if LocalizationManager != null else "Pakai Topi Galatama"
+	cap_cb.button_pressed = bool(custom.get("wear_cap", true))
+	cap_cb.toggled.connect(func(on: bool):
+		AudioManager.play_ui_tap()
+		var nxt := custom.duplicate(true)
+		nxt["wear_cap"] = on
+		apply_fn.call(nxt)
+	)
+	cap_row.add_child(cap_cb)

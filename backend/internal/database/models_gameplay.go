@@ -172,6 +172,7 @@ type PurchaseRecord struct {
 	CurrencyCode      string    `json:"currency_code"`
 	Status            string    `json:"status"`
 	GrantTxID         string    `json:"grant_tx_id,omitempty"`
+	IdempotentReplay  bool      `json:"idempotent_replay,omitempty"`
 	CreatedAt         time.Time `json:"created_at"`
 }
 
@@ -223,10 +224,6 @@ func DefaultEquipmentCatalog() []EquipmentItem {
 		{ID: "skin_hoodie_malam_neon", Category: "cosmetic", Name: "Hoodie Galatama Malam Neon", Rarity: "epic", MinLevel: 2, GoldPrice: 1100, DiamondPrice: 32, DurabilityMax: 100, Stats: map[string]string{"slot": "skin", "skin_id": "hoodie_malam_neon"}},
 		{ID: "skin_kemeja_jawara_sunda", Category: "cosmetic", Name: "Kemeja Pangsi Jawara Sunda", Rarity: "epic", MinLevel: 2, GoldPrice: 950, DiamondPrice: 28, DurabilityMax: 100, Stats: map[string]string{"slot": "skin", "skin_id": "kemeja_jawara_sunda"}},
 		{ID: "hat_cap_galatama", Category: "cosmetic", Name: "Topi Galatama Klasik", Rarity: "common", MinLevel: 1, GoldPrice: 0, DurabilityMax: 100, Stats: map[string]string{"slot": "hat", "hat_id": "cap_galatama"}},
-		{ID: "hat_caping_sunda", Category: "cosmetic", Name: "Caping Bambu Nusantara", Rarity: "rare", MinLevel: 1, GoldPrice: 350, DiamondPrice: 10, DurabilityMax: 100, Stats: map[string]string{"slot": "hat", "hat_id": "caping_sunda"}},
-		{ID: "hat_bucket_empang", Category: "cosmetic", Name: "Topi Bucket Anti-Panas Empang", Rarity: "uncommon", MinLevel: 1, GoldPrice: 320, DiamondPrice: 8, DurabilityMax: 100, Stats: map[string]string{"slot": "hat", "hat_id": "bucket_empang"}},
-		{ID: "hat_kacamata_pro", Category: "cosmetic", Name: "Topi & Kacamata Polarized Pro", Rarity: "rare", MinLevel: 1, GoldPrice: 480, DiamondPrice: 14, DurabilityMax: 100, Stats: map[string]string{"slot": "hat", "hat_id": "kacamata_pro"}},
-		{ID: "hat_peci_jawara", Category: "cosmetic", Name: "Peci Hitam Jawara Betawi", Rarity: "epic", MinLevel: 2, GoldPrice: 550, DiamondPrice: 16, DurabilityMax: 100, Stats: map[string]string{"slot": "hat", "hat_id": "peci_jawara"}},
 		{ID: "cosmetic_starlight_cyan", Category: "cosmetic", Name: "Starlight Pelampung Neon Cyan", Rarity: "rare", MinLevel: 1, GoldPrice: 420, DiamondPrice: 12, DurabilityMax: 100, Stats: map[string]string{"slot": "starlight", "starlight_id": "starlight_cyan"}},
 		{ID: "cosmetic_starlight_gold", Category: "cosmetic", Name: "Starlight Pelampung Emas Juara", Rarity: "epic", MinLevel: 2, GoldPrice: 900, DiamondPrice: 25, DurabilityMax: 100, Stats: map[string]string{"slot": "starlight", "starlight_id": "starlight_gold"}},
 	}
@@ -236,22 +233,22 @@ func DefaultEquipmentCatalog() []EquipmentItem {
 // with realistic species preferences (values > 1.0 attract, values < 1.0 deter wrong species).
 func DefaultBaitIngredients() []BaitIngredient {
 	return []BaitIngredient{
-		{ID: "ing_pelet_halus", Name: "Pelet", IngredientType: "base_pellet", GoldPrice: 50, SpeciesAffinity: map[string]float64{"lele_master": 1.16, "ikan_mas": 1.15, "patin": 1.12, "bawal": 1.12}},
-		{ID: "ing_tepung_pengikat", Name: "Tepung", IngredientType: "binder_flour", GoldPrice: 30, SpeciesAffinity: map[string]float64{"ikan_mas": 1.06, "ikan_mas_babon": 1.08, "lele_master": 1.04, "bawal": 1.06, "patin": 1.06}},
-		{ID: "ing_essen_lele", Name: "Essen Lele", IngredientType: "essence_aroma", GoldPrice: 80, SpeciesAffinity: map[string]float64{"lele_master": 1.42, "bawal": 1.20, "patin": 1.12, "ikan_mas": 0.72, "ikan_mas_babon": 0.76}},
-		{ID: "ing_kroto_kristal", Name: "Kroto", IngredientType: "protein_booster", GoldPrice: 60, SpeciesAffinity: map[string]float64{"ikan_mas_babon": 1.40, "ikan_mas": 1.32, "bawal": 1.08, "lele_master": 0.85}},
-		{ID: "ing_jagung_manis", Name: "Jagung", IngredientType: "grain_sweet", GoldPrice: 40, SpeciesAffinity: map[string]float64{"ikan_mas_babon": 1.28, "ikan_mas": 1.24, "bawal": 1.22, "patin": 1.18, "lele_master": 0.68}},
-		{ID: "ing_vanili_wangi", Name: "Vanili", IngredientType: "sweet_aroma", GoldPrice: 40, SpeciesAffinity: map[string]float64{"ikan_mas_babon": 1.26, "ikan_mas": 1.22, "patin": 1.28, "bawal": 1.16, "lele_master": 0.62}},
+		{ID: "ing_pelet_halus", Name: "Pelet", IngredientType: "base_pellet", GoldPrice: 50, SpeciesAffinity: map[string]float64{"lele_master": 1.16, "ikan_mas": 1.15, "patin": 1.12, "bawal": 1.12, "gurame": 1.24, "nila_merah": 1.22, "arapaima": 1.05}},
+		{ID: "ing_tepung_pengikat", Name: "Tepung", IngredientType: "binder_flour", GoldPrice: 30, SpeciesAffinity: map[string]float64{"ikan_mas": 1.06, "ikan_mas_babon": 1.08, "lele_master": 1.04, "bawal": 1.06, "patin": 1.06, "gurame": 1.08, "nila_merah": 1.08}},
+		{ID: "ing_essen_lele", Name: "Essen Lele", IngredientType: "essence_aroma", GoldPrice: 80, SpeciesAffinity: map[string]float64{"lele_master": 1.42, "bawal": 1.20, "patin": 1.12, "ikan_mas": 0.72, "ikan_mas_babon": 0.76, "arapaima": 1.28, "gurame": 0.74, "nila_merah": 0.78}},
+		{ID: "ing_kroto_kristal", Name: "Kroto", IngredientType: "protein_booster", GoldPrice: 60, SpeciesAffinity: map[string]float64{"ikan_mas_babon": 1.40, "ikan_mas": 1.32, "bawal": 1.08, "lele_master": 0.85, "gurame": 1.26, "nila_merah": 1.30}},
+		{ID: "ing_jagung_manis", Name: "Jagung", IngredientType: "grain_sweet", GoldPrice: 40, SpeciesAffinity: map[string]float64{"ikan_mas_babon": 1.28, "ikan_mas": 1.24, "bawal": 1.22, "patin": 1.18, "lele_master": 0.68, "gurame": 1.30, "nila_merah": 1.38}},
+		{ID: "ing_vanili_wangi", Name: "Vanili", IngredientType: "sweet_aroma", GoldPrice: 40, SpeciesAffinity: map[string]float64{"ikan_mas_babon": 1.26, "ikan_mas": 1.22, "patin": 1.28, "bawal": 1.16, "lele_master": 0.62, "gurame": 1.28, "nila_merah": 1.34}},
 		// Authentic Indonesian Galatama species-specialist ingredients
-		{ID: "ing_cacing_kalung", Name: "Cacing / Hati", IngredientType: "meat_protein", GoldPrice: 70, SpeciesAffinity: map[string]float64{"lele_master": 1.50, "bawal": 1.26, "patin": 1.05, "ikan_mas": 0.56, "ikan_mas_babon": 0.58}},
-		{ID: "ing_tuna_deho", Name: "Tuna Deho", IngredientType: "fish_protein", GoldPrice: 85, SpeciesAffinity: map[string]float64{"ikan_mas_babon": 1.46, "ikan_mas": 1.38, "lele_master": 1.24, "bawal": 1.18, "patin": 1.12}},
-		{ID: "ing_kacang_mede", Name: "Kacang Mede", IngredientType: "nut_aroma", GoldPrice: 65, SpeciesAffinity: map[string]float64{"bawal": 1.48, "patin": 1.22, "ikan_mas": 1.10, "lele_master": 0.66}},
-		{ID: "ing_roti_santan", Name: "Roti Santan", IngredientType: "creamy_base", GoldPrice: 55, SpeciesAffinity: map[string]float64{"patin": 1.50, "ikan_mas": 1.22, "ikan_mas_babon": 1.20, "bawal": 1.14, "lele_master": 0.64}},
+		{ID: "ing_cacing_kalung", Name: "Cacing / Hati", IngredientType: "meat_protein", GoldPrice: 70, SpeciesAffinity: map[string]float64{"lele_master": 1.50, "bawal": 1.26, "patin": 1.05, "ikan_mas": 0.56, "ikan_mas_babon": 0.58, "arapaima": 1.52, "gurame": 0.72, "nila_merah": 0.86}},
+		{ID: "ing_tuna_deho", Name: "Tuna Deho", IngredientType: "fish_protein", GoldPrice: 85, SpeciesAffinity: map[string]float64{"ikan_mas_babon": 1.46, "ikan_mas": 1.38, "lele_master": 1.24, "bawal": 1.18, "patin": 1.12, "arapaima": 1.48, "gurame": 1.16, "nila_merah": 1.12}},
+		{ID: "ing_kacang_mede", Name: "Kacang Mede", IngredientType: "nut_aroma", GoldPrice: 65, SpeciesAffinity: map[string]float64{"bawal": 1.48, "patin": 1.22, "ikan_mas": 1.10, "lele_master": 0.66, "gurame": 1.20, "nila_merah": 1.12}},
+		{ID: "ing_roti_santan", Name: "Roti Santan", IngredientType: "creamy_base", GoldPrice: 55, SpeciesAffinity: map[string]float64{"patin": 1.50, "ikan_mas": 1.22, "ikan_mas_babon": 1.20, "bawal": 1.14, "lele_master": 0.64, "gurame": 1.32, "nila_merah": 1.24}},
 		// Legacy / advanced specialty ingredients preserved for full compatibility
-		{ID: "ing_pelet_super", Name: "Pelet Super Indukan", IngredientType: "base_pellet", GoldPrice: 75, SpeciesAffinity: map[string]float64{"ikan_mas_babon": 1.28, "bawal": 1.18, "lele_master": 1.24, "patin": 1.18}},
-		{ID: "ing_essen_pandan", Name: "Essen Pandan Wangi", IngredientType: "essence_aroma", GoldPrice: 60, SpeciesAffinity: map[string]float64{"ikan_mas_babon": 1.36, "ikan_mas": 1.28, "patin": 1.32, "lele_master": 0.68}},
-		{ID: "ing_essen_tenggiri", Name: "Essen Tenggiri Amis", IngredientType: "essence_aroma", GoldPrice: 65, SpeciesAffinity: map[string]float64{"lele_master": 1.40, "bawal": 1.26, "ikan_mas": 0.74}},
-		{ID: "ing_attractant_raja", Name: "Attractant Raja Empang", IngredientType: "secret_attractant", GoldPrice: 150, SpeciesAffinity: map[string]float64{"ikan_mas_babon": 1.45, "patin": 1.40, "lele_master": 1.38, "bawal": 1.35}},
+		{ID: "ing_pelet_super", Name: "Pelet Super Indukan", IngredientType: "base_pellet", GoldPrice: 75, SpeciesAffinity: map[string]float64{"ikan_mas_babon": 1.28, "bawal": 1.18, "lele_master": 1.24, "patin": 1.18, "gurame": 1.28, "nila_merah": 1.22, "arapaima": 1.24}},
+		{ID: "ing_essen_pandan", Name: "Essen Pandan Wangi", IngredientType: "essence_aroma", GoldPrice: 60, SpeciesAffinity: map[string]float64{"ikan_mas_babon": 1.36, "ikan_mas": 1.28, "patin": 1.32, "lele_master": 0.68, "gurame": 1.48, "nila_merah": 1.36}},
+		{ID: "ing_essen_tenggiri", Name: "Essen Tenggiri Amis", IngredientType: "essence_aroma", GoldPrice: 65, SpeciesAffinity: map[string]float64{"lele_master": 1.40, "bawal": 1.26, "ikan_mas": 0.74, "arapaima": 1.42}},
+		{ID: "ing_attractant_raja", Name: "Attractant Raja Empang", IngredientType: "secret_attractant", GoldPrice: 150, SpeciesAffinity: map[string]float64{"ikan_mas_babon": 1.45, "patin": 1.40, "lele_master": 1.38, "bawal": 1.35, "gurame": 1.40, "nila_merah": 1.36, "arapaima": 1.55}},
 	}
 }
 

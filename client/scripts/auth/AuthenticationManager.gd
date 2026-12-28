@@ -6,6 +6,7 @@ signal auth_succeeded(profile: Dictionary)
 signal auth_failed(error_message: String)
 signal account_linked(profile: Dictionary)
 signal profile_updated(profile: Dictionary)
+signal account_deleted()
 
 var access_token: String = ""
 var refresh_token: String = ""
@@ -36,17 +37,34 @@ func _save_path() -> String:
 	return "user://galatama_auth_%s.cfg" % profile_slot
 
 
-func has_saved_guest_credentials() -> bool:
+func _cfg_pass() -> String:
+	var uid := OS.get_unique_id()
+	if uid.is_empty():
+		uid = "galatama_local_device"
+	return ("galatama_v1_cred_key_" + uid + "_" + profile_slot).sha256_text()
+
+
+func _load_auth_cfg() -> ConfigFile:
 	var cfg := ConfigFile.new()
-	if cfg.load(_save_path()) != OK:
-		return false
+	if cfg.load_encrypted_pass(_save_path(), _cfg_pass()) == OK:
+		return cfg
+	# Transparently read legacy unencrypted config so existing players never lose access; next save encrypts it.
+	if cfg.load(_save_path()) == OK:
+		return cfg
+	return cfg
+
+
+func _save_auth_cfg(cfg: ConfigFile) -> void:
+	cfg.save_encrypted_pass(_save_path(), _cfg_pass())
+
+
+func has_saved_guest_credentials() -> bool:
+	var cfg := _load_auth_cfg()
 	return not String(cfg.get_value("auth", "guest_device_id", "")).is_empty()
 
 
 func get_saved_display_name() -> String:
-	var cfg := ConfigFile.new()
-	if cfg.load(_save_path()) != OK:
-		return ""
+	var cfg := _load_auth_cfg()
 	return String(cfg.get_value("auth", "display_name", ""))
 
 
@@ -54,12 +72,9 @@ func login_as_guest(preferred_name: String = "") -> void:
 	if _http.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
 		return
 
-	var cfg := ConfigFile.new()
-	var dev_id := ""
-	var secret := ""
-	if cfg.load(_save_path()) == OK:
-		dev_id = String(cfg.get_value("auth", "guest_device_id", ""))
-		secret = String(cfg.get_value("auth", "guest_secret", ""))
+	var cfg := _load_auth_cfg()
+	var dev_id := String(cfg.get_value("auth", "guest_device_id", ""))
+	var secret := String(cfg.get_value("auth", "guest_secret", ""))
 
 	_last_guest_name = preferred_name.strip_edges()
 	var body := {
@@ -144,6 +159,22 @@ func refresh_session() -> void:
 	)
 
 
+func delete_my_account() -> void:
+	if access_token.is_empty() or _http.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
+		return
+	_pending_action = "delete_account"
+	var headers := PackedStringArray([
+		"Content-Type: application/json",
+		"Authorization: Bearer " + access_token,
+	])
+	_http.request(
+		NetworkManager.http_base_url + "/api/v1/profile/me",
+		headers,
+		HTTPClient.METHOD_DELETE,
+		""
+	)
+
+
 func clear_saved_credentials() -> void:
 	var dir := DirAccess.open("user://")
 	if dir != null and dir.file_exists(_save_path().trim_prefix("user://")):
@@ -151,19 +182,16 @@ func clear_saved_credentials() -> void:
 
 
 func save_resume_session(resume_tok: String, room_id: String = "") -> void:
-	var cfg := ConfigFile.new()
-	cfg.load(_save_path())
+	var cfg := _load_auth_cfg()
 	cfg.set_value("session", "resume_token", resume_tok)
 	if not room_id.is_empty():
 		cfg.set_value("session", "resumable_room_id", room_id)
 	cfg.set_value("session", "saved_unix_sec", int(Time.get_unix_time_from_system()))
-	cfg.save(_save_path())
+	_save_auth_cfg(cfg)
 
 
 func load_valid_resume_token(max_age_sec: int = 65) -> String:
-	var cfg := ConfigFile.new()
-	if cfg.load(_save_path()) != OK:
-		return ""
+	var cfg := _load_auth_cfg()
 	var tok := String(cfg.get_value("session", "resume_token", ""))
 	if tok.is_empty():
 		return ""
@@ -192,15 +220,26 @@ func _on_http_completed(_result: int, response_code: int, _headers: PackedString
 		auth_failed.emit(msg)
 		return
 
+	if _pending_action == "delete_account":
+		NetworkManager.disconnect_cleanly()
+		clear_saved_credentials()
+		access_token = ""
+		refresh_token = ""
+		player_id = ""
+		display_name = ""
+		user_data = {}
+		profile_data = {}
+		account_deleted.emit()
+		return
+
 	if _pending_action == "update_profile":
 		var p_new: Dictionary = data.get("profile", {})
 		if not p_new.is_empty():
 			profile_data = p_new
 			display_name = String(profile_data.get("display_name", display_name))
-			var cfg_u := ConfigFile.new()
-			cfg_u.load(_save_path())
+			var cfg_u := _load_auth_cfg()
 			cfg_u.set_value("auth", "display_name", display_name)
-			cfg_u.save(_save_path())
+			_save_auth_cfg(cfg_u)
 			profile_updated.emit(profile_data)
 		return
 
@@ -215,8 +254,7 @@ func _on_http_completed(_result: int, response_code: int, _headers: PackedString
 	if not currencies.is_empty():
 		EconomyController.apply_server_balances(currencies)
 
-	var cfg := ConfigFile.new()
-	cfg.load(_save_path())
+	var cfg := _load_auth_cfg()
 	var dev_id := String(data.get("guest_device_id", ""))
 	var g_secret := String(data.get("guest_secret", ""))
 	if not dev_id.is_empty():
@@ -225,7 +263,7 @@ func _on_http_completed(_result: int, response_code: int, _headers: PackedString
 		cfg.set_value("auth", "guest_secret", g_secret)
 	cfg.set_value("auth", "refresh_token", refresh_token)
 	cfg.set_value("auth", "display_name", display_name)
-	cfg.save(_save_path())
+	_save_auth_cfg(cfg)
 
 	if _pending_action == "link_google":
 		account_linked.emit(profile_data)

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 )
@@ -43,6 +44,7 @@ type MemoryStore struct {
 	retentionStates  map[string]*RetentionStateRecord
 	adTicketStates   map[string]*AdTicketStateRecord
 	seasonPassClaims map[string]bool
+	payoutOutbox     map[string]TournamentPayoutOutboxItem
 }
 
 func NewMemoryStore() *MemoryStore {
@@ -84,6 +86,7 @@ func NewMemoryStore() *MemoryStore {
 		retentionStates:  make(map[string]*RetentionStateRecord),
 		adTicketStates:   make(map[string]*AdTicketStateRecord),
 		seasonPassClaims: make(map[string]bool),
+		payoutOutbox:     make(map[string]TournamentPayoutOutboxItem),
 	}
 }
 
@@ -285,6 +288,55 @@ func (m *MemoryStore) UpdateRefreshToken(_ context.Context, userID, refreshHash 
 	return nil
 }
 
+func (m *MemoryStore) DeleteUserAccount(_ context.Context, userID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	u, ok := m.users[userID]
+	if !ok {
+		return ErrNotFound
+	}
+	if u.GuestDeviceID != "" {
+		delete(m.byGuestDev, u.GuestDeviceID)
+	}
+	if u.GoogleSub != "" {
+		delete(m.byGoogleSub, u.GoogleSub)
+	}
+	if u.Email != "" {
+		delete(m.byEmail, u.Email)
+	}
+	delete(m.users, userID)
+	delete(m.profiles, userID)
+	delete(m.currencies, userID)
+	delete(m.ownedEquipment, userID)
+	delete(m.inventory, userID)
+	delete(m.recipes, userID)
+	delete(m.catchesByUser, userID)
+	delete(m.achievements, userID)
+	delete(m.friends, userID)
+	for _, fmap := range m.friends {
+		delete(fmap, userID)
+	}
+	if cid, inClan := m.userClan[userID]; inClan {
+		delete(m.userClan, userID)
+		delete(m.userClanRole, userID)
+		if cl, okC := m.clans[cid]; okC {
+			cl.MemberCount--
+			if cl.MemberCount <= 0 {
+				delete(m.clans, cid)
+			}
+		}
+	}
+	delete(m.retentionStates, userID)
+	delete(m.adTicketStates, userID)
+	prefix := userID + ":"
+	for k := range m.seasonPassClaims {
+		if strings.HasPrefix(k, prefix) {
+			delete(m.seasonPassClaims, k)
+		}
+	}
+	return nil
+}
+
 func (m *MemoryStore) GetProfileAndCurrencies(_ context.Context, userID string) (*PlayerProfile, *Currencies, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -305,7 +357,9 @@ func (m *MemoryStore) ApplyCurrencyMutation(_ context.Context, mut CurrencyMutat
 
 	if existingTx, exists := m.txByIdempKey[mut.IdempotencyKey]; exists {
 		c := m.currencies[mut.UserID]
-		return cloneTx(existingTx), cloneCurrencies(c), nil
+		replay := cloneTx(existingTx)
+		replay.IdempotentReplay = true
+		return replay, cloneCurrencies(c), nil
 	}
 
 	c, ok := m.currencies[mut.UserID]

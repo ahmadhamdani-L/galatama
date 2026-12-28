@@ -11,10 +11,16 @@ config_version=5
 [application]
 
 config/name="Galatama Indonesia Online"
-config/icon="res://assets/icons/shop_skin_jersey.png"
+config/icon="res://assets/branding/galatama_app_icon.png"
 config/description="True Authoritative Realtime Multiplayer Fishing Game (Godot 4 + Go + WebSocket)"
-config/version="0.5.0"
-run/main_scene="res://scenes/main/Main.tscn"
+config/version="1.1.0"
+run/main_scene="res://scenes/main/BootSplash.tscn"
+boot_splash/bg_color=Color(0.027451, 0.0705882, 0.105882, 1)
+boot_splash/image="res://assets/branding/galatama_boot_splash.png"
+boot_splash/fullsize=true
+boot_splash/show_image=true
+boot_splash/stretch_mode=3
+boot_splash/use_filter=true
 config/features=PackedStringArray("4.3", "Mobile")
 
 [autoload]

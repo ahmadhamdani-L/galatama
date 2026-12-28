@@ -1,0 +1,504 @@
+path,bytes,lines if text,git,audit procedure
+.github/workflows/ci.yml,3326,96,tracked,text inventory / static scan
+.gitignore,387,26,tracked,text inventory / static scan
+README.md,10718,97,tracked,text inventory / static scan
+art_source/branding/galatama_app_icon_master.png,1903414,,local,inventory only
+art_source/branding/galatama_boot_splash_master.png,1245669,,local,inventory only
+art_source/branding/galatama_logo_emblem_master.png,54021,,local,inventory only
+art_source/characters/angler_humanoid.blend,4617680,,tracked,inventory only
+art_source/concepts/angler_turnaround_sheet.png,875654,,tracked,inventory only
+art_source/fish/bawal_merah.blend,736536,,tracked,inventory only
+art_source/fish/fish_arapaima.blend,740120,,local,inventory only
+art_source/fish/fish_gurame.blend,732872,,local,inventory only
+art_source/fish/fish_nila.blend,739620,,local,inventory only
+art_source/fish/ikan_mas_galatama.blend,745788,,tracked,inventory only
+art_source/fish/lele_galatama.blend,903120,,tracked,inventory only
+art_source/fish/patin_jambal.blend,777412,,tracked,inventory only
+art_source/tackle/bait_prep_station.blend,1641860,,tracked,inventory only
+art_source/tackle/fishing_rod_spinning.blend,962856,,tracked,inventory only
+art_source/tackle/lapak_station.blend,840440,,tracked,inventory only
+art_source/textures/angler_face_albedo.png,933807,,tracked,inventory only
+art_source/textures/angler_jersey_front_back_atlas.png,1440814,,tracked,inventory only
+art_source/textures/fish_4species_side_albedo.png,1049814,,tracked,inventory only
+art_source/textures/pbr_sheet1_lapak_tackle.png,2027151,,tracked,inventory only
+art_source/textures/pbr_sheet2_angler_metal.png,1903480,,tracked,inventory only
+art_source/textures/pbr_sheet3_venue_nature.png,2051504,,tracked,inventory only
+backend/Dockerfile,827,25,tracked,text inventory / static scan
+backend/cmd/loadtest/main.go,21516,693,tracked,text inventory / static scan
+backend/cmd/server/main.go,5237,175,tracked,text inventory / static scan
+backend/cmd/showcase5p/main.go,12249,428,tracked,text inventory / static scan
+backend/go.mod,548,20,tracked,text inventory / static scan
+backend/go.sum,3558,41,tracked,text inventory / static scan
+backend/internal/auth/auth_test.go,3543,101,tracked,text inventory / static scan
+backend/internal/auth/service.go,13584,481,tracked,text inventory / static scan
+backend/internal/chat/chat.go,2249,86,tracked,text inventory / static scan
+backend/internal/chat/chat_test.go,1508,42,tracked,text inventory / static scan
+backend/internal/clan/clan.go,1714,66,tracked,text inventory / static scan
+backend/internal/clan/clan_test.go,1111,36,tracked,text inventory / static scan
+backend/internal/database/memory_gameplay.go,25974,945,tracked,text inventory / static scan
+backend/internal/database/memory_store.go,11830,415,tracked,text inventory / static scan
+backend/internal/database/models.go,11570,257,tracked,text inventory / static scan
+backend/internal/database/models_gameplay.go,21564,268,tracked,text inventory / static scan
+backend/internal/database/postgres_gameplay.go,38874,1049,tracked,text inventory / static scan
+backend/internal/database/postgres_store.go,16763,440,tracked,text inventory / static scan
+backend/internal/economy/retention.go,16492,541,tracked,text inventory / static scan
+backend/internal/economy/service.go,2320,84,tracked,text inventory / static scan
+backend/internal/economy/service_test.go,2834,72,tracked,text inventory / static scan
+backend/internal/fishai/model.go,24416,821,tracked,text inventory / static scan
+backend/internal/fishai/model_test.go,2805,85,tracked,text inventory / static scan
+backend/internal/fishing/casting_test.go,4701,133,tracked,text inventory / static scan
+backend/internal/fishing/ecosystem_tarik_ulur_test.go,9445,251,tracked,text inventory / static scan
+backend/internal/fishing/encounter.go,44283,1178,tracked,text inventory / static scan
+backend/internal/fishing/realism_bait_and_rod_snap_test.go,11226,310,tracked,text inventory / static scan
+backend/internal/friends/friends.go,2804,111,tracked,text inventory / static scan
+backend/internal/friends/friends_test.go,1152,39,tracked,text inventory / static scan
+backend/internal/inventory/inventory.go,21230,647,tracked,text inventory / static scan
+backend/internal/inventory/inventory_test.go,3006,80,tracked,text inventory / static scan
+backend/internal/leaderboard/galatama_categories_test.go,2434,53,tracked,text inventory / static scan
+backend/internal/leaderboard/leaderboard.go,8919,292,tracked,text inventory / static scan
+backend/internal/leaderboard/leaderboard_test.go,1013,30,tracked,text inventory / static scan
+backend/internal/matchmaking/manager.go,18705,675,tracked,text inventory / static scan
+backend/internal/player/player.go,8521,219,tracked,text inventory / static scan
+backend/internal/redis/coordinator.go,6807,217,tracked,text inventory / static scan
+backend/internal/room/actions.go,21105,686,tracked,text inventory / static scan
+backend/internal/room/fishing_actions.go,44839,1354,tracked,text inventory / static scan
+backend/internal/room/room.go,24743,848,tracked,text inventory / static scan
+backend/internal/rules/rules.go,19525,507,tracked,text inventory / static scan
+backend/internal/rules/rules_test.go,2630,63,tracked,text inventory / static scan
+backend/internal/security/security.go,7005,289,tracked,text inventory / static scan
+backend/internal/security/security_test.go,2056,67,tracked,text inventory / static scan
+backend/internal/server/cold_start_matchmaking_test.go,4771,130,tracked,text inventory / static scan
+backend/internal/server/full_gameplay_phases_test.go,19928,481,tracked,text inventory / static scan
+backend/internal/server/galatama_acceptance_test.go,16539,344,tracked,text inventory / static scan
+backend/internal/server/handlers_gameplay.go,32488,916,tracked,text inventory / static scan
+backend/internal/server/http.go,21326,571,tracked,text inventory / static scan
+backend/internal/server/multiplayer_integration_test.go,13138,390,tracked,text inventory / static scan
+backend/internal/server/persistence_profile_global_test.go,10500,286,tracked,text inventory / static scan
+backend/internal/server/retention_and_ads_test.go,7002,190,tracked,text inventory / static scan
+backend/internal/server/schedule_chum_cosmetics_test.go,5891,170,tracked,text inventory / static scan
+backend/internal/server/security_observability_test.go,10875,313,tracked,text inventory / static scan
+backend/internal/shop/catalog.go,6453,246,tracked,text inventory / static scan
+backend/internal/shop/monetization.go,20530,655,tracked,text inventory / static scan
+backend/internal/shop/monetization_test.go,5307,138,tracked,text inventory / static scan
+backend/internal/tournament/schedule.go,4894,178,tracked,text inventory / static scan
+backend/internal/tournament/session.go,4259,161,tracked,text inventory / static scan
+backend/internal/tournament/session_test.go,3581,84,tracked,text inventory / static scan
+backend/internal/websocket/gateway.go,22599,820,tracked,text inventory / static scan
+backend/internal/websocket/protocol.go,6585,216,tracked,text inventory / static scan
+backend/internal/websocket/protocol_test.go,1173,42,tracked,text inventory / static scan
+backend/migrations/000001_initial_schema.down.sql,892,24,tracked,text inventory / static scan
+backend/migrations/000001_initial_schema.up.sql,19510,345,tracked,text inventory / static scan
+backend/migrations/000002_gameplay_seed_and_moderation.down.sql,128,6,tracked,text inventory / static scan
+backend/migrations/000002_gameplay_seed_and_moderation.up.sql,6462,81,tracked,text inventory / static scan
+backend/migrations/000003_bait_profile_persistence.down.sql,404,15,tracked,text inventory / static scan
+backend/migrations/000003_bait_profile_persistence.up.sql,1054,20,tracked,text inventory / static scan
+backend/migrations/000004_authentic_bait_catalog.down.sql,137,6,tracked,text inventory / static scan
+backend/migrations/000004_authentic_bait_catalog.up.sql,1922,18,tracked,text inventory / static scan
+backend/migrations/000005_expanded_gear_and_leader.down.sql,331,14,tracked,text inventory / static scan
+backend/migrations/000005_expanded_gear_and_leader.up.sql,2417,25,tracked,text inventory / static scan
+backend/migrations/000006_cosmetics_and_chum.down.sql,357,17,tracked,text inventory / static scan
+backend/migrations/000006_cosmetics_and_chum.up.sql,2140,28,tracked,text inventory / static scan
+backend/migrations/000007_retention_ads_and_global_rank.down.sql,164,7,tracked,text inventory / static scan
+backend/migrations/000007_retention_ads_and_global_rank.up.sql,1584,32,tracked,text inventory / static scan
+backend/migrations/000008_season_pass_and_clan_war.down.sql,106,4,tracked,text inventory / static scan
+backend/migrations/000008_season_pass_and_clan_war.up.sql,871,20,tracked,text inventory / static scan
+build/Galatama-arena.apk,47968518,,local,manifest badging
+build/Galatama-arena.apk.idsig,382432,,local,inventory only
+build/Galatama-character.apk,45514462,,local,manifest badging
+build/Galatama-character.apk.idsig,361952,,local,inventory only
+build/Galatama-lapak.apk,45584300,,local,manifest badging
+build/Galatama-lapak.apk.idsig,361952,,local,inventory only
+build/Galatama-motion.apk,45432542,,local,manifest badging
+build/Galatama-motion.apk.idsig,361952,,local,inventory only
+build/Galatama-pond.apk,45584300,,local,manifest badging
+build/Galatama-pond.apk.idsig,361952,,local,inventory only
+build/Galatama-reel.apk,45588561,,local,manifest badging
+build/Galatama-reel.apk.idsig,361952,,local,inventory only
+build/Galatama-visualqa.apk,45371102,,local,manifest badging
+client/android_export_preset.example.cfg,682,26,tracked,text inventory / static scan
+client/assets/audio/ambience_empang_loop.wav,258030,,tracked,asset metadata
+client/assets/audio/ambience_empang_loop.wav.import,531,24,tracked,text inventory / static scan
+client/assets/audio/ambience_night_empang_loop.wav,258030,,tracked,asset metadata
+client/assets/audio/ambience_night_empang_loop.wav.import,549,24,tracked,text inventory / static scan
+client/assets/audio/ambience_rain_empang_loop.wav,256706,,tracked,asset metadata
+client/assets/audio/ambience_rain_empang_loop.wav.import,546,24,tracked,text inventory / static scan
+client/assets/audio/bait_knead_mix.wav,25622,,tracked,asset metadata
+client/assets/audio/bait_knead_mix.wav.import,513,24,tracked,text inventory / static scan
+client/assets/audio/bite_alarm_strike.wav,20330,,tracked,asset metadata
+client/assets/audio/bite_alarm_strike.wav.import,522,24,tracked,text inventory / static scan
+client/assets/audio/bobber_nibble.wav,13274,,tracked,asset metadata
+client/assets/audio/bobber_nibble.wav.import,510,24,tracked,text inventory / static scan
+client/assets/audio/bobber_splash.wav,24740,,tracked,asset metadata
+client/assets/audio/bobber_splash.wav.import,510,24,tracked,text inventory / static scan
+client/assets/audio/camera_shutter.wav,10628,,tracked,asset metadata
+client/assets/audio/camera_shutter.wav.import,513,24,tracked,text inventory / static scan
+client/assets/audio/cast_whoosh.wav,21212,,tracked,asset metadata
+client/assets/audio/cast_whoosh.wav.import,504,24,tracked,text inventory / static scan
+client/assets/audio/chum_splash.wav,30032,,tracked,asset metadata
+client/assets/audio/chum_splash.wav.import,504,24,tracked,text inventory / static scan
+client/assets/audio/fight_bgm_babon.wav,330794,,tracked,asset metadata
+client/assets/audio/fight_bgm_babon.wav.import,516,24,tracked,text inventory / static scan
+client/assets/audio/fish_thrash_splash.wav,30032,,tracked,asset metadata
+client/assets/audio/fish_thrash_splash.wav.import,524,24,tracked,text inventory / static scan
+client/assets/audio/glosor_bell.wav,23858,,tracked,asset metadata
+client/assets/audio/glosor_bell.wav.import,503,24,tracked,text inventory / static scan
+client/assets/audio/hook_set_whip.wav,16802,,tracked,asset metadata
+client/assets/audio/hook_set_whip.wav.import,509,24,tracked,text inventory / static scan
+client/assets/audio/lapak_draw_drum.wav,29150,,tracked,asset metadata
+client/assets/audio/lapak_draw_drum.wav.import,516,24,tracked,text inventory / static scan
+client/assets/audio/line_tension_whine_loop.wav,49436,,tracked,asset metadata
+client/assets/audio/line_tension_whine_loop.wav.import,540,24,tracked,text inventory / static scan
+client/assets/audio/lobby_bgm_nusantara.wav,520424,,tracked,asset metadata
+client/assets/audio/lobby_bgm_nusantara.wav.import,528,24,tracked,text inventory / static scan
+client/assets/audio/net_scoop_land.wav,31796,,tracked,asset metadata
+client/assets/audio/net_scoop_land.wav.import,513,24,tracked,text inventory / static scan
+client/assets/audio/reel_crank_loop.wav,44144,,tracked,asset metadata
+client/assets/audio/reel_crank_loop.wav.import,516,24,tracked,text inventory / static scan
+client/assets/audio/reel_drag_clicker_loop.wav,44144,,tracked,asset metadata
+client/assets/audio/reel_drag_clicker_loop.wav.import,536,24,tracked,text inventory / static scan
+client/assets/audio/rod_pump_flex.wav,19448,,tracked,asset metadata
+client/assets/audio/rod_pump_flex.wav.import,510,24,tracked,text inventory / static scan
+client/assets/audio/rod_snap_crack.wav,27386,,tracked,asset metadata
+client/assets/audio/rod_snap_crack.wav.import,513,24,tracked,text inventory / static scan
+client/assets/audio/toa_panitia_chime.wav,56492,,tracked,asset metadata
+client/assets/audio/toa_panitia_chime.wav.import,522,24,tracked,text inventory / static scan
+client/assets/audio/ui_tap.wav,3350,,tracked,asset metadata
+client/assets/audio/ui_tap.wav.import,489,24,tracked,text inventory / static scan
+client/assets/audio/weigh_foul_buzzer.wav,27386,,tracked,asset metadata
+client/assets/audio/weigh_foul_buzzer.wav.import,522,24,tracked,text inventory / static scan
+client/assets/audio/weigh_valid_fanfare.wav,50758,,tracked,asset metadata
+client/assets/audio/weigh_valid_fanfare.wav.import,527,24,tracked,text inventory / static scan
+client/assets/branding/galatama_app_icon.png,563649,,local,asset metadata
+client/assets/branding/galatama_app_icon.png.import,971,40,local,text inventory / static scan
+client/assets/branding/galatama_boot_splash.png,1245669,,local,asset metadata
+client/assets/branding/galatama_boot_splash.png.import,980,40,local,text inventory / static scan
+client/assets/branding/galatama_logo_emblem.png,54021,,local,asset metadata
+client/assets/branding/galatama_logo_emblem.png.import,980,40,local,text inventory / static scan
+client/assets/icons/fish_arapaima.png,19262,,local,asset metadata
+client/assets/icons/fish_arapaima.png.import,956,40,local,text inventory / static scan
+client/assets/icons/fish_bawal.png,96756,,tracked,asset metadata
+client/assets/icons/fish_bawal.png.import,946,40,tracked,text inventory / static scan
+client/assets/icons/fish_gurame.png,37552,,local,asset metadata
+client/assets/icons/fish_gurame.png.import,950,40,local,text inventory / static scan
+client/assets/icons/fish_ikan_mas.png,95245,,tracked,asset metadata
+client/assets/icons/fish_ikan_mas.png.import,956,40,tracked,text inventory / static scan
+client/assets/icons/fish_lele.png,83490,,tracked,asset metadata
+client/assets/icons/fish_lele.png.import,944,40,tracked,text inventory / static scan
+client/assets/icons/fish_nila.png,34338,,local,asset metadata
+client/assets/icons/fish_nila.png.import,944,40,local,text inventory / static scan
+client/assets/icons/fish_patin.png,81458,,tracked,asset metadata
+client/assets/icons/fish_patin.png.import,946,40,tracked,text inventory / static scan
+client/assets/icons/shop_hat_bucket.png,56338,,tracked,asset metadata
+client/assets/icons/shop_hat_bucket.png.import,962,40,tracked,text inventory / static scan
+client/assets/icons/shop_hat_peci.png,51722,,tracked,asset metadata
+client/assets/icons/shop_hat_peci.png.import,956,40,tracked,text inventory / static scan
+client/assets/icons/shop_hook_bobber.png,52439,,tracked,asset metadata
+client/assets/icons/shop_hook_bobber.png.import,965,40,tracked,text inventory / static scan
+client/assets/icons/shop_line.png,69552,,tracked,asset metadata
+client/assets/icons/shop_line.png.import,944,40,tracked,text inventory / static scan
+client/assets/icons/shop_reel.png,66922,,tracked,asset metadata
+client/assets/icons/shop_reel.png.import,943,40,tracked,text inventory / static scan
+client/assets/icons/shop_rod_bamboo.png,48963,,tracked,asset metadata
+client/assets/icons/shop_rod_bamboo.png.import,962,40,tracked,text inventory / static scan
+client/assets/icons/shop_rod_carbon.png,49320,,tracked,asset metadata
+client/assets/icons/shop_rod_carbon.png.import,962,40,tracked,text inventory / static scan
+client/assets/icons/shop_skin_jersey.png,57491,,tracked,asset metadata
+client/assets/icons/shop_skin_jersey.png.import,965,40,tracked,text inventory / static scan
+client/assets/icons/shop_vip_ticket.png,59128,,tracked,asset metadata
+client/assets/icons/shop_vip_ticket.png.import,962,40,tracked,text inventory / static scan
+client/assets/jawa.png,408666,,tracked,asset metadata
+client/assets/jawa.png.import,923,40,tracked,text inventory / static scan
+client/assets/jersey_folds.png,143019,,tracked,asset metadata
+client/assets/jersey_folds.png.import,946,40,tracked,text inventory / static scan
+client/assets/lele.png,489333,,tracked,asset metadata
+client/assets/lele.png.import,923,40,tracked,text inventory / static scan
+client/assets/locales/en.json,30070,553,tracked,text inventory / static scan
+client/assets/locales/id.json,31375,553,tracked,text inventory / static scan
+client/assets/locales/pt.json,30616,553,tracked,text inventory / static scan
+client/assets/locales/th.json,52295,553,tracked,text inventory / static scan
+client/assets/locales/vi.json,33462,553,tracked,text inventory / static scan
+client/assets/models/aerator_kincir.glb,27000,,tracked,asset metadata
+client/assets/models/aerator_kincir.glb.import,1062,42,tracked,text inventory / static scan
+client/assets/models/angler_humanoid.glb,2179840,,tracked,asset metadata
+client/assets/models/angler_humanoid.glb.import,1064,42,tracked,text inventory / static scan
+client/assets/models/bait_prep_station.glb,476728,,tracked,asset metadata
+client/assets/models/bait_prep_station.glb.import,1071,42,tracked,text inventory / static scan
+client/assets/models/bawal_merah.glb,87148,,tracked,asset metadata
+client/assets/models/bawal_merah.glb.import,1051,42,tracked,text inventory / static scan
+client/assets/models/bendera_merah_putih.glb,11928,,tracked,asset metadata
+client/assets/models/bendera_merah_putih.glb.import,1077,42,tracked,text inventory / static scan
+client/assets/models/bobber_galatama.glb,21872,,tracked,asset metadata
+client/assets/models/bobber_galatama.glb.import,1064,42,tracked,text inventory / static scan
+client/assets/models/fish_arapaima.glb,84732,,local,asset metadata
+client/assets/models/fish_arapaima.glb.import,1059,42,local,text inventory / static scan
+client/assets/models/fish_gurame.glb,82416,,local,asset metadata
+client/assets/models/fish_gurame.glb.import,1053,42,local,text inventory / static scan
+client/assets/models/fish_nila.glb,84432,,local,asset metadata
+client/assets/models/fish_nila.glb.import,1046,42,local,text inventory / static scan
+client/assets/models/fishing_rod_spinning.glb,301716,,tracked,asset metadata
+client/assets/models/fishing_rod_spinning.glb.import,1080,42,tracked,text inventory / static scan
+client/assets/models/galatama_banner.glb,8492,,tracked,asset metadata
+client/assets/models/galatama_banner.glb.import,1064,42,tracked,text inventory / static scan
+client/assets/models/ikan_mas_galatama.glb,91124,,tracked,asset metadata
+client/assets/models/ikan_mas_galatama.glb.import,1070,42,tracked,text inventory / static scan
+client/assets/models/landing_net_hand.glb,25012,,tracked,asset metadata
+client/assets/models/landing_net_hand.glb.import,1068,42,tracked,text inventory / static scan
+client/assets/models/lapak_station.glb,194368,,tracked,asset metadata
+client/assets/models/lapak_station.glb.import,1058,42,tracked,text inventory / static scan
+client/assets/models/lele_galatama.glb,141684,,tracked,asset metadata
+client/assets/models/lele_galatama.glb.import,1059,42,tracked,text inventory / static scan
+client/assets/models/motor_matic_parkir.glb,55520,,tracked,asset metadata
+client/assets/models/motor_matic_parkir.glb.import,1074,42,tracked,text inventory / static scan
+client/assets/models/patin_jambal.glb,100800,,tracked,asset metadata
+client/assets/models/patin_jambal.glb.import,1055,42,tracked,text inventory / static scan
+client/assets/models/saung_bambu.glb,14272,,tracked,asset metadata
+client/assets/models/saung_bambu.glb.import,1052,42,tracked,text inventory / static scan
+client/assets/models/toren_air.glb,20756,,tracked,asset metadata
+client/assets/models/toren_air.glb.import,1047,42,tracked,text inventory / static scan
+client/assets/models/tropical_banana_cluster.glb,15740,,tracked,asset metadata
+client/assets/models/tropical_banana_cluster.glb.import,1089,42,tracked,text inventory / static scan
+client/assets/models/tropical_coconut_palm.glb,37156,,tracked,asset metadata
+client/assets/models/tropical_coconut_palm.glb.import,1082,42,tracked,text inventory / static scan
+client/assets/models/tropical_shade_tree.glb,37252,,tracked,asset metadata
+client/assets/models/tropical_shade_tree.glb.import,1077,42,tracked,text inventory / static scan
+client/assets/models/umbrella_lapak.glb,11580,,tracked,asset metadata
+client/assets/models/umbrella_lapak.glb.import,1062,42,tracked,text inventory / static scan
+client/assets/models/warung_kopi.glb,47404,,tracked,asset metadata
+client/assets/models/warung_kopi.glb.import,1053,42,tracked,text inventory / static scan
+client/assets/racikan.png,368619,,tracked,asset metadata
+client/assets/racikan.png.import,932,40,tracked,text inventory / static scan
+client/assets/tackle.png,313531,,tracked,asset metadata
+client/assets/tackle.png.import,928,40,tracked,text inventory / static scan
+client/assets/textures/angler_face_albedo.png,284778,,tracked,asset metadata
+client/assets/textures/angler_face_albedo.png.import,974,40,tracked,text inventory / static scan
+client/assets/textures/angler_jersey_atlas.png,784872,,tracked,asset metadata
+client/assets/textures/angler_jersey_atlas.png.import,977,40,tracked,text inventory / static scan
+client/assets/textures/faces/face_female_focus.png,316307,,local,asset metadata
+client/assets/textures/faces/face_female_focus.png.import,976,40,local,text inventory / static scan
+client/assets/textures/faces/face_female_happy.png,313708,,local,asset metadata
+client/assets/textures/faces/face_female_happy.png.import,977,40,local,text inventory / static scan
+client/assets/textures/faces/face_female_neutral.png,308567,,local,asset metadata
+client/assets/textures/faces/face_female_neutral.png.import,983,40,local,text inventory / static scan
+client/assets/textures/faces/face_female_shocked.png,316290,,local,asset metadata
+client/assets/textures/faces/face_female_shocked.png.import,983,40,local,text inventory / static scan
+client/assets/textures/faces/face_male_focus.png,311091,,local,asset metadata
+client/assets/textures/faces/face_male_focus.png.import,970,40,local,text inventory / static scan
+client/assets/textures/faces/face_male_happy.png,308805,,local,asset metadata
+client/assets/textures/faces/face_male_happy.png.import,970,40,local,text inventory / static scan
+client/assets/textures/faces/face_male_neutral.png,301581,,local,asset metadata
+client/assets/textures/faces/face_male_neutral.png.import,977,40,local,text inventory / static scan
+client/assets/textures/faces/face_male_shocked.png,311098,,local,asset metadata
+client/assets/textures/faces/face_male_shocked.png.import,976,40,local,text inventory / static scan
+client/assets/textures/fish_arapaima_albedo.png,204185,,local,asset metadata
+client/assets/textures/fish_arapaima_albedo.png.import,980,40,local,text inventory / static scan
+client/assets/textures/fish_bawal_albedo.png,531631,,tracked,asset metadata
+client/assets/textures/fish_bawal_albedo.png.import,971,40,tracked,text inventory / static scan
+client/assets/textures/fish_carp_albedo.png,486232,,tracked,asset metadata
+client/assets/textures/fish_carp_albedo.png.import,967,40,tracked,text inventory / static scan
+client/assets/textures/fish_gurame_albedo.png,188202,,local,asset metadata
+client/assets/textures/fish_gurame_albedo.png.import,974,40,local,text inventory / static scan
+client/assets/textures/fish_lele_albedo.png,451492,,tracked,asset metadata
+client/assets/textures/fish_lele_albedo.png.import,968,40,tracked,text inventory / static scan
+client/assets/textures/fish_nila_albedo.png,208069,,local,asset metadata
+client/assets/textures/fish_nila_albedo.png.import,968,40,local,text inventory / static scan
+client/assets/textures/fish_patin_albedo.png,359051,,tracked,asset metadata
+client/assets/textures/fish_patin_albedo.png.import,971,40,tracked,text inventory / static scan
+client/assets/textures/pbr/bamboo_woven.png,583654,,tracked,asset metadata
+client/assets/textures/pbr/bamboo_woven.png.import,960,40,tracked,text inventory / static scan
+client/assets/textures/pbr/bamboo_woven_nrm.png,500642,,tracked,asset metadata
+client/assets/textures/pbr/bamboo_woven_nrm.png.import,972,40,tracked,text inventory / static scan
+client/assets/textures/pbr/brushed_metal.png,319400,,tracked,asset metadata
+client/assets/textures/pbr/brushed_metal.png.import,963,40,tracked,text inventory / static scan
+client/assets/textures/pbr/brushed_metal_nrm.png,194508,,tracked,asset metadata
+client/assets/textures/pbr/brushed_metal_nrm.png.import,975,40,tracked,text inventory / static scan
+client/assets/textures/pbr/carbon_weave.png,339534,,tracked,asset metadata
+client/assets/textures/pbr/carbon_weave.png.import,960,40,tracked,text inventory / static scan
+client/assets/textures/pbr/carbon_weave_nrm.png,348315,,tracked,asset metadata
+client/assets/textures/pbr/carbon_weave_nrm.png.import,972,40,tracked,text inventory / static scan
+client/assets/textures/pbr/cargo_ripstop.png,456553,,tracked,asset metadata
+client/assets/textures/pbr/cargo_ripstop.png.import,963,40,tracked,text inventory / static scan
+client/assets/textures/pbr/cargo_ripstop_nrm.png,311715,,tracked,asset metadata
+client/assets/textures/pbr/cargo_ripstop_nrm.png.import,975,40,tracked,text inventory / static scan
+client/assets/textures/pbr/concrete_weathered.png,511390,,tracked,asset metadata
+client/assets/textures/pbr/concrete_weathered.png.import,978,40,tracked,text inventory / static scan
+client/assets/textures/pbr/concrete_weathered_nrm.png,391952,,tracked,asset metadata
+client/assets/textures/pbr/concrete_weathered_nrm.png.import,990,40,tracked,text inventory / static scan
+client/assets/textures/pbr/corrugated_roof.png,334384,,tracked,asset metadata
+client/assets/textures/pbr/corrugated_roof.png.import,969,40,tracked,text inventory / static scan
+client/assets/textures/pbr/corrugated_roof_nrm.png,291320,,tracked,asset metadata
+client/assets/textures/pbr/corrugated_roof_nrm.png.import,980,40,tracked,text inventory / static scan
+client/assets/textures/pbr/mossy_curb.png,507516,,tracked,asset metadata
+client/assets/textures/pbr/mossy_curb.png.import,954,40,tracked,text inventory / static scan
+client/assets/textures/pbr/mossy_curb_nrm.png,413614,,tracked,asset metadata
+client/assets/textures/pbr/mossy_curb_nrm.png.import,966,40,tracked,text inventory / static scan
+client/assets/textures/pbr/sneaker_mesh.png,541228,,tracked,asset metadata
+client/assets/textures/pbr/sneaker_mesh.png.import,960,40,tracked,text inventory / static scan
+client/assets/textures/pbr/sneaker_mesh_nrm.png,473909,,tracked,asset metadata
+client/assets/textures/pbr/sneaker_mesh_nrm.png.import,972,40,tracked,text inventory / static scan
+client/assets/textures/pbr/tackle_canvas.png,564105,,tracked,asset metadata
+client/assets/textures/pbr/tackle_canvas.png.import,963,40,tracked,text inventory / static scan
+client/assets/textures/pbr/tackle_canvas_nrm.png,473158,,tracked,asset metadata
+client/assets/textures/pbr/tackle_canvas_nrm.png.import,974,40,tracked,text inventory / static scan
+client/assets/textures/pbr/towel_terry.png,610555,,tracked,asset metadata
+client/assets/textures/pbr/towel_terry.png.import,957,40,tracked,text inventory / static scan
+client/assets/textures/pbr/towel_terry_nrm.png,494132,,tracked,asset metadata
+client/assets/textures/pbr/towel_terry_nrm.png.import,969,40,tracked,text inventory / static scan
+client/assets/textures/pbr/tropical_foliage.png,529825,,tracked,asset metadata
+client/assets/textures/pbr/tropical_foliage.png.import,972,40,tracked,text inventory / static scan
+client/assets/textures/pbr/tropical_foliage_nrm.png,429730,,tracked,asset metadata
+client/assets/textures/pbr/tropical_foliage_nrm.png.import,984,40,tracked,text inventory / static scan
+client/assets/textures/pbr/wood_warung.png,456265,,tracked,asset metadata
+client/assets/textures/pbr/wood_warung.png.import,957,40,tracked,text inventory / static scan
+client/assets/textures/pbr/wood_warung_nrm.png,354076,,tracked,asset metadata
+client/assets/textures/pbr/wood_warung_nrm.png.import,969,40,tracked,text inventory / static scan
+client/assets/venues.png,873280,,tracked,asset metadata
+client/assets/venues.png.import,929,40,tracked,text inventory / static scan
+client/export_presets.cfg,2244,92,local,text inventory / static scan
+client/project.godot,5065,88,tracked,text inventory / static scan
+client/scenes/fishing/BobberRig.tscn,194,6,tracked,text inventory / static scan
+client/scenes/main/BootSplash.tscn,302,12,local,text inventory / static scan
+client/scenes/main/Main.tscn,1430,32,tracked,text inventory / static scan
+client/scenes/player/LocalPlayer.tscn,206,6,tracked,text inventory / static scan
+client/scenes/player/RemotePlayer.tscn,206,6,tracked,text inventory / static scan
+client/scenes/pond/FishingStation.tscn,573,21,tracked,text inventory / static scan
+client/scenes/pond/PondArena.tscn,186,6,tracked,text inventory / static scan
+client/scenes/ui/MultiplayerHUD.tscn,188,6,tracked,text inventory / static scan
+client/scripts/audio/AudioManager.gd,18256,514,tracked,text inventory / static scan
+client/scripts/audio/AudioManager.gd.uid,19,,tracked,inventory only
+client/scripts/audio/HapticManager.gd,4346,153,tracked,text inventory / static scan
+client/scripts/audio/HapticManager.gd.uid,20,,tracked,inventory only
+client/scripts/auth/AuthenticationManager.gd,7882,238,tracked,text inventory / static scan
+client/scripts/auth/AuthenticationManager.gd.uid,20,,tracked,inventory only
+client/scripts/economy/EconomyController.gd,653,16,tracked,text inventory / static scan
+client/scripts/economy/EconomyController.gd.uid,19,,tracked,inventory only
+client/scripts/economy/InventoryController.gd,18096,479,tracked,text inventory / static scan
+client/scripts/economy/InventoryController.gd.uid,20,,tracked,inventory only
+client/scripts/fishing/AnglerFishingRig3D.gd,22460,606,tracked,text inventory / static scan
+client/scripts/fishing/AnglerFishingRig3D.gd.uid,20,,tracked,inventory only
+client/scripts/fishing/BaitPrepStage3D.gd,17980,479,tracked,text inventory / static scan
+client/scripts/fishing/BaitPrepStage3D.gd.uid,19,,tracked,inventory only
+client/scripts/fishing/FightController.gd,5544,137,tracked,text inventory / static scan
+client/scripts/fishing/FightController.gd.uid,20,,tracked,inventory only
+client/scripts/fishing/FishVisualController.gd,32924,877,tracked,text inventory / static scan
+client/scripts/fishing/FishVisualController.gd.uid,20,,tracked,inventory only
+client/scripts/fishing/FishingController.gd,44620,1018,tracked,text inventory / static scan
+client/scripts/fishing/FishingController.gd.uid,20,,tracked,inventory only
+client/scripts/fishing/FishingStateMachine.gd,5824,125,tracked,text inventory / static scan
+client/scripts/fishing/FishingStateMachine.gd.uid,19,,tracked,inventory only
+client/scripts/fishing/WaterSpray.gd,982,30,tracked,text inventory / static scan
+client/scripts/fishing/WaterSpray.gd.uid,20,,tracked,inventory only
+client/scripts/leaderboard/LeaderboardController.gd,3251,80,tracked,text inventory / static scan
+client/scripts/leaderboard/LeaderboardController.gd.uid,19,,tracked,inventory only
+client/scripts/network/NetworkManager.gd,6318,204,tracked,text inventory / static scan
+client/scripts/network/NetworkManager.gd.uid,20,,tracked,inventory only
+client/scripts/player/HumanoidAnglerVisual.gd,45713,1107,tracked,text inventory / static scan
+client/scripts/player/HumanoidAnglerVisual.gd.uid,20,,tracked,inventory only
+client/scripts/player/PlayerController.gd,25425,662,tracked,text inventory / static scan
+client/scripts/player/PlayerController.gd.uid,20,,tracked,inventory only
+client/scripts/player/ReelGrip.gd,4174,90,tracked,text inventory / static scan
+client/scripts/player/ReelGrip.gd.uid,20,,tracked,inventory only
+client/scripts/player/RemotePlayerController.gd,12419,357,tracked,text inventory / static scan
+client/scripts/player/RemotePlayerController.gd.uid,19,,tracked,inventory only
+client/scripts/rendering/PBRMaterialLibrary.gd,9268,172,tracked,text inventory / static scan
+client/scripts/rendering/PBRMaterialLibrary.gd.uid,20,,tracked,inventory only
+client/scripts/room/BankBuildings.gd,3965,89,tracked,text inventory / static scan
+client/scripts/room/BankBuildings.gd.uid,19,,tracked,inventory only
+client/scripts/room/PondArena.gd,63288,1521,tracked,text inventory / static scan
+client/scripts/room/PondArena.gd.uid,19,,tracked,inventory only
+client/scripts/room/RoomManager.gd,29075,784,tracked,text inventory / static scan
+client/scripts/room/RoomManager.gd.uid,20,,tracked,inventory only
+client/scripts/social/ChatController.gd,6091,185,tracked,text inventory / static scan
+client/scripts/social/ChatController.gd.uid,20,,tracked,inventory only
+client/scripts/tournament/TournamentController.gd,1507,35,tracked,text inventory / static scan
+client/scripts/tournament/TournamentController.gd.uid,19,,tracked,inventory only
+client/scripts/ui/BootSplash.gd,8776,249,local,text inventory / static scan
+client/scripts/ui/BootSplash.gd.uid,19,,local,inventory only
+client/scripts/ui/FishingHUDPanel.gd,88727,1961,tracked,text inventory / static scan
+client/scripts/ui/FishingHUDPanel.gd.uid,20,,tracked,inventory only
+client/scripts/ui/GalatamaStyle.gd,2669,63,tracked,text inventory / static scan
+client/scripts/ui/GalatamaStyle.gd.uid,19,,tracked,inventory only
+client/scripts/ui/GraphicsSettingsManager.gd,5495,167,tracked,text inventory / static scan
+client/scripts/ui/GraphicsSettingsManager.gd.uid,20,,tracked,inventory only
+client/scripts/ui/LocalizationManager.gd,28410,470,tracked,text inventory / static scan
+client/scripts/ui/LocalizationManager.gd.uid,19,,tracked,inventory only
+client/scripts/ui/PremiumWidgets.gd,32566,742,tracked,text inventory / static scan
+client/scripts/ui/PremiumWidgets.gd.uid,20,,tracked,inventory only
+client/scripts/ui/RacikUmpanOverlay.gd,42927,1030,tracked,text inventory / static scan
+client/scripts/ui/RacikUmpanOverlay.gd.uid,20,,tracked,inventory only
+client/scripts/ui/SocialShopModal.gd,118565,2607,tracked,text inventory / static scan
+client/scripts/ui/SocialShopModal.gd.uid,20,,tracked,inventory only
+client/scripts/ui/TutorialOverlay.gd,4458,146,tracked,text inventory / static scan
+client/scripts/ui/TutorialOverlay.gd.uid,20,,tracked,inventory only
+client/scripts/ui/UIManager.gd,140093,3281,tracked,text inventory / static scan
+client/scripts/ui/UIManager.gd.uid,20,,tracked,inventory only
+client/shaders/angler_surface.gdshader,3221,79,tracked,text inventory / static scan
+client/shaders/angler_surface.gdshader.uid,20,,tracked,inventory only
+client/shaders/bank_surface.gdshader,2293,59,tracked,text inventory / static scan
+client/shaders/bank_surface.gdshader.uid,20,,tracked,inventory only
+client/shaders/banner_cloth.gdshader,1000,29,tracked,text inventory / static scan
+client/shaders/banner_cloth.gdshader.uid,20,,tracked,inventory only
+client/shaders/cloth_wind.gdshader,1157,29,tracked,text inventory / static scan
+client/shaders/cloth_wind.gdshader.uid,19,,tracked,inventory only
+client/shaders/distance_badge.gdshader,444,12,tracked,text inventory / static scan
+client/shaders/distance_badge.gdshader.uid,19,,tracked,inventory only
+client/shaders/fish_wet_skin.gdshader,12273,256,tracked,text inventory / static scan
+client/shaders/fish_wet_skin.gdshader.uid,20,,tracked,inventory only
+client/shaders/galatama_water.gdshader,9532,203,tracked,text inventory / static scan
+client/shaders/galatama_water.gdshader.uid,20,,tracked,inventory only
+client/shaders/jati.gdshader,512,13,tracked,text inventory / static scan
+client/shaders/jati.gdshader.uid,20,,tracked,inventory only
+client/shaders/jawa.gdshader,1713,41,tracked,text inventory / static scan
+client/shaders/jawa.gdshader.uid,20,,tracked,inventory only
+client/shaders/lapak_surface.gdshader,577,15,tracked,text inventory / static scan
+client/shaders/lapak_surface.gdshader.uid,20,,tracked,inventory only
+client/shaders/weathered_concrete.gdshader,2706,71,tracked,text inventory / static scan
+client/shaders/weathered_concrete.gdshader.uid,20,,tracked,inventory only
+deploy/.env.production.example,1352,32,local,text inventory / static scan
+deploy/nginx/galatama.conf,2651,78,tracked,text inventory / static scan
+docker-compose.yml,2806,66,tracked,text inventory / static scan
+docs/ANDROID_DEPLOYMENT.md,5562,49,tracked,text inventory / static scan
+docs/ANDROID_PERFORMANCE.md,3893,38,tracked,text inventory / static scan
+docs/ARCHITECTURE.md,10438,74,tracked,text inventory / static scan
+docs/AUDIT_MENYELURUH_JUJUR.md,63507,503,tracked,text inventory / static scan
+docs/ENGINEERING_AUDIT.md,11716,89,tracked,text inventory / static scan
+docs/GAMEPLAY_SIMULATION.md,5471,64,tracked,text inventory / static scan
+docs/INVENTARIS_ASET_DAN_TEKNOLOGI.md,14729,180,tracked,text inventory / static scan
+docs/INVENTARIS_OTOMATIS.md,7282,185,tracked,text inventory / static scan
+docs/MULTIPLAYER_SCALING.md,4802,42,tracked,text inventory / static scan
+docs/PRODUCTION_READINESS.md,4308,53,tracked,text inventory / static scan
+docs/PROTOCOL.md,10997,123,tracked,text inventory / static scan
+docs/QA_REPORT.md,4909,50,tracked,text inventory / static scan
+docs/SECURITY_AUDIT.md,4545,35,tracked,text inventory / static scan
+docs/SPONSOR.md,912,15,tracked,text inventory / static scan
+docs/visual-preview/android-lapak.png,2992792,,tracked,inventory only
+docs/visual-preview/android-login.png,3899635,,tracked,inventory only
+docs/visual-preview/angler-character.mp4,33934277,,tracked,inventory only
+docs/visual-preview/angler-comparison.png,527774,,tracked,inventory only
+docs/visual-preview/angler-motion.mp4,33626479,,tracked,inventory only
+docs/visual-preview/galabait.png,658137,,tracked,inventory only
+docs/visual-preview/galabogor.png,919250,,tracked,inventory only
+docs/visual-preview/galafight.png,1103851,,tracked,inventory only
+docs/visual-preview/galalobby.png,917516,,tracked,inventory only
+docs/visual-preview/galalogin.png,1482763,,tracked,inventory only
+docs/visual-preview/galapond.png,1133327,,tracked,inventory only
+docs/visual-preview/galaresults.png,476254,,tracked,inventory only
+docs/visual-preview/galasouth.png,1098246,,tracked,inventory only
+docs/visual-preview/galatama-lapak.mp4,34143204,,tracked,inventory only
+docs/visual-preview/galatama-pond.mp4,34107214,,tracked,inventory only
+docs/visual-preview/galatama-reel.mp4,34166893,,tracked,inventory only
+docs/visual-preview/galaweigh.png,1033728,,tracked,inventory only
+galatama_5player_showcase.mp4,70904185,,local,inventory only
+play_demo.sh,1821,53,tracked,text inventory / static scan
+tools/capture_playtest.sh,4147,71,tracked,text inventory / static scan
+tools/check_angler.gd,2487,85,tracked,text inventory / static scan
+tools/generate_branding_assets.py,16129,378,local,text inventory / static scan
+tools/generate_face_expressions.py,7932,195,local,text inventory / static scan
+tools/generate_galatama_assets.py,172541,3405,tracked,text inventory / static scan
+tools/generate_galatama_audio.py,30172,723,tracked,text inventory / static scan
+tools/generate_inventory.py,8058,224,tracked,text inventory / static scan
+tools/generate_v11_fish_textures.py,6446,142,local,text inventory / static scan
+tools/live_full_qa_capture.gd,12147,343,tracked,text inventory / static scan
+tools/qa_verify_audit_fixes.gd,5484,149,tracked,text inventory / static scan
+tools/record_5player_showcase.gd,16771,441,tracked,text inventory / static scan
+tools/run_live_staging_check.sh,1305,38,tracked,text inventory / static scan
+tools/verify_all_upgrades_e2e.gd,21147,468,tracked,text inventory / static scan

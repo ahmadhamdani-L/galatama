@@ -144,6 +144,32 @@ func NewInstance(opts Options) *Instance {
 		StartedAt:      time.Now().UTC(),
 	}
 	inst.Handler = inst.buildMux()
+
+	// Drain any undelivered tournament payouts from durable outbox on startup & periodically (B13 crash recovery).
+	if outbox, ok := opts.Store.(database.TournamentPayoutOutbox); ok {
+		go func() {
+			drainOnce := func() {
+				dCtx, cancel := context.WithTimeout(opts.RootCtx, 5*time.Second)
+				delivered, rem, err := outbox.DrainPendingTournamentPayouts(dCtx, 100)
+				cancel()
+				if err == nil && delivered > 0 {
+					opts.Logger.Info("tournament_payout_outbox_drained", "delivered", delivered, "remaining", rem)
+				}
+			}
+			drainOnce()
+			t := time.NewTicker(30 * time.Second)
+			defer t.Stop()
+			for {
+				select {
+				case <-opts.RootCtx.Done():
+					return
+				case <-t.C:
+					drainOnce()
+				}
+			}
+		}()
+	}
+
 	return inst
 }
 
@@ -161,6 +187,8 @@ func (inst *Instance) buildMux() http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/refresh", inst.rateLimitHTTP(60, time.Minute, inst.handleAuthRefresh))
 	mux.HandleFunc("GET /api/v1/me", inst.Auth.RequireAuth(inst.handleGetMe))
 	mux.HandleFunc("POST /api/v1/me/profile", inst.Auth.RequireAuth(inst.handleUpdateMyProfile))
+	mux.HandleFunc("DELETE /api/v1/me", inst.Auth.RequireAuth(inst.handleDeleteMyAccount))
+	mux.HandleFunc("DELETE /api/v1/profile/me", inst.Auth.RequireAuth(inst.handleDeleteMyAccount))
 
 	// Rooms & Matchmaking REST API
 	mux.HandleFunc("GET /api/v1/rooms", inst.handleListRooms)
@@ -212,6 +240,7 @@ func (inst *Instance) buildMux() http.Handler {
 	mux.HandleFunc("GET /api/v1/retention/status", inst.Auth.RequireAuth(inst.handleGetRetentionStatus))
 	mux.HandleFunc("POST /api/v1/retention/daily-checkin", inst.Auth.RequireAuth(inst.handleDailyCheckIn))
 	mux.HandleFunc("POST /api/v1/retention/claim-quest", inst.Auth.RequireAuth(inst.handleClaimDailyQuest))
+	mux.HandleFunc("POST /api/v1/retention/claim-season-tier", inst.Auth.RequireAuth(inst.handleClaimSeasonTier))
 	mux.HandleFunc("GET /api/v1/season-pass/status", inst.Auth.RequireAuth(inst.handleGetSeasonPassStatus))
 	mux.HandleFunc("POST /api/v1/season-pass/claim", inst.Auth.RequireAuth(inst.handleClaimSeasonPassReward))
 	mux.HandleFunc("GET /api/v1/security/events", inst.Auth.RequireAuth(inst.handleSecurityAuditEvents))
@@ -482,9 +511,22 @@ func (inst *Instance) handleBusiestRoom(w http.ResponseWriter, r *http.Request) 
 
 func (inst *Instance) handleTournamentQueue(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		PondID string `json:"pond_id"`
+		PondID  string `json:"pond_id"`
+		EventID string `json:"event_id"`
 	}
 	_ = decodeJSONBody(r, &req)
+	if evID := strings.TrimSpace(req.EventID); evID != "" {
+		ev, active := tournament.IsScheduledEventActive(evID, time.Now().UTC())
+		if ev == nil {
+			writeError(w, http.StatusNotFound, "ERR_EVENT_NOT_FOUND", "scheduled tournament event does not exist")
+			return
+		}
+		if !active {
+			writeError(w, http.StatusConflict, "ERR_EVENT_NOT_ACTIVE", "scheduled tournament event has not started yet")
+			return
+		}
+		req.PondID = ev.PondID
+	}
 	rm, err := inst.Matchmaking.AllocateQuickPlayRoom(r.Context(), req.PondID, room.TypeTournament)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "ERR_TOURNAMENT_QUEUE", err.Error())

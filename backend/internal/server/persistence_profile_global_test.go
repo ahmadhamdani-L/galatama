@@ -272,10 +272,10 @@ func TestLivePostgres16AndRedis7Integration(t *testing.T) {
 		t.Fatalf("Redis Ping failed: %v", err)
 	}
 
-	// Verify all 37 equipment items & 14 bait ingredients loaded cleanly from Postgres migrations 000001..000007
+	// Verify all 33 active equipment items (4 unrendered paid hats deactivated by migration 000010) & 14 bait ingredients loaded cleanly
 	eqs, err := pgStore.ListEquipmentCatalog(ctx)
-	if err != nil || len(eqs) < 36 {
-		t.Fatalf("expected >= 36 equipment items in live Postgres, got len=%d err=%v", len(eqs), err)
+	if err != nil || len(eqs) < 32 {
+		t.Fatalf("expected >= 32 active equipment items in live Postgres, got len=%d err=%v", len(eqs), err)
 	}
 	ings, err := pgStore.ListBaitIngredients(ctx)
 	if err != nil || len(ings) < 14 {

@@ -91,6 +91,7 @@ func _ready() -> void:
 	detail_props_root.name = "IndonesianVenueStorytelling"
 	add_child(detail_props_root)
 	_populate_indonesian_venue_details()
+	_build_arena_solid_colliders()
 	_build_hotspot_surface_clues_and_rain()
 	add_child(buildings)
 	_apply_venue("pond_jakarta_lele")
@@ -773,15 +774,16 @@ func _populate_indonesian_venue_details() -> void:
 		detail_props_root.add_child(palm)
 		_sway_foliage.append(palm)
 
-	# Apply cached photorealistic PBR Albedo + NormalMap textures across ALL venue props, trees, saung & warung!
-	PBRLib.apply_pbr_to_node(detail_props_root)
-
 	for t_pos in [Vector3(-42.5, 0.0, -4.0), Vector3(42.5, 0.0, 2.5), Vector3(-12.0, 0.0, 27.5), Vector3(12.5, 0.0, 27.5)]:
 		var shade := ShadeTreeScene.instantiate() as Node3D
 		shade.position = t_pos
 		shade.rotation.y = t_pos.x * 0.3
 		detail_props_root.add_child(shade)
 		_sway_foliage.append(shade)
+
+	# Apply cached photorealistic PBR Albedo + NormalMap textures across ALL 11 background venue props,
+	# including shade trees, palms, banana clusters, warung kopi, saung bambu, toren air, aerators & motorbikes!
+	PBRLib.apply_pbr_to_node(detail_props_root)
 
 	# 8. Decorative Non-Competitor Venue Staff (Petugas Umbul / Penjaga Warung)
 	# Strictly outside player lapak slots (#1-#50) and clearly labeled as venue staff, NEVER fake competitors!
@@ -798,6 +800,107 @@ func _add_venue_sign(pos: Vector3, text_str: String, col: Color, fsize: int = 24
 	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	lbl.position = pos
 	detail_props_root.add_child(lbl)
+
+
+func _build_arena_solid_colliders() -> void:
+	var body := StaticBody3D.new()
+	body.name = "ArenaSolidColliders"
+	body.collision_layer = 1
+	body.collision_mask = 0
+	add_child(body)
+
+	# 1. Pond water basin + curb wall (impossible to walk into water)
+	_add_box_collider(body, Vector3(0.0, 1.0, 0.0), Vector3(56.8, 2.6, 24.8), 0.0)
+
+	# 2. Four bamboo perimeter fence walls
+	_add_box_collider(body, Vector3(0.0, 1.2, -21.2), Vector3(76.4, 2.8, 0.45), 0.0)
+	_add_box_collider(body, Vector3(0.0, 1.2, 21.2), Vector3(76.4, 2.8, 0.45), 0.0)
+	_add_box_collider(body, Vector3(-37.9, 1.2, 0.0), Vector3(0.45, 2.8, 43.0), 0.0)
+	_add_box_collider(body, Vector3(37.9, 1.2, 0.0), Vector3(0.45, 2.8, 43.0), 0.0)
+
+	# 3. All 50 Lapak station stalls (chair + rod holder + bucket + bait bowl + tackle bag)
+	# Leaves clean walkway clearance behind z=+/-14.8 for standing up and strolling between lapak rows!
+	for st_id in range(1, 51):
+		var st_pos := RoomManager.get_station_world_position(st_id)
+		var st_yaw := RoomManager.get_station_yaw(st_id)
+		var local_off := Vector3(0.0, 0.62, 0.12).rotated(Vector3.UP, st_yaw)
+		_add_box_collider(body, st_pos + local_off, Vector3(1.52, 1.25, 1.68), st_yaw)
+		if st_id % 6 == 1:
+			var umb_pos := st_pos + Vector3(-1.10, 1.25, -4.35).rotated(Vector3.UP, st_yaw)
+			_add_cyl_collider(body, umb_pos, 0.22, 2.5)
+
+	# 4. Shelter roof steel posts (North & South rows)
+	for z_center in [-15.2, 15.2]:
+		var post_z: float = z_center + (0.95 if z_center > 0.0 else -0.95)
+		for px in range(-27, 28, 9):
+			_add_cyl_collider(body, Vector3(float(px), 1.92, post_z), 0.13, 3.85)
+
+	# 5. Warung Kopi & Kantin Umpan booths
+	_add_box_collider(body, Vector3(-33.8, 1.5, -11.2) + Vector3(0.0, 0.0, 0.10).rotated(Vector3.UP, PI * 0.36), Vector3(4.6, 3.0, 3.4), PI * 0.36)
+	_add_box_collider(body, Vector3(32.5, 1.5, 9.0) + Vector3(0.0, 0.0, 0.10).rotated(Vector3.UP, -PI * 0.5), Vector3(4.6, 3.0, 3.4), -PI * 0.5)
+
+	# 6. Four Saung Bambu Sunda gazebos
+	for s_cfg in [
+		[Vector3(-32.5, 1.5, 6.5), PI * 0.5],
+		[Vector3(32.5, 1.5, -7.5), -PI * 0.5],
+		[Vector3(-14.0, 1.5, -18.6), 0.0],
+		[Vector3(14.0, 1.5, 18.6), PI],
+	]:
+		_add_box_collider(body, s_cfg[0], Vector3(4.5, 3.0, 4.5), float(s_cfg[1]))
+
+	# 7. Orange Toren Air tower
+	_add_box_collider(body, Vector3(-33.5, 2.0, 15.2), Vector3(1.5, 4.0, 1.5), 0.0)
+
+	# 8. Standing tournament banner frames
+	_add_box_collider(body, Vector3(-29.2, 1.2, 0.0), Vector3(4.2, 2.4, 0.45), PI * 0.5)
+	_add_box_collider(body, Vector3(29.2, 1.2, 0.0), Vector3(4.2, 2.4, 0.45), -PI * 0.5)
+
+	# 9. Four flagpoles
+	for flag_pos in [Vector3(6.2, 2.0, 15.4), Vector3(16.5, 2.0, 15.4), Vector3(-6.2, 2.0, -15.4), Vector3(-16.5, 2.0, -15.4)]:
+		_add_cyl_collider(body, flag_pos, 0.16, 4.0)
+
+	# 10. Parked motorbikes
+	var bike_origin := Vector3(32.0, 0.0, -15.5)
+	for bi in range(4):
+		var bpos := bike_origin + Vector3(float(bi) * 0.98 - 1.45, 0.60, 0.0)
+		_add_box_collider(body, bpos, Vector3(0.76, 1.2, 1.72), 0.24 + float(bi % 2) * 0.06)
+
+	# 11. Banana clusters & coconut palm trunks inside walkable venue
+	for b_pos in [
+		Vector3(-30.5, 1.3, -16.8), Vector3(-18.5, 1.3, -18.8), Vector3(19.0, 1.3, -18.8),
+		Vector3(-19.0, 1.3, 18.8), Vector3(18.5, 1.3, 18.8), Vector3(30.5, 1.3, 16.5),
+		Vector3(-35.2, 1.3, 11.5), Vector3(35.2, 1.3, -11.0),
+	]:
+		_add_cyl_collider(body, b_pos, 0.72, 2.6)
+	for p_pos in [
+		Vector3(-34.5, 2.0, 21.0), Vector3(35.0, 2.0, 20.5),
+		Vector3(-34.0, 2.0, -21.5), Vector3(34.5, 2.0, -21.0),
+	]:
+		_add_cyl_collider(body, p_pos, 0.44, 4.0)
+
+	# 12. Decorative venue staff (Pak Ujang & Kang Dedi)
+	_add_cyl_collider(body, Vector3(-32.2, 0.92, -10.5), 0.40, 1.85)
+	_add_cyl_collider(body, Vector3(-29.2, 0.92, -5.2), 0.40, 1.85)
+
+
+func _add_box_collider(parent: StaticBody3D, pos: Vector3, sz: Vector3, yaw: float) -> void:
+	var cs := CollisionShape3D.new()
+	var sh := BoxShape3D.new()
+	sh.size = sz
+	cs.shape = sh
+	cs.position = pos
+	cs.rotation.y = yaw
+	parent.add_child(cs)
+
+
+func _add_cyl_collider(parent: StaticBody3D, pos: Vector3, radius: float, height: float) -> void:
+	var cs := CollisionShape3D.new()
+	var sh := CylinderShape3D.new()
+	sh.radius = radius
+	sh.height = height
+	cs.shape = sh
+	cs.position = pos
+	parent.add_child(cs)
 
 
 func _build_hotspot_surface_clues_and_rain() -> void:
@@ -1356,10 +1459,7 @@ func _build_motorbike_parking(origin: Vector3) -> void:
 		for c in scooter.find_children("*", "MeshInstance3D", true, false):
 			var mi := c as MeshInstance3D
 			if mi != null and mi.mesh != null and mi.mesh.get_surface_count() > 0:
-				var pmat := StandardMaterial3D.new()
-				pmat.albedo_color = body_colors[i % body_colors.size()]
-				pmat.roughness = 0.28
-				pmat.metallic = 0.18
+				var pmat := PBRLib.get_pbr_mat("metal", body_colors[i % body_colors.size()].lightened(0.14), Vector3(3.0, 3.0, 3.0), 0.24, 0.30, 0.16)
 				mi.set_surface_override_material(0, pmat)
 		detail_props_root.add_child(scooter)
 
