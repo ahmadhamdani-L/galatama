@@ -59,7 +59,7 @@ func _update_lod(snapshot := false) -> void:
 	var reference := camera.global_position if camera else global_position
 	var dist := global_position.distance_to(reference)
 	var preset := GraphicsSettingsManager.current_preset
-	var limit := float([5.5, 7.2, 10.8][preset])
+	var limit := float([9.0, 12.0, 16.0][preset])
 	# Hysteresis avoids rebuilding the rig repeatedly at the boundary.
 	var far := station_id > 0 and not _standing_cast and dist > limit + (1.5 if _humanoid != null else 0.0)
 	_name_label.visible = not far and dist < 14.0

@@ -9,7 +9,7 @@ signal haptics_toggled(enabled: bool)
 signal pulse_requested(duration_ms: int, amplitude: float)
 
 var haptics_enabled := true
-var intensity := 0.8
+var intensity := 0.9
 var total_pulses := 0
 var last_pattern := ""
 var pattern_counts := {}
@@ -28,7 +28,7 @@ func _ready() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(SETTINGS_PATH) == OK:
 		haptics_enabled = bool(cfg.get_value("haptics", "enabled", true))
-		intensity = clampf(float(cfg.get_value("haptics", "intensity", 0.8)), 0.0, 1.0)
+		intensity = clampf(float(cfg.get_value("haptics", "intensity", 0.9)), 0.0, 1.0)
 
 
 func _notification(what: int) -> void:
@@ -89,62 +89,68 @@ func _pattern(kind: String, duration: int, strength: float, second := 0, priorit
 func _pulse(duration: int, strength: float) -> void:
 	if _paused or not haptics_enabled or intensity <= 0.0:
 		return
-	var ms := maxi(8, roundi(duration * lerpf(0.35, 1.0, intensity)))
-	var amplitude := clampf(strength * intensity, 0.05, 1.0)
+	# Mid-range Android ERM/LRA motors need >=28 ms to spin up cleanly and perceptual amplitude curve.
+	var ms := maxi(28, roundi(duration * lerpf(0.55, 1.15, intensity)))
+	var curved := pow(clampf(strength, 0.05, 1.0), 0.65)
+	var amplitude := clampf(curved * lerpf(0.45, 1.0, intensity), 0.25, 1.0)
 	total_pulses += 1
 	pulse_requested.emit(ms, amplitude)
 	if OS.get_name() in ["Android", "iOS"]:
 		Input.vibrate_handheld(ms, amplitude)
 
 
+func play_test_pulse() -> void:
+	_pattern("test_pulse", 85, 0.85, 65, true)
+
+
 func play_nibble() -> void:
-	_pattern("nibble", 14, 0.26)
+	_pattern("nibble", 34, 0.48)
 
 
 func play_false_rub() -> void:
-	_pattern("false_rub", 19, 0.20)
+	_pattern("false_rub", 42, 0.36)
 
 
 func fish_bite(strong := false) -> void:
-	_pattern("bite_alert", 48 if strong else 34, 0.88 if strong else 0.66, 24, true)
+	_pattern("bite_alert", 95 if strong else 72, 0.96 if strong else 0.82, 70 if strong else 52, true)
 
 
 func play_strike(hooked: bool, is_mouth := true) -> void:
 	if not hooked:
-		_pattern("strike_miss", 18, 0.28, 0, true)
+		_pattern("strike_miss", 36, 0.42, 0, true)
 	elif is_mouth:
-		_pattern("strike_mouth", 68, 0.96, 0, true)
+		_pattern("strike_mouth", 125, 1.0, 55, true)
 	else:
-		_pattern("strike_foul", 42, 0.74, 36, true)
+		_pattern("strike_foul", 80, 0.85, 65, true)
 
 
 func play_cast_release(power_ratio: float) -> void:
 	reset_fight()
-	_pattern("cast_release", roundi(14 + 16 * power_ratio), 0.28 + power_ratio * 0.45)
+	_pattern("cast_release", roundi(36 + 34 * power_ratio), 0.48 + power_ratio * 0.44)
 
 
 func fish_caught(babon := false) -> void:
-	_pattern("land_babon" if babon else "land_valid", 55, 0.88, 75 if babon else 45, true)
+	_pattern("land_babon" if babon else "land_valid", 110 if babon else 85, 1.0 if babon else 0.92, 165 if babon else 105, true)
 
 
 func play_land_verdict(valid_catch: bool, is_babon := false) -> void:
 	if valid_catch:
 		fish_caught(is_babon)
 	else:
-		_pattern("land_foul", 48, 0.42, 0, true)
+		_pattern("land_foul", 80, 0.58, 0, true)
 
 
 func fish_pull(weight: float, force: float) -> void:
 	_mass = clampf(weight / 7.0, 0.0, 1.0)
 	var load := clampf(force, 0.0, 1.0)
-	_pattern("drag_clicker", roundi(10 + 32 * _mass + 11 * load),
-			0.12 + 0.48 * _mass + 0.32 * load, 42 if weight >= 5.0 and load > 0.56 else 0)
+	_pattern("drag_clicker", roundi(36 + 80 * _mass + 32 * load),
+			0.38 + 0.36 * _mass + 0.26 * load, 85 if weight >= 5.0 and load > 0.56 else 0)
 
 
 func fish_fight(fight_intensity: float) -> void:
 	var power := clampf(fight_intensity, 0.0, 1.0)
-	_pattern("headshake", roundi(16 + power * 25 + _mass * 10), 0.26 + power * 0.46 + _mass * 0.28,
-			roundi(18 + _mass * 38))
+	_pattern("headshake", roundi(55 + power * 60 + _mass * 32), 0.58 + power * 0.28 + _mass * 0.14,
+			roundi(48 + _mass * 68))
 
 
 func line_warning(tension: float) -> void:
@@ -153,7 +159,7 @@ func line_warning(tension: float) -> void:
 		return
 	var danger := clampf((tension - 0.84) / 0.16, 0.0, 1.0)
 	_warning_at = now + roundi(lerpf(520.0, 165.0, danger))
-	_pattern("critical_warning", 23, 0.80 + 0.20 * danger)
+	_pattern("critical_warning", 52, 0.88 + 0.12 * danger)
 
 
 func update_fight(tension: float, speed: float, shake: float, rod_load: float,

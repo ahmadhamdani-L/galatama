@@ -19,13 +19,19 @@ var _hud: Control
 var _bait: Control
 var _seat: Control
 var _panel: PanelContainer
+var _mode_badge: Label
 var _title: Label
 var _body: Label
+var _action_panel: PanelContainer
+var _action_lbl: Label
 var _progress: ProgressBar
 var _help: Button
 var _skip: Button
 var _ring: Panel
+var _callout: PanelContainer
+var _callout_lbl: Label
 var _target: Control
+var _pulse_t := 0.0
 var _quiz: ColorRect
 var _count: Label
 var _topic: Label
@@ -55,28 +61,76 @@ func _ready() -> void:
 	_ring = Panel.new()
 	_ring.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_ring)
+	_callout = PanelContainer.new()
+	_callout.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var callout_sb := Widgets.make_glass_pill(Color("#ffd165"), 12, Color("#062027"), 2)
+	callout_sb.content_margin_left = 12
+	callout_sb.content_margin_right = 12
+	callout_sb.content_margin_top = 5
+	callout_sb.content_margin_bottom = 5
+	callout_sb.shadow_size = 6
+	callout_sb.shadow_color = Color(0.0, 0.0, 0.0, 0.45)
+	_callout.add_theme_stylebox_override("panel", callout_sb)
+	_callout_lbl = _text(_callout, 15, Color("#062027"))
+	_callout_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_callout.hide()
+	add_child(_callout)
 	_panel = PanelContainer.new()
 	_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_panel.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color("#08242bf9"), 18, Color("#4eceb9"), 2))
+	var panel_sb := Widgets.make_glass_pill(Color("#071e26fa"), 18, Color("#ffd165"), 2)
+	panel_sb.content_margin_left = 16
+	panel_sb.content_margin_right = 16
+	panel_sb.content_margin_top = 12
+	panel_sb.content_margin_bottom = 12
+	panel_sb.shadow_size = 10
+	panel_sb.shadow_color = Color(0.0, 0.0, 0.0, 0.5)
+	_panel.add_theme_stylebox_override("panel", panel_sb)
 	add_child(_panel)
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 4)
+	box.add_theme_constant_override("separation", 6)
 	_panel.add_child(box)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
-	box.add_child(row)
-	_title = _text(row, 17, GOLD)
-	_title.size_flags_horizontal = SIZE_EXPAND_FILL
-	_help = _button(row, _t("tut_btn_situasi"), _open_help)
-	_skip = _button(row, _t("tut_btn_skip"), dismiss_and_mark_done)
-	_body = _text(box, 17, Color("#f4fbfd"))
+	var top_bar := HBoxContainer.new()
+	top_bar.add_theme_constant_override("separation", 8)
+	box.add_child(top_bar)
+	var badge_pill := PanelContainer.new()
+	badge_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var badge_sb := Widgets.make_glass_pill(Color("#ffd165"), 10, Color("#fff2b2"), 1)
+	badge_sb.content_margin_left = 10
+	badge_sb.content_margin_right = 10
+	badge_sb.content_margin_top = 3
+	badge_sb.content_margin_bottom = 3
+	badge_pill.add_theme_stylebox_override("panel", badge_sb)
+	_mode_badge = _text(badge_pill, 13, Color("#072027"))
+	top_bar.add_child(badge_pill)
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = SIZE_EXPAND_FILL
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_bar.add_child(spacer)
+	_help = _button(top_bar, _t("tut_btn_situasi"), _open_help)
+	_help.custom_minimum_size = Vector2(88, 38)
+	_skip = _button(top_bar, _t("tut_btn_skip_tut"), dismiss_and_mark_done)
+	_skip.custom_minimum_size = Vector2(126, 38)
+	_title = _text(box, 19, GOLD)
+	_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_body = _text(box, 16, Color("#eaf8fb"))
 	_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_action_panel = PanelContainer.new()
+	_action_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var act_sb := Widgets.make_glass_pill(Color("#123c46"), 10, MINT, 1)
+	act_sb.content_margin_left = 12
+	act_sb.content_margin_right = 12
+	act_sb.content_margin_top = 6
+	act_sb.content_margin_bottom = 6
+	_action_panel.add_theme_stylebox_override("panel", act_sb)
+	_action_lbl = _text(_action_panel, 15, MINT)
+	_action_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(_action_panel)
 	_progress = ProgressBar.new()
-	_progress.custom_minimum_size.y = 5
+	_progress.custom_minimum_size.y = 8
 	_progress.max_value = Step.WEIGH
 	_progress.show_percentage = false
-	_progress.add_theme_stylebox_override("background", Widgets.make_glass_pill(Color("#20474e"), 3, Color.TRANSPARENT, 0))
-	_progress.add_theme_stylebox_override("fill", Widgets.make_glass_pill(MINT, 3, Color.TRANSPARENT, 0))
+	_progress.add_theme_stylebox_override("background", Widgets.make_glass_pill(Color("#1a3c44"), 4, Color.TRANSPARENT, 0))
+	_progress.add_theme_stylebox_override("fill", Widgets.make_glass_pill(MINT, 4, Color.TRANSPARENT, 0))
 	box.add_child(_progress)
 	_build_quiz()
 	if LocalizationManager != null:
@@ -88,7 +142,7 @@ func _on_language_changed() -> void:
 	if _help != null:
 		_help.text = _t("tut_btn_situasi")
 	if _skip != null:
-		_skip.text = _t("tut_btn_skip")
+		_skip.text = _t("tut_btn_skip_tut")
 	if not visible:
 		return
 	if _quiz != null and _quiz.visible:
@@ -222,7 +276,7 @@ func _sync_phase() -> void:
 	if not visible or _quiz.visible:
 		return
 	if RoomManager.local_station_id <= 0:
-		_guide(Step.SEAT, _t("tut_seat_t"), _t("tut_seat_b"), _seat)
+		_guide(Step.SEAT, _t("tut_seat_t"), _t("tut_seat_b"), _seat, _t("tut_act_seat"), _t("tut_ptr_seat"))
 	elif _bait.visible:
 		_bait_changed()
 	elif _hud._phase_mode == "biting":
@@ -236,7 +290,7 @@ func _sync_phase() -> void:
 		_aim()
 	else:
 		_guide(Step.BAIT, _t("tut_welcome_t", [PlayerOnboarding.local_id]),
-			_t("tut_welcome_b", [RoomManager.local_station_id]), _hud._btn_cast)
+			_t("tut_welcome_b", [RoomManager.local_station_id]), _hud._btn_umpan, _t("tut_act_welcome"), _t("tut_ptr_umpan"))
 
 
 func _station_changed(_owners: Dictionary) -> void:
@@ -253,9 +307,9 @@ func _bait_changed() -> void:
 		if current_step == Step.MIX:
 			_sync_phase()
 	elif _bait._has_mixed_current:
-		_guide(Step.MIX, _t("tut_attach_t"), _t("tut_attach_b"), _bait._pasang_btn)
+		_guide(Step.MIX, _t("tut_attach_t"), _t("tut_attach_b"), _bait._pasang_btn, _t("tut_act_attach"), _t("tut_ptr_pasang"))
 	else:
-		_guide(Step.MIX, _t("tut_mix_t"), _t("tut_mix_b"), _bait._campur_btn)
+		_guide(Step.MIX, _t("tut_mix_t"), _t("tut_mix_b"), _bait._campur_btn, _t("tut_act_mix"), _t("tut_ptr_campur"))
 
 
 func _bait_attached(payload: Dictionary) -> void:
@@ -264,7 +318,7 @@ func _bait_attached(payload: Dictionary) -> void:
 
 
 func _aim() -> void:
-	_guide(Step.CAST, _t("tut_cast_t"), _t("tut_cast_b"), _hud._btn_cast)
+	_guide(Step.CAST, _t("tut_cast_t"), _t("tut_cast_b"), _hud._btn_cast, _t("tut_act_cast"), _t("tut_ptr_cast"))
 
 
 func _cast(pid: String, _pos: Vector3, _id: String, _dist: float, _zone: String) -> void:
@@ -274,16 +328,16 @@ func _cast(pid: String, _pos: Vector3, _id: String, _dist: float, _zone: String)
 
 
 func _wait() -> void:
-	_guide(Step.WAIT, _t("tut_wait_t"), _t("tut_wait_b"))
+	_guide(Step.WAIT, _t("tut_wait_t"), _t("tut_wait_b"), null, _t("tut_act_wait"))
 
 
 func _feeding(cue: String, _state: String, _condition: float) -> void:
 	if not visible or current_step != Step.WAIT:
 		return
 	if cue in ["fish_rejected_bait", "bait_unsuitable_30s"]:
-		_guide(Step.WAIT, _t("tut_nobite_t"), _t("tut_nobite_b"), _hud._btn_reel)
+		_guide(Step.WAIT, _t("tut_nobite_t"), _t("tut_nobite_b"), _hud._btn_reel, _t("tut_act_nobite"), _t("tut_ptr_reel"))
 	elif cue == "false_line_rub":
-		_guide(Step.WAIT, _t("tut_rub_t"), _t("tut_rub_b"))
+		_guide(Step.WAIT, _t("tut_rub_t"), _t("tut_rub_b"), null, _t("tut_act_wait"))
 
 
 func _bite(_id: String, _intensity: String, _ms: int) -> void:
@@ -291,7 +345,7 @@ func _bite(_id: String, _intensity: String, _ms: int) -> void:
 		var action := _t("tut_strike_tap")
 		if MotionFishingController.enabled and MotionFishingController.calibrated:
 			action += _t("tut_strike_motion")
-		_guide(Step.STRIKE, _t("tut_bite_t"), _t("tut_bite_b", [action]), _hud._btn_cast)
+		_guide(Step.STRIKE, _t("tut_bite_t"), _t("tut_bite_b", [action]), _hud._btn_cast, _t("tut_act_strike"), _t("tut_ptr_strike"))
 
 
 func _hook(pid: String, hooked: bool, reason: String, _loc: String, foul: bool) -> void:
@@ -301,7 +355,7 @@ func _hook(pid: String, hooked: bool, reason: String, _loc: String, foul: bool) 
 		_recover(reason)
 		return
 	_fight_cue = ""
-	_guide(Step.FIGHT, _t("tut_foul_t") if foul else _t("tut_hooked_t"), _t("tut_fight_b"), _hud._btn_cast)
+	_guide(Step.FIGHT, _t("tut_foul_t") if foul else _t("tut_hooked_t"), _t("tut_fight_b"), _hud._btn_cast, _t("tut_act_fight"), _t("tut_ptr_fight"))
 
 
 func _fight_updated(state: Dictionary) -> void:
@@ -323,17 +377,17 @@ func _fight_updated(state: Dictionary) -> void:
 	_fight_cue = cue
 	match cue:
 		"net":
-			_guide(Step.NET, _t("tut_net_t"), _t("tut_net_b"), _hud._btn_cast)
+			_guide(Step.NET, _t("tut_net_t"), _t("tut_net_b"), _hud._btn_cast, _t("tut_act_net"), _t("tut_ptr_net"))
 		"danger":
-			_guide(Step.FIGHT, _t("tut_danger_t"), _t("tut_danger_b"), _hud._drag_slider)
+			_guide(Step.FIGHT, _t("tut_danger_t"), _t("tut_danger_b"), _hud._drag_slider, _t("tut_act_danger"), _t("tut_ptr_drag"))
 		"run":
-			_guide(Step.FIGHT, _t("tut_run_t"), _t("tut_run_b"))
+			_guide(Step.FIGHT, _t("tut_run_t"), _t("tut_run_b"), null, _t("tut_act_run"))
 		"lift":
-			_guide(Step.FIGHT, _t("tut_lift_t"), _t("tut_lift_b"), _hud._pump_rod_btn)
+			_guide(Step.FIGHT, _t("tut_lift_t"), _t("tut_lift_b"), _hud._pump_rod_btn, _t("tut_act_lift"), _t("tut_ptr_lift"))
 		"steer":
-			_guide(Step.FIGHT, _t("tut_steer_t"), _t("tut_steer_b"))
+			_guide(Step.FIGHT, _t("tut_steer_t"), _t("tut_steer_b"), null, _t("tut_act_steer"))
 		_:
-			_guide(Step.FIGHT, _t("tut_pump_t"), _t("tut_pump_b"), _hud._btn_cast)
+			_guide(Step.FIGHT, _t("tut_pump_t"), _t("tut_pump_b"), _hud._btn_cast, _t("tut_act_fight"), _t("tut_ptr_fight"))
 
 
 func _event(event: String, payload: Dictionary) -> void:
@@ -361,7 +415,7 @@ func _recover(code: String) -> void:
 	var lesson := Lessons.help_for(code)
 	if lesson.is_empty():
 		lesson = [_t("tut_retry_t"), _t("tut_retry_b")]
-	_guide(Step.BAIT, String(lesson[0]), String(lesson[1]) + _t("tut_tap_umpan"), _hud._btn_umpan)
+	_guide(Step.BAIT, String(lesson[0]), String(lesson[1]) + _t("tut_tap_umpan"), _hud._btn_umpan, _t("tut_act_retry"), _t("tut_ptr_umpan"))
 
 
 func _landed(payload: Dictionary) -> void:
@@ -370,9 +424,9 @@ func _landed(payload: Dictionary) -> void:
 	_valid = bool(payload.get("is_valid_catch", false)) and String(payload.get("hook_location", "")) == "mouth"
 	if _valid:
 		PlayerOnboarding.checkpoint("review")
-		_guide(Step.WEIGH, _t("tut_valid_t"), _t("tut_valid_b"), _hud._release_btn)
+		_guide(Step.WEIGH, _t("tut_valid_t"), _t("tut_valid_b"), _hud._release_btn, _t("tut_act_weigh"), _t("tut_ptr_release"))
 	else:
-		_guide(Step.WEIGH, _t("tut_invalid_t"), _t("tut_invalid_b"), _hud._release_btn)
+		_guide(Step.WEIGH, _t("tut_invalid_t"), _t("tut_invalid_b"), _hud._release_btn, _t("tut_act_weigh"), _t("tut_ptr_release"))
 
 
 func _weigh_closed() -> void:
@@ -383,44 +437,77 @@ func _weigh_closed() -> void:
 			_recover("foul_hook")
 
 
-func _guide(step: int, heading: String, body: String, target: Control = null) -> void:
+func _guide(step: int, heading: String, body: String, target: Control = null,
+		action_hint: String = "", pointer_label: String = "") -> void:
 	current_step = step
 	_panel.show()
-	_title.text = "%d/%d   %s" % [step, Step.WEIGH, heading]
+	if _mode_badge != null:
+		_mode_badge.text = _t("tut_mode_badge", [step, Step.WEIGH])
+	_title.text = heading
 	_body.text = body
+	if _action_panel != null and _action_lbl != null:
+		_action_panel.visible = not action_hint.is_empty()
+		_action_lbl.text = action_hint
 	_progress.value = step
 	_help.visible = step in [Step.BAIT, Step.CAST, Step.SEAT]
-	var width := 420.0 if step == Step.MIX else (530.0 if step == Step.WEIGH else 638.0)
+	var width := 430.0 if step == Step.MIX else (540.0 if step == Step.WEIGH else 650.0)
+	_title.custom_minimum_size.x = width - 36.0
 	_body.custom_minimum_size.x = width - 36.0
+	if _action_lbl != null:
+		_action_lbl.custom_minimum_size.x = width - 64.0
 	_panel.custom_minimum_size = Vector2(width, 0)
 	_panel.offset_left = -width * 0.5
 	_panel.offset_right = width * 0.5
-	_panel.offset_top = 74 if step == Step.MIX else 78
+	_panel.offset_top = 70 if step == Step.MIX else 74
 	_panel.offset_bottom = _panel.offset_top + 1
 	_panel.size = Vector2(width, 0)
 	_panel.call_deferred("reset_size")
-	_point(target)
+	_point(target, pointer_label)
 
 
-func _point(target: Control) -> void:
+func _point(target: Control, pointer_label: String = "") -> void:
 	_target = target
+	_pulse_t = 0.0
 	_ring.hide()
+	if _callout != null:
+		_callout.hide()
+		if _callout_lbl != null:
+			_callout_lbl.text = pointer_label
 	set_process(target != null)
 	if target != null:
 		var round_button := target is Widgets.CircularActionButton
-		var style := Widgets.make_glass_pill(Color.TRANSPARENT, 90 if round_button else 14, GOLD, 3)
-		style.shadow_color = Color("#ffcd5555")
+		var style := Widgets.make_glass_pill(Color("#ffd16522"), 90 if round_button else 16, GOLD, 4)
+		style.shadow_size = 10
+		style.shadow_color = Color("#ffcd5588")
 		_ring.add_theme_stylebox_override("panel", style)
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if not is_instance_valid(_target) or not _target.is_visible_in_tree() or not visible:
 		_ring.hide()
+		if _callout != null:
+			_callout.hide()
 		return
-	var rect := _target.get_global_rect().grow(4)
+	_pulse_t += delta
+	var pulse := 0.5 + 0.5 * sin(_pulse_t * 5.2)
+	var grow := lerpf(3.0, 9.0, pulse)
+	var rect := _target.get_global_rect().grow(grow)
 	_ring.global_position = rect.position
 	_ring.size = rect.size
+	_ring.modulate = Color(1.0, 1.0, 1.0, lerpf(0.70, 1.0, pulse))
 	_ring.show()
+	if _callout != null and _callout_lbl != null and not _callout_lbl.text.is_empty():
+		_callout.reset_size()
+		var vp := get_viewport_rect().size
+		var csize := _callout.get_combined_minimum_size()
+		var bob := sin(_pulse_t * 5.2) * 5.0
+		var target_rect := _target.get_global_rect()
+		var cx := clampf(target_rect.get_center().x - csize.x * 0.5, 10.0, maxf(10.0, vp.x - csize.x - 10.0))
+		var cy := target_rect.position.y - csize.y - 12.0 - bob
+		if cy < 12.0:
+			cy = target_rect.end.y + 12.0 + bob
+		_callout.global_position = Vector2(cx, cy)
+		_callout.show()
 
 
 func blocks_gameplay() -> bool:

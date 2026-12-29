@@ -24,7 +24,7 @@ const AeratorScene := preload("res://assets/models/aerator_kincir.glb")
 const BannerScene := preload("res://assets/models/galatama_banner.glb")
 const FlagScene := preload("res://assets/models/bendera_merah_putih.glb")
 const ScooterScene := preload("res://assets/models/motor_matic_parkir.glb")
-const HumanoidScene := preload("res://assets/models/angler_humanoid.glb")
+const HumanoidVisualScript := preload("res://scripts/player/HumanoidAnglerVisual.gd")
 const BaitPrepStageScript := preload("res://scripts/fishing/BaitPrepStage3D.gd")
 
 # Optional direct sponsorship artwork, indexed by pond ID. No click handling or tracking.
@@ -792,9 +792,9 @@ func _populate_indonesian_venue_details() -> void:
 	PBRLib.apply_pbr_to_node(detail_props_root)
 
 	# 8. Decorative Non-Competitor Venue Staff (Petugas Umbul / Penjaga Warung)
-	# Strictly outside player lapak slots (#1-#50) and clearly labeled as venue staff, NEVER fake competitors!
-	_spawn_decorative_venue_staff(Vector3(-32.2, 0.0, -10.5), PI * 0.36, "Pak Ujang (Warung Kopi)")
-	_spawn_decorative_venue_staff(Vector3(-29.2, 0.0, -5.2), PI * 0.5, "Kang Dedi (Panitia Timbang)")
+	# Strictly outside player lapak slots (#1-#50) and well clear of Warung/Banner meshes (zero clipping!).
+	_spawn_decorative_venue_staff(Vector3(-31.1, 0.0, -9.9), PI * 0.36, "Pak Ujang (Warung Kopi)", "angler_emerald_subang", "short", "sawo_matang", true)
+	_spawn_decorative_venue_staff(Vector3(-29.7, 0.0, -4.8), PI * 0.5, "Kang Dedi (Panitia Timbang)", "angler_navy_pro", "side_part", "kuning_langsat", false)
 
 
 func _add_venue_sign(pos: Vector3, text_str: String, col: Color, fsize: int = 24) -> void:
@@ -894,9 +894,9 @@ func _build_arena_solid_colliders() -> void:
 	]:
 		_add_cyl_collider(body, p_pos, 0.44, 4.0)
 
-	# 12. Decorative venue staff (Pak Ujang & Kang Dedi)
-	_add_cyl_collider(body, Vector3(-32.2, 0.92, -10.5), 0.40, 1.85)
-	_add_cyl_collider(body, Vector3(-29.2, 0.92, -5.2), 0.40, 1.85)
+	# 12. Decorative venue staff (Pak Ujang & Kang Dedi) — synced with visual positions
+	_add_cyl_collider(body, Vector3(-31.1, 0.92, -9.9), 0.38, 1.85)
+	_add_cyl_collider(body, Vector3(-29.7, 0.92, -4.8), 0.38, 1.85)
 
 
 func _add_box_collider(parent: StaticBody3D, pos: Vector3, sz: Vector3, yaw: float) -> void:
@@ -1498,31 +1498,51 @@ func _build_motorbike_parking(origin: Vector3) -> void:
 		detail_props_root.add_child(scooter)
 
 
-func _spawn_decorative_venue_staff(pos: Vector3, yaw: float, role_label: String) -> void:
-	var npc := HumanoidScene.instantiate() as Node3D
+func _spawn_decorative_venue_staff(pos: Vector3, yaw: float, role_label: String,
+		skin_id: String = "angler_emerald_subang", hairstyle: String = "short",
+		skin_tone: String = "sawo_matang", is_warung: bool = false) -> void:
+	# Use HumanoidAnglerVisual so male/female meshes, extra hairstyles, and closed eyelids NEVER stack/clip,
+	# and proper AnglerSurfaceShader + FaceAtlasTex + PBR pants/sneakers are applied cleanly!
+	var npc := HumanoidVisualScript.new()
+	npc.is_remote_actor = true
 	npc.position = pos
 	npc.rotation.y = yaw
 	detail_props_root.add_child(npc)
 
-	# Tint staff shirt olive/khaki + wear traditional bamboo Caping so staff are visually distinct from players
-	var body_mi := npc.get_node_or_null("AnglerRig/Skeleton3D/AnglerBodyMesh") as MeshInstance3D
-	if body_mi != null and body_mi.mesh != null:
-		var staff_shirt := StandardMaterial3D.new()
-		staff_shirt.albedo_color = Color(0.28, 0.36, 0.20)
-		for s in range(body_mi.mesh.get_surface_count()):
-			var bmat := body_mi.mesh.surface_get_material(s)
-			if bmat != null and bmat.resource_name.begins_with("Mat_ShirtPrimary"):
-				body_mi.set_surface_override_material(s, staff_shirt)
-	var cap_mi := npc.get_node_or_null("AnglerRig/Skeleton3D/HatCapMesh") as Node3D
-	var caping_mi := npc.get_node_or_null("AnglerRig/Skeleton3D/HatCapingMesh") as Node3D
-	if cap_mi != null:
-		cap_mi.visible = false
-	if caping_mi != null:
-		caping_mi.visible = true
+	npc.apply_appearance(skin_id, "cap_galatama", false, "staff_" + role_label)
+	npc.apply_character_customization("male", hairstyle, "dark_brown" if is_warung else "jet_black", skin_tone, true)
+	npc.set_facial_expression("happy")
+	npc.set_rod_visible(false)
+	npc.set_landing_net_visible(false)
+	npc._is_remote_visual = true
+	npc._prune_unused_remote_meshes()
 
-	var anim := npc.get_node_or_null("AnimationPlayer") as AnimationPlayer
+	# Soft ground contact shadow under feet so NPC sits firmly on concrete promenade
+	var ao_grad := GradientTexture2D.new()
+	ao_grad.width = 48
+	ao_grad.height = 48
+	ao_grad.fill = GradientTexture2D.FILL_RADIAL
+	ao_grad.fill_from = Vector2(0.5, 0.5)
+	ao_grad.fill_to = Vector2(1.0, 0.5)
+	var g := Gradient.new()
+	g.offsets = PackedFloat32Array([0.0, 0.6, 1.0])
+	g.colors = PackedColorArray([Color(0.02, 0.03, 0.02, 0.55), Color(0.02, 0.03, 0.02, 0.22), Color(0.02, 0.03, 0.02, 0.0)])
+	ao_grad.gradient = g
+	var ao_mat := StandardMaterial3D.new()
+	ao_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ao_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ao_mat.albedo_texture = ao_grad
+	var ao_mesh := PlaneMesh.new()
+	ao_mesh.size = Vector2(0.78, 0.78)
+	ao_mesh.material = ao_mat
+	var ao_mi := MeshInstance3D.new()
+	ao_mi.mesh = ao_mesh
+	ao_mi.position = Vector3(0.0, 0.015, 0.0)
+	ao_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	npc.add_child(ao_mi)
+
+	var anim: AnimationPlayer = npc._anim_player
 	if anim != null:
-		var is_warung := "Warung" in role_label
 		if is_warung:
 			anim.set_meta("is_warung", true)
 		var init_clip := "npc_warung_sip" if (is_warung and anim.has_animation("npc_warung_sip")) else "idle_standing"
@@ -1535,9 +1555,10 @@ func _spawn_decorative_venue_staff(pos: Vector3, yaw: float, role_label: String)
 
 	var tag := Label3D.new()
 	tag.text = role_label
-	tag.font_size = 22
-	tag.outline_size = 7
-	tag.modulate = Color(0.86, 0.84, 0.72)
+	tag.font_size = 20
+	tag.outline_size = 6
+	tag.visibility_range_end = 18.0
+	tag.modulate = Color(0.95, 0.92, 0.78)
 	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	tag.position = Vector3(0.0, 2.02, 0.0)
 	npc.add_child(tag)

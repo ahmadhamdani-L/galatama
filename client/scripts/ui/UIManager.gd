@@ -1302,7 +1302,7 @@ func _build_mobile_controls(cols: HBoxContainer) -> void:
 	_add_control_slider(box, "set_cam_sens", "Sensitivitas kamera", 0.35, 2.0, GraphicsSettingsManager.camera_sensitivity, GraphicsSettingsManager.set_camera_sensitivity)
 	_add_control_slider(box, "set_haptic_str", "Kekuatan getar", 0.0, 1.0, HapticManager.intensity, func(v):
 		HapticManager.set_intensity(v)
-		HapticManager.play_nibble()
+		HapticManager.play_test_pulse()
 	)
 	_motion_strike_btn = CheckButton.new()
 	_motion_strike_btn.text = LocalizationManager.t("set_motion_strike") if LocalizationManager != null else "Sentak dengan HP"
