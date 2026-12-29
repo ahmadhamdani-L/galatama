@@ -1295,11 +1295,20 @@ func _add_control_slider(box: VBoxContainer, title_key: String, fallback: String
 func _build_mobile_controls(cols: HBoxContainer) -> void:
 	var card := PanelContainer.new()
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color("#112933"), 16, Color("#37655e"), 1))
 	cols.add_child(card)
+	var m_scroll := ScrollContainer.new()
+	m_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	m_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	m_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	m_scroll.scroll_deadzone = 12
+	card.add_child(m_scroll)
 	var box := VBoxContainer.new()
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.mouse_filter = Control.MOUSE_FILTER_PASS
 	box.add_theme_constant_override("separation", 8)
-	card.add_child(box)
+	m_scroll.add_child(box)
 	var motion := MotionFishingController
 	_add_control_slider(box, "set_cam_sens", "Sensitivitas kamera", 0.35, 2.0, GraphicsSettingsManager.camera_sensitivity, GraphicsSettingsManager.set_camera_sensitivity)
 	_add_control_slider(box, "set_haptic_str", "Kekuatan getar", 0.0, 1.0, HapticManager.intensity, func(v):
@@ -2051,6 +2060,7 @@ func _build_venue_browser() -> void:
 	lob_card_sb.content_margin_bottom = 14
 	lob_card.add_theme_stylebox_override("panel", lob_card_sb)
 	lob_card.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	lob_card.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	lob_card.offset_left = -504
 	lob_card.offset_right = -32
 	lob_card.offset_top = 18
@@ -2090,8 +2100,9 @@ func _build_venue_browser() -> void:
 	mt_sb.content_margin_bottom = 4
 	mode_track.add_theme_stylebox_override("panel", mt_sb)
 	lob_v.add_child(mode_track)
-	var mode_pills_row := HBoxContainer.new()
-	mode_pills_row.add_theme_constant_override("separation", 4)
+	var mode_pills_row := HFlowContainer.new()
+	mode_pills_row.add_theme_constant_override("h_separation", 4)
+	mode_pills_row.add_theme_constant_override("v_separation", 4)
 	mode_track.add_child(mode_pills_row)
 	var mode_defs := [
 		["public", "Umum 50P", false],
@@ -2165,6 +2176,7 @@ func _build_venue_browser() -> void:
 	ev_row.add_child(_event_join_btn)
 
 	_busiest_btn = Button.new()
+	_busiest_btn.clip_text = true
 	_busiest_btn.custom_minimum_size = Vector2(0, 38)
 	_busiest_btn.add_theme_font_size_override("font_size", 13)
 	_busiest_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.11, 0.30, 0.24, 0.96), 14, Color(0.32, 0.92, 0.62, 0.85), 2))

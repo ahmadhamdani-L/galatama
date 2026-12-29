@@ -64,8 +64,9 @@ func _on_native_fcm_token(token: String) -> void:
 		register_push_token(_cached_push_token)
 
 
-func _on_auth_succeeded(_profile: Dictionary) -> void:
-	track_event("login_success", {"provider": AuthenticationManager.auth_provider if AuthenticationManager != null else "guest"})
+func _on_auth_succeeded(profile: Dictionary) -> void:
+	var prov := String(profile.get("auth_provider", "guest"))
+	track_event("login_success", {"provider": prov})
 	if not _cached_push_token.is_empty():
 		register_push_token(_cached_push_token)
 

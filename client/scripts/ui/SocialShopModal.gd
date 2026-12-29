@@ -613,43 +613,68 @@ func _build_drawer_layout() -> void:
 
 	var shop_scroll := ScrollContainer.new()
 	shop_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	shop_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	shop_scroll.scroll_deadzone = 12
 	shop_page.add_child(shop_scroll)
 	_shop_box = VBoxContainer.new()
 	_shop_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_shop_box.mouse_filter = Control.MOUSE_FILTER_PASS
 	_shop_box.add_theme_constant_override("separation", 10)
 	shop_scroll.add_child(_shop_box)
+	_shop_box.child_entered_tree.connect(_pass_mouse_for_touch_scroll)
 
 	# PAGE 3: Friends, Clan & Account
 	var soc_page := ScrollContainer.new()
 	soc_page.set_anchors_preset(Control.PRESET_FULL_RECT)
+	soc_page.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	soc_page.scroll_deadzone = 12
 	content_holder.add_child(soc_page)
 	_pages.append(soc_page)
 	_social_box = VBoxContainer.new()
 	_social_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_social_box.mouse_filter = Control.MOUSE_FILTER_PASS
 	_social_box.add_theme_constant_override("separation", 10)
 	soc_page.add_child(_social_box)
+	_social_box.child_entered_tree.connect(_pass_mouse_for_touch_scroll)
 
 	# PAGE 4: 7-Day Daily Check-In & Daily Quests ("Misi & Absen")
 	var q_page := ScrollContainer.new()
 	q_page.set_anchors_preset(Control.PRESET_FULL_RECT)
+	q_page.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	q_page.scroll_deadzone = 12
 	content_holder.add_child(q_page)
 	_pages.append(q_page)
 	_quests_box = VBoxContainer.new()
 	_quests_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_quests_box.mouse_filter = Control.MOUSE_FILTER_PASS
 	_quests_box.add_theme_constant_override("separation", 10)
 	q_page.add_child(_quests_box)
+	_quests_box.child_entered_tree.connect(_pass_mouse_for_touch_scroll)
 
 	# PAGE 5: Authentic Galatama Bait, Species & Tackle Guide ("Panduan Ikan")
 	var g_page := ScrollContainer.new()
 	g_page.set_anchors_preset(Control.PRESET_FULL_RECT)
+	g_page.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	g_page.scroll_deadzone = 12
 	content_holder.add_child(g_page)
 	_pages.append(g_page)
 	_guide_box = VBoxContainer.new()
 	_guide_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_guide_box.mouse_filter = Control.MOUSE_FILTER_PASS
 	_guide_box.add_theme_constant_override("separation", 10)
 	g_page.add_child(_guide_box)
+	_guide_box.child_entered_tree.connect(_pass_mouse_for_touch_scroll)
 
 	_select_tab(0)
+
+
+func _pass_mouse_for_touch_scroll(node: Node) -> void:
+	if node is PanelContainer or node is BoxContainer or node is Label or node is GridContainer or node is HFlowContainer:
+		(node as Control).mouse_filter = Control.MOUSE_FILTER_PASS
+	for c in node.get_children():
+		_pass_mouse_for_touch_scroll(c)
+	if not node.child_entered_tree.is_connected(_pass_mouse_for_touch_scroll):
+		node.child_entered_tree.connect(_pass_mouse_for_touch_scroll)
 
 
 func _add_mini_wallet_chip(parent: HBoxContainer, icon_kind: String, init_text: String) -> Label:
