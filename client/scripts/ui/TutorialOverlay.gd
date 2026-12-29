@@ -443,11 +443,11 @@ func _show_quiz(graduating: bool, index: int) -> void:
 
 func _present_case() -> void:
 	var lesson: Dictionary = Lessons.get_case(_index)
-	_back.text = _t("tut_btn_skip") if _graduating else _t("tut_btn_back")
+	_back.text = _t("tut_btn_skip_play") if _graduating else _t("tut_btn_back")
 	_count.text = _t("tut_quiz_count", [_index + 1, Lessons.CASES.size()])
 	_topic.text = String(lesson["title"])
 	_question.text = String(lesson["question"])
-	_feedback.text = _t("tut_quiz_prompt")
+	_feedback.text = _t("tut_quiz_prompt_opt") if _graduating else _t("tut_quiz_prompt")
 	_feedback.modulate = Color.WHITE
 	var opts := [String(lesson["opt_a"]), String(lesson["opt_b"])]
 	for i in 2:

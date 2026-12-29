@@ -45,6 +45,7 @@ var _fight_fish_carp_anim: AnimationPlayer
 var _fight_active: bool = false
 var _fight_foul: bool = false
 var _fight_splash_cd: float = 0.0
+var _breach_tween: Tween = null
 
 var _approach_fish_root: Node3D
 var _approach_models: Dictionary = {}
@@ -382,8 +383,8 @@ func hide_active_fight_fish() -> void:
 
 
 func show_landed_fish_inspection(cam: Camera3D, payload: Dictionary) -> void:
-	hide_active_fight_fish()
 	if _inspect_root == null or cam == null:
+		hide_active_fight_fish()
 		return
 
 	var sp_id := String(payload.get("species_id", "lele_master"))
@@ -393,6 +394,42 @@ func show_landed_fish_inspection(cam: Camera3D, payload: Dictionary) -> void:
 	var has_ribbon := bool(payload.get("has_jackpot_ribbon", false))
 
 	var skey := resolve_species_key(sp_id)
+	var station := maxi(1, RoomManager.local_station_id)
+	var yaw := RoomManager.get_station_yaw(station)
+	var st_pos := RoomManager.get_station_world_position(station)
+	var lip_pos := st_pos + Vector3(0.0, 0.02, 1.55).rotated(Vector3.UP, yaw)
+
+	# Dramatic 0.52s surface breach right in front of the angler's lapak during serokan scoop!
+	if DisplayServer.get_name() != "headless" and _fight_fish_root != null:
+		_fight_active = false
+		_fight_fish_root.visible = true
+		for k in _fight_fish_models.keys():
+			var fm: Node3D = _fight_fish_models[k]
+			if fm != null:
+				fm.visible = (String(k) == skey)
+				if fm.visible:
+					apply_fish_morphology(fm, size_tier, weight_kg)
+					set_fish_thrash_shader(fm, 1.0)
+		_fight_fish_root.global_position = Vector3(lip_pos.x, -0.12, lip_pos.z)
+		_fight_fish_root.rotation = Vector3(-0.35, yaw + PI, 0.0)
+		if _breach_tween != null and _breach_tween.is_running():
+			_breach_tween.kill()
+		_breach_tween = create_tween()
+		_breach_tween.set_parallel(true)
+		_breach_tween.tween_property(_fight_fish_root, "global_position:y", 0.54, 0.24).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		_breach_tween.tween_property(_fight_fish_root, "rotation:x", 0.22, 0.24).set_trans(Tween.TRANS_SINE)
+		_breach_tween.tween_property(_fight_fish_root, "rotation:z", 0.36, 0.14).set_trans(Tween.TRANS_SINE)
+		_breach_tween.chain().tween_property(_fight_fish_root, "global_position:y", 0.14, 0.26).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		_breach_tween.parallel().tween_property(_fight_fish_root, "rotation:z", -0.28, 0.26).set_trans(Tween.TRANS_SINE)
+		trigger_water_splash(lip_pos, clampf(1.25 + weight_kg * 0.05, 1.25, 1.85))
+		if RoomManager._arena_node != null and RoomManager._arena_node.has_method("register_water_splash"):
+			RoomManager._arena_node.register_water_splash(lip_pos, 1.45)
+		get_tree().create_timer(0.24).timeout.connect(func():
+			trigger_water_splash(lip_pos + Vector3(0.18, 0.0, 0.12), 1.15)
+		)
+	else:
+		hide_active_fight_fish()
+		trigger_water_splash(lip_pos, 1.35)
 	for k in _inspect_models.keys():
 		var im: Node3D = _inspect_models[k]
 		if im != null:
@@ -453,13 +490,6 @@ func show_landed_fish_inspection(cam: Camera3D, payload: Dictionary) -> void:
 		_hook_halo_mat.albedo_color = Color(hcol.r, hcol.g, hcol.b, 0.88)
 		_hook_halo_mat.emission = hcol
 
-	# Trigger vivid bankside water splash at the pond lip as the angler scoops the fish, then cut after 0.65s to the Official Panitia Weigh-In Rig!
-	var station := maxi(1, RoomManager.local_station_id)
-	var yaw := RoomManager.get_station_yaw(station)
-	var st_pos := RoomManager.get_station_world_position(station)
-	var lip_pos := st_pos + Vector3(0.0, 0.02, 1.55).rotated(Vector3.UP, yaw)
-	trigger_water_splash(lip_pos, 1.35)
-
 	_return_cam = cam
 	_inspect_root.rotation = Vector3(0.0, yaw, 0.0)
 	_inspect_root.global_position = st_pos + Vector3(1.10, 1.02, -1.60).rotated(Vector3.UP, yaw)
@@ -469,8 +499,9 @@ func show_landed_fish_inspection(cam: Camera3D, payload: Dictionary) -> void:
 	_scale_cam.look_at(_inspect_root.to_global(Vector3(0.0, 0.24, -0.44)), Vector3.UP)
 	_inspect_timer = 6.2
 
-	# Brief 0.52s bankside serokan scoop moment before switching to close-up Panitia Weigh-Scale camera!
+	# Brief 0.52s bankside serokan breach moment before switching cleanly to close-up Panitia Weigh-Scale camera!
 	get_tree().create_timer(0.52).timeout.connect(func():
+		hide_active_fight_fish()
 		if _inspect_root != null and _inspect_root.visible and _inspect_timer > 0.0:
 			RoomManager.set_remote_nameplates_visible(false)
 			_scale_cam.make_current()

@@ -148,6 +148,8 @@ var _lapak_map_title_lbl: Label
 var _lapak_map_grid_a: GridContainer
 var _lapak_map_grid_b: GridContainer
 var _lapak_pick_btn: Button
+var _duel_banner: PanelContainer # DuelScoreBanner
+var _pond_event_banner: PanelContainer # PondEventBanner
 
 # Auth & Lobby inputs
 var _server_input: LineEdit
@@ -569,6 +571,7 @@ func _connect_signals() -> void:
 
 func _build_ui() -> void:
 	NetworkManager.message_received.connect(_show_final_scores)
+	NetworkManager.message_received.connect(_on_pond_event_message)
 	# ==========================================================================
 	# IN-GAME PREMIUM MOBILE HUD ROOT (EXACT MATCH TO REFERENCE SCREENSHOT!)
 	# ==========================================================================
@@ -583,6 +586,11 @@ func _build_ui() -> void:
 	_build_left_floating_live_leaderboard()
 	_build_bottom_left_joystick_and_location()
 	_build_right_edge_social_buttons()
+
+	_duel_banner = preload("res://scripts/ui/DuelScoreBanner.gd").new()
+	_ingame_hud_root.add_child(_duel_banner)
+	_pond_event_banner = preload("res://scripts/ui/PondEventBanner.gd").new()
+	_ingame_hud_root.add_child(_pond_event_banner)
 
 	# Contextual Fishing & Fight Overlay + Scene A Racik Umpan Overlay
 	_fishing_panel = FishingHUDPanelScript.new()
@@ -2708,6 +2716,12 @@ func _on_room_joined(_info: Dictionary) -> void:
 	_ingame_hud_root.visible = true
 	AudioManager.set_lobby_bgm_active(false)
 	AudioManager.set_pond_ambience_active(true)
+	if _duel_banner != null:
+		var is_duel := (RoomManager.current_room_type == "duel_1v1")
+		_duel_banner.set_duel_active(is_duel)
+		if is_duel:
+			_duel_banner.update_timer(int(RoomManager.room_summary.get("remaining_sec", 180)))
+			_duel_banner.update_scores(_lb_ctrl_ref.entries if _lb_ctrl_ref != null else [])
 	_refresh_telemetry_bar()
 	if _prefer_night_session:
 		_prefer_night_session = false
@@ -2723,6 +2737,10 @@ func _on_room_left(_reason: String) -> void:
 		_lapak_rec_card.visible = false
 	if _lapak_map_modal != null:
 		_lapak_map_modal.visible = false
+	if _duel_banner != null:
+		_duel_banner.set_duel_active(false)
+	if _pond_event_banner != null:
+		_pond_event_banner.visible = false
 	_was_disconnected_in_room = false
 	if _reconnect_banner != null:
 		_reconnect_banner.visible = false
@@ -2745,6 +2763,13 @@ func _on_room_snapshot(summary: Dictionary, _count: int) -> void:
 	var rem := int(summary.get("remaining_sec", 0))
 	if rem > 0:
 		_round_clock_lbl.text = _format_hms(rem)
+	if _duel_banner != null:
+		var is_duel := (RoomManager.current_room_type == "duel_1v1")
+		_duel_banner.set_duel_active(is_duel)
+		if is_duel:
+			if rem > 0:
+				_duel_banner.update_timer(rem)
+			_duel_banner.update_scores(_lb_ctrl_ref.entries if _lb_ctrl_ref != null else [])
 	_refresh_telemetry_bar()
 	_refresh_lapak_recommendation()
 
@@ -2758,6 +2783,8 @@ func _on_stations_changed(_st: Dictionary) -> void:
 
 func _on_live_leaderboard_updated(_mode: String, entries: Array) -> void:
 	_populate_live_lb_rows(entries)
+	if _duel_banner != null and _duel_banner.visible:
+		_duel_banner.update_scores(entries)
 
 
 func _on_tourney_timer_updated(st: String, rem_sec: int) -> void:
@@ -2765,6 +2792,31 @@ func _on_tourney_timer_updated(st: String, rem_sec: int) -> void:
 	var st_key: String = String(st_keys.get(st, "tourney_st_active"))
 	_round_title_lbl.text = LocalizationManager.t(st_key) if LocalizationManager != null else {"ENDING": "Selesai", "ACTIVE": "Turnamen", "WAITING": "Menunggu"}.get(st, "Turnamen")
 	_round_clock_lbl.text = _format_hms(maxi(0, rem_sec))
+	if _duel_banner != null and _duel_banner.visible:
+		_duel_banner.update_timer(rem_sec)
+
+
+func _on_pond_event_message(kind: String, payload: Dictionary, _env: Dictionary) -> void:
+	if kind != "POND_EVENT" or _pond_event_banner == null:
+		return
+	var ev := String(payload.get("event", ""))
+	var dur := float(payload.get("duration_sec", 12.0))
+	var title := String(payload.get("title", ""))
+	var sub := String(payload.get("subtitle", ""))
+	if LocalizationManager != null:
+		if ev == "feeding_frenzy":
+			title = LocalizationManager.t("pond_ev_frenzy_t")
+			sub = LocalizationManager.t("pond_ev_frenzy_s")
+		elif ev == "last_two_minutes":
+			title = LocalizationManager.t("pond_ev_last2_t")
+			sub = LocalizationManager.t("pond_ev_last2_s")
+		elif ev == "duel_final_sprint":
+			title = LocalizationManager.t("pond_ev_duel30_t")
+			sub = LocalizationManager.t("pond_ev_duel30_s")
+	AudioManager.play_toa_announcement()
+	_pond_event_banner.show_pond_event(ev, title, sub, dur)
+	if ev == "feeding_frenzy" and RoomManager._arena_node != null and RoomManager._arena_node.has_method("trigger_feeding_frenzy"):
+		RoomManager._arena_node.trigger_feeding_frenzy(dur)
 
 
 func _show_trophy_toast(msg: String) -> void:

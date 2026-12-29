@@ -80,6 +80,23 @@ func _run() -> void:
 	ui._open_lapak_map_modal()
 	check(ui._fishing_panel._weigh_card != null, "Modular WeighInCardBuilder created _weigh_card cleanly")
 
+	# 6. Verify Gameplay Feel Upgrades (Line Clip, Twitch, Strike Callout, Counter-Steer, Duel VS Banner, Pond Event Banner, 1-Tap Re-Craft)
+	var hud = ui._fishing_panel
+	check(hud._line_clip_btn != null and hud._twitch_btn != null and hud._quick_recraft_btn != null, "Line Clip, Twitch, and 1-Tap Re-Craft HUD controls exist")
+	hud._toggle_line_clip()
+	check(hud._line_clip_enabled, "Line Clip (Nitik Spot) toggles ON cleanly")
+	hud._fight_feedback.show_strike_quality("perfect")
+	hud._fight_feedback.update_fight_cues(true, 0.75, false, true, "patin", "fish_run")
+	check(hud._fight_feedback._left_pill.visible and not hud._fight_feedback._right_pill.visible, "Counter-Steer overlay points opposite fish pull direction")
+	inv.save_last_crafted_recipe("Oplosan Test", {"ing_pelet_halus": 2}, 0.5, 0.6, "medium", "lele_master")
+	check(inv.has_last_crafted_recipe(), "1-Tap Re-Craft persists last bait recipe")
+	ui._duel_banner.set_duel_active(true)
+	ui._duel_banner.update_timer(25)
+	ui._duel_banner.update_scores([{"player_id": "other", "display_name": "Rival", "best_fish_kg": 4.5}])
+	check(ui._duel_banner.visible, "Duel 1v1 Head-to-Head VS Banner renders cleanly")
+	ui._on_pond_event_message("POND_EVENT", {"event": "feeding_frenzy", "duration_sec": 45}, {})
+	check(ui._pond_event_banner.visible, "Pond Event Banner renders Feeding Frenzy TOA cleanly")
+
 	main.queue_free()
 	for _i in range(4):
 		await process_frame

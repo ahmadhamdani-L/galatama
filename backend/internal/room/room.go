@@ -632,14 +632,55 @@ func (r *Room) Run(ctx context.Context) {
 				"weather_changed": weatherChanged,
 			}, "")
 		}
-		if r.cfg.RoomType == TypeTournament && state == StateActive && remainingSec > 0 {
+		// Periodic Dynamic Pond Drama: "Tebar Indukan / Feeding Frenzy" every 150s for 45s!
+		if len(members) > 0 {
+			frenzyPhase := weatherTickSec % 150
+			if frenzyPhase == 90 {
+				conditions.FishActivity = "frenzy"
+				// Gently accelerate waiting encounters during frenzy so players feel the sudden feeding rush!
+				for _, enc := range encounters {
+					if enc != nil && enc.ResultState == "active" && enc.HookedAt.IsZero() {
+						rem := enc.BiteAt.Sub(now)
+						if rem > 1500*time.Millisecond {
+							enc.BiteAt = now.Add(time.Duration(float64(rem) * 0.68))
+							enc.BiteExpiresAt = enc.BiteAt.Add(2200 * time.Millisecond)
+						}
+					}
+				}
+				broadcast("POND_EVENT", map[string]any{
+					"event":        "feeding_frenzy",
+					"duration_sec": 45,
+					"title":        "TEBAR INDUKAN • JAM MAKAN IKAN!",
+					"subtitle":     "Ikan sedang sangat aktif menyambar selama 45 detik!",
+				}, "")
+			} else if frenzyPhase == 135 && conditions.FishActivity == "frenzy" {
+				conditions.FishActivity = "active"
+			}
+		}
+		isTimedMatch := r.cfg.RoomType == TypeTournament || r.cfg.RoomType == TypeDuel
+		if isTimedMatch && state == StateActive && remainingSec > 0 {
 			remainingSec--
+			if r.cfg.RoomType == TypeTournament && remainingSec == 120 && len(members) > 0 {
+				broadcast("POND_EVENT", map[string]any{
+					"event":        "last_two_minutes",
+					"duration_sec": 12,
+					"title":        "2 MENIT TERAKHIR — LAST CALL!",
+					"subtitle":     "Kejar rekor Induk C1–C3 & Total Wilayah sebelum peluit akhir!",
+				}, "")
+			} else if r.cfg.RoomType == TypeDuel && remainingSec == 30 && len(members) > 0 {
+				broadcast("POND_EVENT", map[string]any{
+					"event":        "duel_final_sprint",
+					"duration_sec": 10,
+					"title":        "30 DETIK TERAKHIR DUEL 1v1!",
+					"subtitle":     "Kesempatan terakhir menyalip berat ikan lawan!",
+				}, "")
+			}
 			participants := peakPlayers
 			if len(members) > participants {
 				participants = len(members)
 			}
 			tier := tournament.ResolvePrizeTier(participants)
-			if remainingSec%5 == 0 || remainingSec <= 10 {
+			if remainingSec%5 == 0 || remainingSec <= 10 || r.cfg.RoomType == TypeDuel {
 				broadcast("TOURNAMENT_STATE", map[string]any{
 					"state":             state,
 					"remaining_sec":     remainingSec,
@@ -674,7 +715,7 @@ func (r *Room) Run(ctx context.Context) {
 				}
 			}
 			updateSummary()
-		} else if r.cfg.RoomType == TypeTournament && state == StateEnding {
+		} else if isTimedMatch && state == StateEnding {
 			endingSec++
 			if len(members) == 0 || endingSec >= 15 {
 				r.Close()

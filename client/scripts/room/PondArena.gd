@@ -51,6 +51,7 @@ var _hotspot_actors: Array[Node3D] = []
 var _hotspot_targets: Array[Vector3] = []
 var _hotspot_radii: Array[float] = []
 var _hotspot_pulse_t: float = 0.0
+var _frenzy_remaining: float = 0.0
 var _offline_drift_t: float = 0.0
 var _rain_particles: CPUParticles3D
 var _active_weather: String = "clear"
@@ -127,6 +128,15 @@ func update_pond_wind(wind_dir: Vector2, wind_speed_mps: float, turbidity_val: f
 	water_material.set_shader_parameter("wind_direction", wind_dir)
 	water_material.set_shader_parameter("wind_speed", _wind_strength_mps)
 	water_material.set_shader_parameter("turbidity", clampf(turbidity_val + 0.30, 0.35, 0.92))
+
+
+func trigger_feeding_frenzy(duration_sec: float = 45.0) -> void:
+	_frenzy_remaining = maxf(_frenzy_remaining, duration_sec)
+	# Immediately kick off lively surface ripples at all active fish hotspots
+	for act in _hotspot_actors:
+		if is_instance_valid(act) and act.visible:
+			_ripples[_ripple_slot] = Vector4(act.position.x, act.position.z, 0.0, 0.78)
+			_ripple_slot = (_ripple_slot + 1) % 8
 
 
 func trigger_staff_babon_applause() -> void:
@@ -291,15 +301,18 @@ func _process(delta: float) -> void:
 			var ring_s: float = clampf(_hotspot_radii[hi] * 0.34, 0.75, 1.65)
 			act.scale = Vector3(ring_s, 1.0, ring_s)
 
-	# Periodically emit a subtle natural Blukutuk surface ripple from one active fish hotspot
+	# Periodically emit a subtle natural Blukutuk surface ripple from one active fish hotspot (2.5x livelier during Feeding Frenzy!)
+	if _frenzy_remaining > 0.0:
+		_frenzy_remaining = maxf(0.0, _frenzy_remaining - delta)
 	_hotspot_pulse_t += delta
-	if _hotspot_pulse_t >= 1.35:
+	var pulse_interval := 0.52 if _frenzy_remaining > 0.0 else 1.35
+	if _hotspot_pulse_t >= pulse_interval:
 		_hotspot_pulse_t = 0.0
 		if not _hotspot_actors.is_empty():
 			var pick: int = randi() % _hotspot_actors.size()
 			if _hotspot_actors[pick].visible:
 				var hp: Vector3 = _hotspot_actors[pick].position
-				_ripples[_ripple_slot] = Vector4(hp.x, hp.z, 0.0, 0.42)
+				_ripples[_ripple_slot] = Vector4(hp.x, hp.z, 0.0, 0.72 if _frenzy_remaining > 0.0 else 0.42)
 				_ripple_slot = (_ripple_slot + 1) % 8
 
 	if _rain_particles != null and _rain_particles.emitting:
@@ -1161,17 +1174,35 @@ func _apply_venue(pond: String) -> void:
 	if water_material != null:
 		match pond:
 			"pond_cikole":
-				water_material.set_shader_parameter("shallow_color", Color(0.14, 0.36, 0.28))
-				water_material.set_shader_parameter("deep_color", Color(0.05, 0.16, 0.14))
+				# Clear emerald mountain spring water
+				water_material.set_shader_parameter("shallow_murky_color", Color(0.16, 0.38, 0.28))
+				water_material.set_shader_parameter("mid_turbid_color", Color(0.10, 0.28, 0.22))
+				water_material.set_shader_parameter("deep_trench_color", Color(0.04, 0.14, 0.13))
+				water_material.set_shader_parameter("turbidity", 0.46)
 			"pond_bogor_vip":
-				water_material.set_shader_parameter("shallow_color", Color(0.12, 0.34, 0.38))
-				water_material.set_shader_parameter("deep_color", Color(0.03, 0.14, 0.20))
+				# Deep sapphire-jade trophy lake
+				water_material.set_shader_parameter("shallow_murky_color", Color(0.14, 0.34, 0.34))
+				water_material.set_shader_parameter("mid_turbid_color", Color(0.08, 0.24, 0.26))
+				water_material.set_shader_parameter("deep_trench_color", Color(0.03, 0.12, 0.16))
+				water_material.set_shader_parameter("turbidity", 0.54)
 			"pond_subang":
-				water_material.set_shader_parameter("shallow_color", Color(0.24, 0.34, 0.18))
-				water_material.set_shader_parameter("deep_color", Color(0.09, 0.15, 0.07))
+				# Warm sunlit golden-olive carp pond
+				water_material.set_shader_parameter("shallow_murky_color", Color(0.30, 0.34, 0.14))
+				water_material.set_shader_parameter("mid_turbid_color", Color(0.19, 0.27, 0.10))
+				water_material.set_shader_parameter("deep_trench_color", Color(0.09, 0.16, 0.06))
+				water_material.set_shader_parameter("turbidity", 0.68)
+			"pond_bekasi":
+				# Dark deep monster catfish/arapaima trench
+				water_material.set_shader_parameter("shallow_murky_color", Color(0.22, 0.22, 0.14))
+				water_material.set_shader_parameter("mid_turbid_color", Color(0.12, 0.16, 0.11))
+				water_material.set_shader_parameter("deep_trench_color", Color(0.04, 0.08, 0.07))
+				water_material.set_shader_parameter("turbidity", 0.84)
 			_:
-				water_material.set_shader_parameter("shallow_color", Color(0.22, 0.32, 0.16))
-				water_material.set_shader_parameter("deep_color", Color(0.08, 0.14, 0.06))
+				# Classic Jakarta Galatama Lele murky greenish-brown empang
+				water_material.set_shader_parameter("shallow_murky_color", Color(0.28, 0.30, 0.12))
+				water_material.set_shader_parameter("mid_turbid_color", Color(0.16, 0.25, 0.09))
+				water_material.set_shader_parameter("deep_trench_color", Color(0.08, 0.16, 0.06))
+				water_material.set_shader_parameter("turbidity", 0.74)
 	_rebuild_venue_3d_architecture(pond)
 	var texture := sponsor_art.get(pond) as Texture2D
 	for face in sponsor_faces:

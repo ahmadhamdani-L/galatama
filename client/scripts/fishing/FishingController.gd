@@ -92,6 +92,8 @@ var active_hook_location: String = ""
 var active_foul_hooked: bool = false
 var active_size_tier: String = "medium"
 var active_fish_family: String = "catfish"
+var last_strike_quality: String = ""
+var _last_twitch_msec: int = 0
 var fishdex_entries: Dictionary = {}
 
 var _hud_elapsed := 0.0
@@ -241,6 +243,34 @@ func set_rig_type(rt: String) -> void:
 	current_rig_type = "glosor" if rt == "glosor" else "float"
 	if current_rig_type == "glosor":
 		current_depth_setting = "bottom"
+
+
+func perform_twitch() -> bool:
+	var now := Time.get_ticks_msec()
+	if now - _last_twitch_msec < 2800:
+		return false
+	_last_twitch_msec = now
+	AudioManager.play_feeding_nibble("subtle_nibble")
+	HapticManager.play_nibble()
+	if RoomManager._local_player != null:
+		var lp = RoomManager._local_player
+		if lp.get("_fishing_rig") != null and lp._fishing_rig.has_method("trigger_twitch_pulse"):
+			lp._fishing_rig.trigger_twitch_pulse()
+		if lp.get("_humanoid") != null:
+			lp._humanoid.set_rod_bend(0.32)
+			get_tree().create_timer(0.22).timeout.connect(func():
+				if is_instance_valid(lp) and lp.get("_humanoid") != null and not lp.reeling:
+					lp._humanoid.set_rod_bend(0.08)
+			)
+	if RoomManager.current_mode == RoomManager.GameMode.SINGLEPLAYER_PRACTICE and _offline_phase == "waiting_bite":
+		_offline_timer = maxf(0.35, _offline_timer - 0.70)
+	return true
+
+
+func apply_strike_quality(quality: String) -> void:
+	last_strike_quality = quality
+	if quality == "perfect" and RoomManager.current_mode == RoomManager.GameMode.SINGLEPLAYER_PRACTICE and _fight != null:
+		_fight.current_stamina_ratio = maxf(0.60, _fight.current_stamina_ratio - 0.12)
 
 
 func cycle_rig_type() -> String:

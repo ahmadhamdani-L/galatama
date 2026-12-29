@@ -47,6 +47,8 @@ var badge_visible: bool = false
 var badge_text: String = ""
 var badge_world_anchor: Vector3 = Vector3.ZERO
 var _feeding_nibble_timer: float = 0.0
+var _twitch_pulse_timer: float = 0.0
+var line_clip_active: bool = false
 var _active_bite_style: String = "catfish_slide" # carp_lift | catfish_slide | bawal_snap | patin_steady
 var _bite_elapsed: float = 0.0
 
@@ -393,6 +395,22 @@ func set_distance_badge(dist_m: float, visible_flag: bool, prefix: String = "") 
 		_dist_pill_lbl.visible = false
 
 
+func set_line_clip_active(clipped: bool) -> void:
+	line_clip_active = clipped
+	if _aim_ring_mat != null:
+		var col := Color(1.0, 0.84, 0.22, 0.92) if clipped else Color(0.28, 0.96, 0.68, 0.82)
+		_aim_ring_mat.albedo_color = col
+		_aim_ring_mat.emission = col
+
+
+func trigger_twitch_pulse() -> void:
+	if not has_bobber or is_in_flight or is_fighting:
+		return
+	_twitch_pulse_timer = 0.42
+	_feeding_nibble_timer = maxf(_feeding_nibble_timer, 0.45)
+	_notify_arena_splash(current_bobber_world, 0.48)
+
+
 func set_bite_active(bite_style: String = "") -> void:
 	if not bite_style.is_empty():
 		_active_bite_style = bite_style
@@ -510,6 +528,12 @@ func update_frame(delta: float, rod_tip_world: Vector3) -> void:
 		var bob_y: float = -0.02 + sin(_wave_time * 3.1) * 0.022
 		var tilt_z: float = sin(_wave_time * 2.4) * 4.5
 		var rip_scale: float = 0.85 + sin(_wave_time * 2.5) * 0.16
+		if _twitch_pulse_timer > 0.0:
+			_twitch_pulse_timer = maxf(0.0, _twitch_pulse_timer - delta)
+			var tp := sin((_twitch_pulse_timer / 0.42) * PI)
+			bob_y -= tp * 0.065
+			tilt_z += tp * 14.0
+			rip_scale += tp * 0.55
 
 		if is_biting:
 			_bite_elapsed += delta

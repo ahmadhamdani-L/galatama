@@ -946,6 +946,10 @@ func _on_campur_pressed() -> void:
 	if stage != null:
 		stage.play_mix_animation()
 
+	var rec_name := "Racikan %s" % String(_last_profile.get("aroma_label", "Galatama")).left(18)
+	if InventoryController != null:
+		InventoryController.save_last_crafted_recipe(rec_name, active_ings, _liquid_ratio, _knead_level, _bait_size, "lele_master")
+
 	if RoomManager.current_mode == RoomManager.GameMode.SINGLEPLAYER_PRACTICE:
 		for k in active_ings.keys():
 			_offline_stock[k] = maxi(0, int(_offline_stock.get(k, 0)) - int(active_ings[k]))
@@ -960,7 +964,6 @@ func _on_campur_pressed() -> void:
 		_rule_lbl.modulate = Color(0.45, 1.0, 0.65)
 		return
 
-	var rec_name := "Racikan %s" % String(_last_profile.get("aroma_label", "Galatama")).left(18)
 	InventoryController.craft_oplosan_detailed(rec_name, active_ings, _liquid_ratio, _knead_level, _bait_size, "lele_master")
 
 

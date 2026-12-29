@@ -15,6 +15,7 @@ signal pond_presets_updated()
 signal clan_war_updated(entries: Array)
 
 const PRESET_SAVE_PATH := "user://pond_loadout_presets.cfg"
+const LAST_RECIPE_SAVE_PATH := "user://last_bait_recipe.cfg"
 const AdMobCfg := preload("res://scripts/monetization/AdMobConfig.gd")
 
 var shop_catalog: Dictionary = {}
@@ -27,6 +28,7 @@ var current_season_info: Dictionary = {}
 var pending_season_rewards: Array = []
 var pond_loadout_presets: Dictionary = {} # pond_id -> {rod_id, reel_id, line_id, hook_id, bait_id}
 var auto_apply_pond_preset: bool = true
+var last_crafted_recipe: Dictionary = {} # {recipe_name, ingredients, liquid_ratio, knead_level, bait_size, target_species}
 var clan_war_entries: Array = []
 var ad_ticket_status: Dictionary = {
 	"ads_watched_toward_next": 0,
@@ -83,6 +85,7 @@ func _ready() -> void:
 	_http_test_bait.request_completed.connect(_on_test_bait_completed)
 	_http_ret.request_completed.connect(_on_ret_completed)
 	_load_pond_loadout_presets()
+	_load_last_crafted_recipe()
 	_init_native_mobile_plugins()
 
 
@@ -223,6 +226,60 @@ func _on_season_completed(_res: int, code: int, _hdrs: PackedStringArray, body: 
 	if typeof(d.get("pending_rewards")) == TYPE_ARRAY:
 		pending_season_rewards = d["pending_rewards"]
 	season_info_updated.emit(current_season_info, pending_season_rewards)
+
+
+func _load_last_crafted_recipe() -> void:
+	last_crafted_recipe.clear()
+	var cfg := ConfigFile.new()
+	if cfg.load(LAST_RECIPE_SAVE_PATH) != OK:
+		return
+	var ings = cfg.get_value("recipe", "ingredients", {})
+	if typeof(ings) != TYPE_DICTIONARY or (ings as Dictionary).is_empty():
+		return
+	last_crafted_recipe = {
+		"recipe_name": String(cfg.get_value("recipe", "recipe_name", "Racikan Favorit")),
+		"ingredients": ings,
+		"liquid_ratio": float(cfg.get_value("recipe", "liquid_ratio", 0.50)),
+		"knead_level": float(cfg.get_value("recipe", "knead_level", 0.55)),
+		"bait_size": String(cfg.get_value("recipe", "bait_size", "medium")),
+		"target_species": String(cfg.get_value("recipe", "target_species", "lele_master")),
+	}
+
+
+func save_last_crafted_recipe(recipe_name: String, ingredients: Dictionary, liquid_ratio: float, knead_level: float, bait_size: String, target_species: String = "lele_master") -> void:
+	if ingredients.is_empty():
+		return
+	last_crafted_recipe = {
+		"recipe_name": recipe_name,
+		"ingredients": ingredients.duplicate(true),
+		"liquid_ratio": liquid_ratio,
+		"knead_level": knead_level,
+		"bait_size": bait_size,
+		"target_species": target_species,
+	}
+	var cfg := ConfigFile.new()
+	for k in last_crafted_recipe.keys():
+		cfg.set_value("recipe", String(k), last_crafted_recipe[k])
+	cfg.save(LAST_RECIPE_SAVE_PATH)
+
+
+func has_last_crafted_recipe() -> bool:
+	return not last_crafted_recipe.is_empty() and typeof(last_crafted_recipe.get("ingredients")) == TYPE_DICTIONARY and not (last_crafted_recipe["ingredients"] as Dictionary).is_empty()
+
+
+func quick_recraft_last_bait() -> bool:
+	if not has_last_crafted_recipe():
+		return false
+	var r := last_crafted_recipe
+	craft_oplosan_detailed(
+		String(r.get("recipe_name", "Racikan Favorit")),
+		r["ingredients"],
+		float(r.get("liquid_ratio", 0.50)),
+		float(r.get("knead_level", 0.55)),
+		String(r.get("bait_size", "medium")),
+		String(r.get("target_species", "lele_master"))
+	)
+	return true
 
 
 func _load_pond_loadout_presets() -> void:
