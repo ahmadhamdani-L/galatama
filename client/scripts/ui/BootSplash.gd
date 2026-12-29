@@ -207,6 +207,8 @@ func _process(delta: float) -> void:
 			return
 
 	var paced_progress := clampf(_elapsed / maxf(0.05, _min_showcase_sec), 0.0, 1.0)
+	if not _shaders_ready and _elapsed >= 3.5:
+		_shaders_ready = true
 	var target_progress := minf(real_progress, paced_progress) if status != ResourceLoader.THREAD_LOAD_LOADED else paced_progress
 	_display_progress = lerpf(_display_progress, maxf(_display_progress, target_progress), minf(1.0, delta * 9.0))
 	if paced_progress >= 0.99 and status == ResourceLoader.THREAD_LOAD_LOADED:

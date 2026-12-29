@@ -21,6 +21,7 @@ var _http: HTTPRequest
 var _pending_action: String = ""
 var _last_guest_name: String = ""
 var _guest_retry_count: int = 0
+var _guest_recreate_attempted: bool = false
 
 
 func _ready() -> void:
@@ -263,6 +264,15 @@ func _on_http_completed(_result: int, response_code: int, _headers: PackedString
 	if _pending_action == "guest_setup":
 		_finish_guest_setup(data if response_code >= 200 and response_code < 300 else {})
 		return
+
+	if response_code == 401 and _pending_action == "guest_login" and has_saved_guest_credentials() and not _guest_recreate_attempted:
+		# Saved guest credentials are no longer valid on this server (e.g. switched server or restarted local dev memory server).
+		# Clear stale local guest file once and register a fresh guest cleanly instead of soft-locking login.
+		_guest_recreate_attempted = true
+		clear_saved_credentials()
+		call_deferred("login_as_guest", _last_guest_name)
+		return
+	_guest_recreate_attempted = false
 
 	if response_code < 200 or response_code >= 300:
 		var err_obj: Dictionary = data.get("error", {}) if typeof(data.get("error", {})) == TYPE_DICTIONARY else {}
