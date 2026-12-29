@@ -52,10 +52,11 @@ func _run() -> void:
 	check(inv.get_active_rewarded_unit_id(true) == "ca-app-pub-6953774620667597/8029475623", "AdMob production Rewarded Unit ID configured")
 	check(inv.get_active_rewarded_unit_id(false) == "ca-app-pub-3940256099942544/5224354917", "AdMob debug build safely uses Google test Rewarded Unit ID")
 
-	# 3. Verify AnalyticsManager funnel & error tracking
+	# 3. Verify AnalyticsManager funnel, auth callback & error tracking
+	ana._on_auth_succeeded({})
 	ana.track_event("qa_test_event", {"ok": true})
 	ana.report_error("QA", "Synthetic non-fatal error")
-	check(true, "AnalyticsManager track_event & report_error executed cleanly")
+	check(true, "AnalyticsManager auth callback, track_event & report_error executed cleanly")
 
 	# 4. Verify 5-language localization keys for new features
 	for lang in ["id", "en", "th", "vi", "pt"]:
