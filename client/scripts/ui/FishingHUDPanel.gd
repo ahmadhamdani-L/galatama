@@ -42,6 +42,11 @@ var _weigh_spin_hint_lbl: Label
 var _shutter_flash: ColorRect
 var _chum_used_local: int = 0
 var _last_photo_path: String = ""
+var _last_weigh_meta: Dictionary = {}
+var _strike_sweet_green: ColorRect
+var _strike_sweet_gold: ColorRect
+var _strike_late_red: ColorRect
+var _strike_cb_symbols: Label
 var _fight_telemetry_pill: PanelContainer
 var _fight_telemetry_lbl: Label
 var _spool_dir_widget: Control
@@ -705,29 +710,43 @@ func _build_strike_duel_and_alert_ui() -> void:
 	_strike_track.add_child(st_bg)
 
 	# Sweet spot 0%..68% (Gold peak 15%..55%, Emerald edges, Red late danger 68%..100%)
-	var sweet_green := ColorRect.new()
-	sweet_green.anchor_left = 0.0
-	sweet_green.anchor_right = 0.68
-	sweet_green.anchor_top = 0.0
-	sweet_green.anchor_bottom = 1.0
-	sweet_green.color = Color(0.16, 0.86, 0.46, 0.85)
-	_strike_track.add_child(sweet_green)
+	_strike_sweet_green = ColorRect.new()
+	_strike_sweet_green.anchor_left = 0.0
+	_strike_sweet_green.anchor_right = 0.68
+	_strike_sweet_green.anchor_top = 0.0
+	_strike_sweet_green.anchor_bottom = 1.0
+	_strike_sweet_green.color = Color(0.16, 0.86, 0.46, 0.85)
+	_strike_track.add_child(_strike_sweet_green)
 
-	var sweet_gold := ColorRect.new()
-	sweet_gold.anchor_left = 0.14
-	sweet_gold.anchor_right = 0.52
-	sweet_gold.anchor_top = 0.0
-	sweet_gold.anchor_bottom = 1.0
-	sweet_gold.color = Color(1.0, 0.84, 0.22, 0.94)
-	_strike_track.add_child(sweet_gold)
+	_strike_sweet_gold = ColorRect.new()
+	_strike_sweet_gold.anchor_left = 0.14
+	_strike_sweet_gold.anchor_right = 0.52
+	_strike_sweet_gold.anchor_top = 0.0
+	_strike_sweet_gold.anchor_bottom = 1.0
+	_strike_sweet_gold.color = Color(1.0, 0.84, 0.22, 0.94)
+	_strike_track.add_child(_strike_sweet_gold)
 
-	var late_red := ColorRect.new()
-	late_red.anchor_left = 0.68
-	late_red.anchor_right = 1.0
-	late_red.anchor_top = 0.0
-	late_red.anchor_bottom = 1.0
-	late_red.color = Color(0.92, 0.22, 0.22, 0.88)
-	_strike_track.add_child(late_red)
+	_strike_late_red = ColorRect.new()
+	_strike_late_red.anchor_left = 0.68
+	_strike_late_red.anchor_right = 1.0
+	_strike_late_red.anchor_top = 0.0
+	_strike_late_red.anchor_bottom = 1.0
+	_strike_late_red.color = Color(0.92, 0.22, 0.22, 0.88)
+	_strike_track.add_child(_strike_late_red)
+
+	_strike_cb_symbols = Label.new()
+	_strike_cb_symbols.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_strike_cb_symbols.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_strike_cb_symbols.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_strike_cb_symbols.add_theme_font_size_override("font_size", 11)
+	_strike_cb_symbols.modulate = Color(0.05, 0.08, 0.12)
+	_strike_cb_symbols.text = "  ✓        ★ SWEET ★        ✓             ✖"
+	_strike_cb_symbols.visible = false
+	_strike_track.add_child(_strike_cb_symbols)
+	if GraphicsSettingsManager != null:
+		if not GraphicsSettingsManager.colorblind_changed.is_connected(_apply_colorblind_palette):
+			GraphicsSettingsManager.colorblind_changed.connect(_apply_colorblind_palette)
+		_apply_colorblind_palette(GraphicsSettingsManager.colorblind_mode)
 
 	_strike_cursor = ColorRect.new()
 	_strike_cursor.color = Color(1.0, 1.0, 1.0, 0.98)
@@ -1036,6 +1055,17 @@ func _on_chum_accepted(payload: Dictionary) -> void:
 			_wait_bottom_lbl.text = LocalizationManager.t("hud_chum_tossed", [dist_m]) if LocalizationManager != null else ("Bom umpan mendarat (%.1f m)! Aroma & ikan mendekat!" % dist_m)
 
 
+func _apply_colorblind_palette(enabled: bool) -> void:
+	if _strike_sweet_green != null:
+		_strike_sweet_green.color = Color(0.22, 0.58, 0.88, 0.92) if enabled else Color(0.16, 0.86, 0.46, 0.85)
+	if _strike_sweet_gold != null:
+		_strike_sweet_gold.color = Color(0.98, 0.90, 0.26, 0.98) if enabled else Color(1.0, 0.84, 0.22, 0.94)
+	if _strike_late_red != null:
+		_strike_late_red.color = Color(0.84, 0.37, 0.0, 0.95) if enabled else Color(0.92, 0.22, 0.22, 0.88)
+	if _strike_cb_symbols != null:
+		_strike_cb_symbols.visible = enabled
+
+
 func _on_save_trophy_photo_pressed() -> void:
 	AudioManager.play_camera_shutter()
 	if _shutter_flash != null:
@@ -1046,17 +1076,44 @@ func _on_save_trophy_photo_pressed() -> void:
 		tw.tween_callback(func(): _shutter_flash.visible = false)
 	var dir_abs := ProjectSettings.globalize_path("user://babon_photos")
 	DirAccess.make_dir_recursive_absolute(dir_abs)
-	var fname := "galatama_babon_%d.png" % Time.get_ticks_msec()
+	var ts_ms := Time.get_ticks_msec()
+	var fname := "galatama_babon_%d.png" % ts_ms
 	var full_path := dir_abs.path_join(fname)
 	var img := get_viewport().get_texture().get_image()
 	if img != null:
 		img.save_png(full_path)
 	_last_photo_path = full_path
+	_append_trophy_album_entry(fname, full_path)
 	if _photo_btn != null:
 		_photo_btn.text = LocalizationManager.t("weigh_photo_saved") if LocalizationManager != null else "✓ Foto Tersimpan!"
 	if _weigh_notes_lbl != null:
-		_weigh_notes_lbl.text = LocalizationManager.t("weigh_photo_path_fmt", [fname]) if LocalizationManager != null else ("📸 Foto Babon tersimpan (%s)" % fname)
+		_weigh_notes_lbl.text = LocalizationManager.t("album_saved_toast") if LocalizationManager != null else ("📸 Foto Babon tersimpan (%s)" % fname)
 	_weigh_timer = maxf(_weigh_timer, 7.5)
+
+
+func _append_trophy_album_entry(fname: String, full_path: String) -> void:
+	var idx_path := ProjectSettings.globalize_path("user://babon_photos/album_index.json")
+	var items: Array = []
+	if FileAccess.file_exists(idx_path):
+		var raw := FileAccess.get_file_as_string(idx_path)
+		var parsed: Variant = JSON.parse_string(raw)
+		if typeof(parsed) == TYPE_ARRAY:
+			items = parsed
+	items.push_front({
+		"file": fname,
+		"path": full_path,
+		"species": String(_last_weigh_meta.get("species", "Lele Galatama")),
+		"weight_kg": float(_last_weigh_meta.get("weight_kg", 0.0)),
+		"pond": String(_last_weigh_meta.get("pond", RoomManager.active_pond_rules.get("venue_name", "Galatama"))),
+		"valid": bool(_last_weigh_meta.get("valid", true)),
+		"saved_at": Time.get_datetime_string_from_system(),
+	})
+	if items.size() > 30:
+		items.resize(30)
+	var f := FileAccess.open(idx_path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(items, "  "))
+		f.close()
 
 
 func _input(event: InputEvent) -> void:
@@ -1749,8 +1806,13 @@ func _on_fight_state_updated(st: Dictionary) -> void:
 	var reel_key := "hud_load_reel_out" if out_spd > 0.12 else ("hud_load_reel_in" if fight_ctrl.current_reel_rate > 0.35 else "hud_load_reel_idle")
 	var line_state := LocalizationManager.t(line_key) if LocalizationManager != null else ("KRITIS" if tens >= 0.84 else ("Kendur" if tens < 0.2 else "Aman"))
 	var reel_state := LocalizationManager.t(reel_key) if LocalizationManager != null else ("Ulur" if out_spd > 0.12 else ("Gulung" if fight_ctrl.current_reel_rate > 0.35 else "Siaga"))
-	_load_label.text = LocalizationManager.t("hud_load_fmt", [line_state, roundi(tens * 100), load_pct, reel_state]) if LocalizationManager != null else ("Senar %s %d%%   ·   Tarikan %d%%   ·   Reel %s" % [line_state, roundi(tens * 100), load_pct, reel_state])
-	_load_label.modulate = Color("#ff907a") if tens >= 0.84 else Color("#9bf4da")
+	var cb_on := GraphicsSettingsManager != null and GraphicsSettingsManager.colorblind_mode
+	var cb_sym := ("✖ " if tens >= 0.84 else ("▲ " if tens < 0.2 else "● ")) if cb_on else ""
+	_load_label.text = cb_sym + (LocalizationManager.t("hud_load_fmt", [line_state, roundi(tens * 100), load_pct, reel_state]) if LocalizationManager != null else ("Senar %s %d%%   ·   Tarikan %d%%   ·   Reel %s" % [line_state, roundi(tens * 100), load_pct, reel_state]))
+	if cb_on:
+		_load_label.modulate = Color("#ff7f0e") if tens >= 0.84 else (Color("#f0e442") if tens < 0.2 else Color("#56b4e9"))
+	else:
+		_load_label.modulate = Color("#ff907a") if tens >= 0.84 else Color("#9bf4da")
 	var ready_tag := LocalizationManager.t("hud_ready_net_tag") if LocalizationManager != null else " · SIAP SEROK!"
 	var spool_str: String = (" · FOUL" if is_foul else "") + (ready_tag if net_ok else "")
 	_fight_telemetry_lbl.text = LocalizationManager.t("hud_rod_angle_fmt", [dist, int(round(rod_ang)), spool_str]) if LocalizationManager != null else ("%.1f m · Joran %d°%s" % [dist, int(round(rod_ang)), spool_str])
@@ -1789,6 +1851,12 @@ func _on_fight_state_updated(st: Dictionary) -> void:
 func _on_fight_event(ev: String, payload: Dictionary) -> void:
 	var pid := String(payload.get("player_id", ""))
 	if pid != AuthenticationManager.player_id and pid != "offline_local":
+		return
+	if ev == "neighbor_tangle":
+		if RoomManager._local_player != null and RoomManager._local_player.get("_fishing_rig") != null:
+			var rig = RoomManager._local_player.get("_fishing_rig")
+			if rig.has_method("trigger_tangle_warning"):
+				rig.trigger_tangle_warning(3.0)
 		return
 	if ev in ["line_snapped", "rod_snapped", "fish_escaped"]:
 		var reason := String(payload.get("reason", ""))
@@ -1930,7 +1998,7 @@ func show_rule_warning(msg: String) -> void:
 
 
 func _on_rule_violation(verdict: Dictionary) -> void:
-	var vm := String(verdict.get("message", "Rule Violation"))
+	var vm := LocalizationManager.translate_rule_violation(verdict) if (LocalizationManager != null and LocalizationManager.has_method("translate_rule_violation")) else String(verdict.get("message", "Rule Violation"))
 	show_rule_warning(vm)
 
 
@@ -1946,6 +2014,12 @@ func _on_landing_completed(payload: Dictionary) -> void:
 	var sp_name := String(payload.get("species_name", "Lele Galatama"))
 	var wt := float(payload.get("weight_kg", 0.0))
 	var ln := float(payload.get("length_cm", 0.0))
+	_last_weigh_meta = {
+		"species": sp_name,
+		"weight_kg": wt,
+		"pond": String(RoomManager.active_pond_rules.get("venue_name", "Galatama")),
+		"valid": is_valid,
+	}
 	var h_loc_code := String(payload.get("hook_location", "mouth"))
 	var h_lbl := String(payload.get("hook_location_label", "Mulut Ikan (SAH)"))
 	if LocalizationManager != null and LocalizationManager.has_method("translate_hook_location"):

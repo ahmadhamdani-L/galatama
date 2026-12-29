@@ -869,6 +869,30 @@ func (m *MemoryStore) UpdatePlayerProfileDisplay(_ context.Context, userID, disp
 	return cloneProfile(p), nil
 }
 
+func (m *MemoryStore) UpdateCharacterAppearance(_ context.Context, userID, gender, hairstyle, hairColor, skinTone string, wearCap bool) (*PlayerProfile, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.profiles[userID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	if gender != "" {
+		p.Gender = gender
+	}
+	if hairstyle != "" {
+		p.Hairstyle = hairstyle
+	}
+	if hairColor != "" {
+		p.HairColor = hairColor
+	}
+	if skinTone != "" {
+		p.SkinTone = skinTone
+	}
+	p.WearCap = wearCap
+	p.UpdatedAt = time.Now().UTC()
+	return cloneProfile(p), nil
+}
+
 func (m *MemoryStore) ListGlobalLeaderboard(_ context.Context, limit int) ([]GlobalRankEntry, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 50

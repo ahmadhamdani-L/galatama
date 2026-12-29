@@ -785,12 +785,20 @@ func (c *ClientSession) handleJoinRoom(pid string, env *InboundEnvelope) {
 			ClanTag:     prof.ClanTag,
 			VIPTier:     prof.VIPTier,
 			VIPActive:   vipActive,
-			Appearance: player.Appearance{
-				AvatarID:          prof.AvatarID,
-				CharacterSkin:     prof.CharacterSkin,
-				HatCosmetic:       prof.HatCosmetic,
-				StarlightCosmetic: prof.StarlightCosmetic,
-			},
+			Appearance: func() player.Appearance {
+				wc := prof.WearCap
+				return player.Appearance{
+					AvatarID:          prof.AvatarID,
+					CharacterSkin:     prof.CharacterSkin,
+					HatCosmetic:       prof.HatCosmetic,
+					StarlightCosmetic: prof.StarlightCosmetic,
+					Gender:            prof.Gender,
+					Hairstyle:         prof.Hairstyle,
+					HairColor:         prof.HairColor,
+					SkinTone:          prof.SkinTone,
+					WearCap:           &wc,
+				}
+			}(),
 			Equipment: player.EquipmentConfig{
 				RodID:  prof.EquippedRodID,
 				ReelID: prof.EquippedReelID,

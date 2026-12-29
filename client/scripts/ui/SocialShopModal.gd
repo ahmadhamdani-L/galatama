@@ -211,7 +211,7 @@ func _refresh_nav_tab_labels() -> void:
 		_close_btn.text = LocalizationManager.t("modal_close")
 	if _feedback_lbl != null:
 		_feedback_lbl.text = LocalizationManager.t("server_synced_ok")
-	var sub_lkeys := {"standings": "lb_sub_standings", "global_rank": "lb_sub_global", "hall_of_fame": "lb_sub_records", "fishdex": "lb_sub_fishdex", "my_catches": "lb_sub_history"}
+	var sub_lkeys := {"standings": "lb_sub_standings", "global_rank": "lb_sub_global", "hall_of_fame": "lb_sub_records", "fishdex": "lb_sub_fishdex", "my_catches": "lb_sub_history", "trophy_album": "album_tab_btn"}
 	for sk in sub_lkeys.keys():
 		if _lb_sub_buttons.has(sk):
 			(_lb_sub_buttons[sk] as Button).text = LocalizationManager.t(String(sub_lkeys[sk]))
@@ -484,6 +484,7 @@ func _build_drawer_layout() -> void:
 		["hall_of_fame", "lb_sub_records"],
 		["fishdex", "lb_sub_fishdex"],
 		["my_catches", "lb_sub_history"],
+		["trophy_album", "album_tab_btn"],
 	]:
 		var sid: String = String(spair[0])
 		var sb_btn := Button.new()
@@ -703,6 +704,8 @@ func _refresh_page0() -> void:
 		_build_hall_of_fame_view()
 	elif _lb_submode == "fishdex":
 		_build_fishdex_view()
+	elif _lb_submode == "trophy_album":
+		_build_trophy_album_view()
 	elif lb_ctrl != null:
 		_render_standings_and_categories(String(lb_ctrl.ranking_mode), lb_ctrl.entries, lb_ctrl.categories)
 	else:
@@ -2469,8 +2472,13 @@ func _build_character_custom_panel() -> void:
 		HumanoidAnglerVisual.save_local_customization(next_cfg)
 		if RoomManager != null and RoomManager._local_player != null and RoomManager._local_player.has_method("apply_local_character_custom"):
 			RoomManager._local_player.apply_local_character_custom(next_cfg)
+		var synced_online := false
+		if AuthenticationManager != null and not AuthenticationManager.access_token.is_empty():
+			AuthenticationManager.update_character_appearance(next_cfg)
+			synced_online = true
 		if RoomManager != null and RoomManager.has_signal("room_status_message"):
-			RoomManager.room_status_message.emit(LocalizationManager.t("char_saved") if LocalizationManager != null else "Tampilan karakter diperbarui!")
+			var msg_key := "char_synced_online" if synced_online else "char_saved"
+			RoomManager.room_status_message.emit(LocalizationManager.t(msg_key) if LocalizationManager != null else "Tampilan karakter diperbarui!")
 		_rebuild_shop_tab()
 
 	# 1. Gender selector (Pria / Wanita)
@@ -2594,3 +2602,77 @@ func _build_character_custom_panel() -> void:
 		apply_fn.call(nxt)
 	)
 	cap_row.add_child(cap_cb)
+
+
+func _build_trophy_album_view() -> void:
+	if _lb_box == null:
+		return
+	for c in _lb_box.get_children():
+		c.queue_free()
+	_tourney_lbl.text = LocalizationManager.t("album_title") if LocalizationManager != null else "📸 ALBUM FOTO TROFI TANGKAPAN"
+	var idx_path := ProjectSettings.globalize_path("user://babon_photos/album_index.json")
+	var items: Array = []
+	if FileAccess.file_exists(idx_path):
+		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(idx_path))
+		if typeof(parsed) == TYPE_ARRAY:
+			items = parsed
+	if items.is_empty():
+		var el := Label.new()
+		el.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		el.modulate = Color(0.76, 0.85, 0.92)
+		el.text = LocalizationManager.t("album_empty") if LocalizationManager != null else "Belum ada foto tangkapan tersimpan. Ketuk tombol Foto saat timbangan ikan!"
+		_lb_box.add_child(el)
+		return
+	for entry in items:
+		if typeof(entry) != TYPE_DICTIONARY:
+			continue
+		var d: Dictionary = entry
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.07, 0.12, 0.17, 0.92), 14, Color(0.98, 0.82, 0.28, 0.35), 1))
+		_lb_box.add_child(card)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 12)
+		card.add_child(row)
+		var full_p := String(d.get("path", ""))
+		var tex_rect := TextureRect.new()
+		tex_rect.custom_minimum_size = Vector2(128, 72)
+		tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		if not full_p.is_empty() and FileAccess.file_exists(full_p):
+			var img := Image.load_from_file(full_p)
+			if img != null and not img.is_empty():
+				tex_rect.texture = ImageTexture.create_from_image(img)
+		row.add_child(tex_rect)
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info.add_theme_constant_override("separation", 3)
+		row.add_child(info)
+		var sp_raw := String(d.get("species", "Lele Galatama"))
+		var sp_disp: String = String(LocalizationManager.translate_species(sp_raw)) if (LocalizationManager != null and LocalizationManager.has_method("translate_species")) else sp_raw
+		var wt_val := float(d.get("weight_kg", 0.0))
+		var wt_str: String = String(LocalizationManager.format_weight_kg(wt_val, false)) if LocalizationManager != null else ("%.2f kg" % wt_val)
+		var t_lbl := Label.new()
+		t_lbl.add_theme_font_size_override("font_size", 14)
+		t_lbl.modulate = Color(1.0, 0.90, 0.45)
+		t_lbl.text = "%s  •  %s" % [sp_disp, wt_str]
+		info.add_child(t_lbl)
+		var sub_lbl := Label.new()
+		sub_lbl.add_theme_font_size_override("font_size", 11)
+		sub_lbl.modulate = Color(0.76, 0.88, 0.94)
+		sub_lbl.text = "%s  ·  %s" % [String(d.get("pond", "Galatama")), String(d.get("saved_at", ""))]
+		info.add_child(sub_lbl)
+		var sh_btn := Button.new()
+		sh_btn.custom_minimum_size = Vector2(96, 36)
+		sh_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		sh_btn.text = LocalizationManager.t("album_share_btn") if LocalizationManager != null else "Bagikan"
+		Style.primary(sh_btn)
+		sh_btn.pressed.connect(func():
+			AudioManager.play_ui_tap()
+			var share_text := "%s %s - Galatama Indonesia Online" % [sp_disp, wt_str]
+			if OS.get_name() == "Android" and Engine.has_singleton("GodotShare"):
+				Engine.get_singleton("GodotShare").call("sharePic", full_p, "Galatama Indonesia Online", share_text)
+			else:
+				DisplayServer.clipboard_set(full_p if not full_p.is_empty() else share_text)
+			_set_feedback(LocalizationManager.t("album_shared_toast", [String(d.get("file", ""))]) if LocalizationManager != null else ("📤 Foto siap dibagikan: %s" % String(d.get("file", ""))))
+		)
+		row.add_child(sh_btn)

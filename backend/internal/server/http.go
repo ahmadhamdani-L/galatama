@@ -196,6 +196,7 @@ func (inst *Instance) buildMux() http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/refresh", inst.rateLimitHTTP(60, time.Minute, inst.handleAuthRefresh))
 	mux.HandleFunc("GET /api/v1/me", inst.Auth.RequireAuth(inst.handleGetMe))
 	mux.HandleFunc("POST /api/v1/me/profile", inst.Auth.RequireAuth(inst.handleUpdateMyProfile))
+	mux.HandleFunc("PUT /api/v1/profile/appearance", inst.Auth.RequireAuth(inst.handleUpdateCharacterAppearance))
 	mux.HandleFunc("DELETE /api/v1/me", inst.Auth.RequireAuth(inst.handleDeleteMyAccount))
 	mux.HandleFunc("DELETE /api/v1/profile/me", inst.Auth.RequireAuth(inst.handleDeleteMyAccount))
 

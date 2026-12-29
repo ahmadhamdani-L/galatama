@@ -106,12 +106,14 @@ type PondRules struct {
 
 // ViolationVerdict represents an authoritative rule enforcement decision by the server referee.
 type ViolationVerdict struct {
-	Violated      bool          `json:"violated"`
-	Violation     ViolationType `json:"violation,omitempty"`
-	Penalty       PenaltyType   `json:"penalty,omitempty"`
-	Message       string        `json:"message,omitempty"`
-	StrikeCount   int           `json:"strike_count,omitempty"`
-	Disqualified  bool          `json:"disqualified,omitempty"`
+	Violated     bool          `json:"violated"`
+	Violation    ViolationType `json:"violation,omitempty"`
+	Penalty      PenaltyType   `json:"penalty,omitempty"`
+	Message      string        `json:"message,omitempty"`
+	MessageCode  string        `json:"message_code,omitempty"`
+	MessageArgs  []string      `json:"message_args,omitempty"`
+	StrikeCount  int           `json:"strike_count,omitempty"`
+	Disqualified bool          `json:"disqualified,omitempty"`
 }
 
 // DefaultPondRulePresets returns distinct, authentic Indonesian Galatama venue rule configurations.
@@ -472,6 +474,7 @@ func (pr PondRules) ValidateLandedCatch(hookLoc HookLocation, isDisqualified boo
 			Violation:    ViolationInvalidCatch,
 			Penalty:      PenaltyDisqualification,
 			Message:      "Anda telah didiskualifikasi dari sesi turnamen ini akibat akumulasi pelanggaran aturan.",
+			MessageCode:  "srv_viol_disqualified",
 			StrikeCount:  currentStrikes,
 			Disqualified: true,
 		}
@@ -482,6 +485,8 @@ func (pr PondRules) ValidateLandedCatch(hookLoc HookLocation, isDisqualified boo
 			Violation:    ViolationFoulHook,
 			Penalty:      PenaltyInvalidCatch,
 			Message:      fmt.Sprintf("TIDAK SAH (FOUL HOOK): Kail terkait di %s, bukan di dalam mulut ikan. Skor ditolak & ikan wajib dilepas kembali!", hookLoc.IndonesianLabel()),
+			MessageCode:  "srv_viol_foul_hook",
+			MessageArgs:  []string{string(hookLoc)},
 			StrikeCount:  currentStrikes, // Accidental foul hook rejects catch without auto-DQ unless intentionally snagging with illegal hooks
 			Disqualified: false,
 		}
@@ -501,6 +506,7 @@ func (pr PondRules) buildVerdict(v ViolationType, basePenalty PenaltyType, msg s
 		Violation:    v,
 		Penalty:      pen,
 		Message:      msg,
+		MessageCode:  "srv_viol_" + string(v),
 		StrikeCount:  newStrikes,
 		Disqualified: dq,
 	}

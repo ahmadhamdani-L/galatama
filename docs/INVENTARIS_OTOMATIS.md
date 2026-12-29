@@ -1,22 +1,22 @@
 # Inventaris Otomatis Repositori — GALATAMA INDONESIA ONLINE
 
-> Dihasilkan otomatis dari filesystem oleh `tools/generate_inventory.py` pada `2026-12-29T01:03:22Z`.
+> Dihasilkan otomatis dari filesystem oleh `tools/generate_inventory.py` pada `2026-12-29T13:39:17Z`.
 
 ## Ringkasan Kuantitatif Aktual
 
 | Kategori | Jumlah Aktual | Total Ukuran |
 | --- | ---: | ---: |
 | Model 3D (`.glb`) | **24** | 3.97 MB |
-| Audio (`.wav`) | **26** | 2.12 MB |
+| Audio (`.wav`) | **21** | 0.58 MB |
 | Tekstur / Gambar Client (`.png`) | **66** | 20.83 MB |
 | Shader (`.gdshader`) | **11** | — |
 | Scene Godot (`.tscn`) | **8** | — |
-| Script Client GDScript (`.gd`) | **40** | — |
-| Script Test / Tool GDScript (`tools/*.gd`) | **8** | — |
-| Autoload Godot (`project.godot`) | **11** | — |
-| File Go Backend (`.go`) | **61** (26 test files) | — |
+| Script Client GDScript (`.gd`) | **48** | — |
+| Script Test / Tool GDScript (`tools/*.gd`) | **9** | — |
+| Autoload Godot (`project.godot`) | **12** | — |
+| File Go Backend (`.go`) | **67** (29 test files) | — |
 | Package Go | **23** | — |
-| File Migrasi SQL (`.sql`) | **20** | — |
+| File Migrasi SQL (`.sql`) | **22** | — |
 | Tabel PostgreSQL (`CREATE TABLE`) | **25** | — |
 
 ## Daftar Model 3D (`.glb`)
@@ -48,23 +48,18 @@
 
 ## Daftar Audio (`.wav`)
 
-- `client/assets/audio/ambience_empang_loop.wav` (252.0 KB)
-- `client/assets/audio/ambience_night_empang_loop.wav` (252.0 KB)
-- `client/assets/audio/ambience_rain_empang_loop.wav` (250.7 KB)
 - `client/assets/audio/bait_knead_mix.wav` (25.0 KB)
 - `client/assets/audio/bite_alarm_strike.wav` (19.9 KB)
 - `client/assets/audio/bobber_nibble.wav` (13.0 KB)
-- `client/assets/audio/bobber_splash.wav` (24.2 KB)
+- `client/assets/audio/bobber_splash.wav` (26.9 KB)
 - `client/assets/audio/camera_shutter.wav` (10.4 KB)
 - `client/assets/audio/cast_whoosh.wav` (20.7 KB)
-- `client/assets/audio/chum_splash.wav` (29.3 KB)
-- `client/assets/audio/fight_bgm_babon.wav` (323.0 KB)
-- `client/assets/audio/fish_thrash_splash.wav` (29.3 KB)
+- `client/assets/audio/chum_splash.wav` (32.7 KB)
+- `client/assets/audio/fish_thrash_splash.wav` (31.7 KB)
 - `client/assets/audio/glosor_bell.wav` (23.3 KB)
 - `client/assets/audio/hook_set_whip.wav` (16.4 KB)
 - `client/assets/audio/lapak_draw_drum.wav` (28.5 KB)
 - `client/assets/audio/line_tension_whine_loop.wav` (48.3 KB)
-- `client/assets/audio/lobby_bgm_nusantara.wav` (508.2 KB)
 - `client/assets/audio/net_scoop_land.wav` (31.1 KB)
 - `client/assets/audio/reel_crank_loop.wav` (43.1 KB)
 - `client/assets/audio/reel_drag_clicker_loop.wav` (43.1 KB)
@@ -113,6 +108,7 @@
 - `LocalizationManager` -> `res://scripts/ui/LocalizationManager.gd`
 - `RoomManager` -> `res://scripts/room/RoomManager.gd`
 - `MotionFishingController` -> `res://scripts/fishing/MotionFishingController.gd`
+- `AnalyticsManager` -> `res://scripts/telemetry/AnalyticsManager.gd`
 
 ## Daftar Package Go Backend
 
@@ -190,3 +186,5 @@
 - `backend/migrations/000009_audit_integrity_fixes.up.sql`
 - `backend/migrations/000010_outbox_and_catalog_sync.down.sql`
 - `backend/migrations/000010_outbox_and_catalog_sync.up.sql`
+- `backend/migrations/000011_character_appearance.down.sql`
+- `backend/migrations/000011_character_appearance.up.sql`

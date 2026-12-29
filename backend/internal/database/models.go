@@ -53,6 +53,11 @@ type PlayerProfile struct {
 	CharacterSkin     string    `json:"character_skin"`
 	HatCosmetic       string    `json:"hat_cosmetic"`
 	StarlightCosmetic string    `json:"starlight_cosmetic,omitempty"`
+	Gender            string    `json:"gender"`
+	Hairstyle         string    `json:"hairstyle"`
+	HairColor         string    `json:"hair_color"`
+	SkinTone          string    `json:"skin_tone"`
+	WearCap           bool      `json:"wear_cap"`
 	Level             int       `json:"level"`
 	XP              int64     `json:"xp"`
 	VIPTier         int        `json:"vip_tier"`
@@ -260,6 +265,7 @@ type Store interface {
 	SaveAdTicketState(ctx context.Context, rec AdTicketStateRecord) error
 	HasPurchaseOrder(ctx context.Context, externalOrderID string) (bool, error)
 	UpdatePlayerProfileDisplay(ctx context.Context, userID, displayName, avatarID string) (*PlayerProfile, error)
+	UpdateCharacterAppearance(ctx context.Context, userID, gender, hairstyle, hairColor, skinTone string, wearCap bool) (*PlayerProfile, error)
 	ListGlobalLeaderboard(ctx context.Context, limit int) ([]GlobalRankEntry, error)
 	ListPondBestCatches(ctx context.Context) ([]PondRecordRow, error)
 

@@ -13,8 +13,10 @@ enum Preset {
 const SAVE_PATH := "user://galatama_graphics.cfg"
 
 signal preset_changed(new_preset: int)
+signal colorblind_changed(enabled: bool)
 
 var camera_sensitivity := 1.0
+var colorblind_mode: bool = false
 var current_preset: int = Preset.MEDIUM
 var _sun_light: DirectionalLight3D = null
 var _world_env: WorldEnvironment = null
@@ -30,6 +32,7 @@ func _load_saved_preset() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(SAVE_PATH) == OK:
 		camera_sensitivity = clampf(float(cfg.get_value("camera", "sensitivity", 1.0)), 0.35, 2.0)
+		colorblind_mode = bool(cfg.get_value("accessibility", "colorblind_mode", false))
 		current_preset = clampi(int(cfg.get_value("graphics", "preset", Preset.MEDIUM)), Preset.LOW, Preset.HIGH)
 		return
 	# Safe conservative default for Android mobile devices when no saved preference exists
@@ -42,9 +45,16 @@ func set_camera_sensitivity(gain: float) -> void:
 	_save_preset()
 
 
+func set_colorblind_mode(enabled: bool) -> void:
+	colorblind_mode = enabled
+	_save_preset()
+	colorblind_changed.emit(colorblind_mode)
+
+
 func _save_preset() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("camera", "sensitivity", camera_sensitivity)
+	cfg.set_value("accessibility", "colorblind_mode", colorblind_mode)
 	cfg.set_value("graphics", "preset", current_preset)
 	cfg.save(SAVE_PATH)
 
@@ -101,7 +111,7 @@ func apply_preset(preset_idx: int, persist: bool = true) -> void:
 			if _sun_light != null:
 				_sun_light.shadow_enabled = true
 				_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-				_sun_light.directional_shadow_max_distance = 28.0
+				_sun_light.directional_shadow_max_distance = 19.0
 			if _world_env != null and _world_env.environment != null:
 				_world_env.environment.glow_enabled = true
 				_world_env.environment.glow_intensity = 0.32
@@ -141,16 +151,19 @@ func _set_arena_quality_tier(tier: int) -> void:
 	for child in _detail_props_group.find_children("*", "GeometryInstance3D", true, false):
 		var gi := child as GeometryInstance3D
 		if gi != null:
-			gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if tier == Preset.HIGH else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if (tier == Preset.HIGH and gi.global_position.length() < 22.0) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if arena_root.get("fish_visuals") != null:
 		var fv = arena_root.get("fish_visuals")
 		if fv.get("_ambient_fish") != null:
-			for af in fv._ambient_fish:
+			var max_amb := 0 if is_low else (6 if tier == Preset.MEDIUM else 8)
+			for i in range(fv._ambient_fish.size()):
+				var af = fv._ambient_fish[i]
 				if is_instance_valid(af):
-					af.visible = not is_low
-					af.set_process(not is_low)
+					var show_af := i < max_amb
+					af.visible = show_af
+					af.set_process(show_af)
 					for ap in af.find_children("*", "AnimationPlayer", true, false):
-						(ap as AnimationPlayer).active = not is_low
+						(ap as AnimationPlayer).active = show_af
 
 
 func _configure_point_lights(max_active_lights: int, range_mult: float) -> void:

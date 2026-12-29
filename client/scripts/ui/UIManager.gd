@@ -77,6 +77,7 @@ var _lapak_map_north_lbl: Label
 var _lapak_map_south_lbl: Label
 var _ctrl_slider_rows: Array = []
 var _motion_strike_btn: CheckButton
+var _colorblind_btn: CheckButton
 var _motion_cal_btn: Button
 var _motion_hint_lbl: Label
 
@@ -1303,6 +1304,13 @@ func _build_mobile_controls(cols: HBoxContainer) -> void:
 	_motion_strike_btn.button_pressed = motion.enabled
 	_motion_strike_btn.toggled.connect(func(active): motion.configure(active, motion.sensitivity))
 	box.add_child(_motion_strike_btn)
+	_colorblind_btn = CheckButton.new()
+	_colorblind_btn.text = LocalizationManager.t("set_colorblind") if LocalizationManager != null else "Mode Ramah Buta Warna"
+	_colorblind_btn.custom_minimum_size.y = 48
+	_colorblind_btn.add_theme_font_size_override("font_size", 16)
+	_colorblind_btn.button_pressed = GraphicsSettingsManager.colorblind_mode
+	_colorblind_btn.toggled.connect(func(active): GraphicsSettingsManager.set_colorblind_mode(active))
+	box.add_child(_colorblind_btn)
 	_add_control_slider(box, "set_motion_sens", "Sensitivitas gerak", 0.55, 1.8, motion.sensitivity, func(v): motion.configure(motion.enabled, v))
 	_motion_cal_btn = Button.new()
 	_motion_cal_btn.text = LocalizationManager.t("set_motion_cal") if LocalizationManager != null else "Kalibrasi ulang"
@@ -2342,6 +2350,7 @@ func _on_offline_practice_pressed() -> void:
 	_lobby_panel.visible = false
 	_ingame_hud_root.visible = true
 	AudioManager.set_lobby_bgm_active(false)
+	AudioManager.play_toa_announcement("session_start")
 	AudioManager.set_pond_ambience_active(true)
 	RoomManager.start_singleplayer_practice()
 	_refresh_telemetry_bar()
@@ -2446,6 +2455,8 @@ func _apply_localized_ui_texts() -> void:
 			lbl.text = "%s   %d%%" % [LocalizationManager.t(String(row["key"])), roundi(sl.value * 100)]
 	if _motion_strike_btn != null:
 		_motion_strike_btn.text = LocalizationManager.t("set_motion_strike")
+	if _colorblind_btn != null:
+		_colorblind_btn.text = LocalizationManager.t("set_colorblind")
 	if _motion_cal_btn != null:
 		_motion_cal_btn.text = LocalizationManager.t("set_motion_cal")
 	if _motion_hint_lbl != null:
@@ -2707,6 +2718,7 @@ func _on_room_joined(_info: Dictionary) -> void:
 		_sched_backdrop.visible = false
 	_ingame_hud_root.visible = true
 	AudioManager.set_lobby_bgm_active(false)
+	AudioManager.play_toa_announcement("session_start")
 	AudioManager.set_pond_ambience_active(true)
 	_refresh_telemetry_bar()
 	if _prefer_night_session:
@@ -2852,6 +2864,12 @@ func _on_catch_announced(payload: Dictionary) -> void:
 	var wt_kg := float(payload.get("weight_kg", 0.0))
 	var wt_str := LocalizationManager.format_weight_kg(wt_kg, false) if LocalizationManager != null else ("%.2f kg" % wt_kg).replace(".", ",")
 	var st_no := int(payload.get("station_id", 0))
+	if bool(payload.get("is_new_pond_record", false)):
+		AudioManager.play_toa_announcement("new_record")
+	elif bool(payload.get("is_babon", false)) or wt_kg >= 5.5:
+		AudioManager.play_toa_announcement("babon")
+	else:
+		AudioManager.play_toa_announcement("chime")
 	if LocalizationManager != null and LocalizationManager.current_lang == "en":
 		_show_trophy_toast(LocalizationManager.t("ui_toa_catch_fmt", [prefix, d_name, wt_str, sp_name, st_no, ribbon_tag, rec_tag]))
 	elif LocalizationManager != null:
@@ -3288,7 +3306,7 @@ func _show_final_scores(kind: String, data: Dictionary, _env: Dictionary) -> voi
 		return
 	if is_instance_valid(_results):
 		_results.queue_free()
-	AudioManager.play_toa_announcement()
+	AudioManager.play_toa_announcement("final_countdown")
 	_trophy_banner.hide()
 	_fishing_panel.hide()
 	_results = ColorRect.new()

@@ -22,6 +22,7 @@ var _rain_ambience_player: AudioStreamPlayer
 var _drag_clicker_player: AudioStreamPlayer
 var _reel_crank_player: AudioStreamPlayer
 var _tension_whine_player: AudioStreamPlayer
+var _toa_voice_player: AudioStreamPlayer
 var _sfx_pool: Array[AudioStreamPlayer] = []
 var _sfx_cursor: int = 0
 
@@ -82,6 +83,12 @@ func _load_streams() -> void:
 		"weigh_valid": ["res://assets/audio/weigh_valid_fanfare.wav", false],
 		"weigh_foul": ["res://assets/audio/weigh_foul_buzzer.wav", false],
 		"toa_chime": ["res://assets/audio/toa_panitia_chime.wav", false],
+		"toa_session_start": ["res://assets/audio/toa_session_start.ogg", false],
+		"toa_babon_alert": ["res://assets/audio/toa_babon_alert.ogg", false],
+		"toa_valid_catch": ["res://assets/audio/toa_valid_catch.ogg", false],
+		"toa_foul_hook": ["res://assets/audio/toa_foul_hook.ogg", false],
+		"toa_new_record": ["res://assets/audio/toa_new_record.ogg", false],
+		"toa_final_countdown": ["res://assets/audio/toa_final_countdown.ogg", false],
 		"lapak_draw": ["res://assets/audio/lapak_draw_drum.wav", false],
 		"bait_mix": ["res://assets/audio/bait_knead_mix.wav", false],
 		"camera_shutter": ["res://assets/audio/camera_shutter.wav", false],
@@ -163,6 +170,11 @@ func _build_players() -> void:
 	if _streams.has("tension_whine"):
 		_tension_whine_player.stream = _streams["tension_whine"]
 	add_child(_tension_whine_player)
+
+	_toa_voice_player = AudioStreamPlayer.new()
+	_toa_voice_player.bus = "SFX"
+	_toa_voice_player.volume_db = -1.2
+	add_child(_toa_voice_player)
 
 	for _i in range(SFX_POOL_SIZE):
 		var p := AudioStreamPlayer.new()
@@ -257,6 +269,8 @@ func set_pond_ambience_active(active: bool) -> void:
 	elif not active and _ambience_player.playing:
 		_ambience_player.stop()
 		stop_fight_loops()
+	if not active and _toa_voice_player != null:
+		_toa_voice_player.stop()
 
 
 func play_sfx(key: String, volume_db: float = 0.0, pitch: float = 1.0, bus_name: String = "SFX") -> void:
@@ -298,7 +312,24 @@ func play_rod_pump() -> void:
 	play_sfx("rod_pump", -2.5, randf_range(0.94, 1.08))
 
 
-func play_toa_announcement() -> void:
+func play_toa_announcement(kind: String = "chime") -> void:
+	var key_map := {
+		"session_start": "toa_session_start",
+		"babon": "toa_babon_alert",
+		"valid": "toa_valid_catch",
+		"foul": "toa_foul_hook",
+		"new_record": "toa_new_record",
+		"final_countdown": "toa_final_countdown",
+	}
+	var skey: String = String(key_map.get(kind, "toa_chime"))
+	if skey != "toa_chime" and _toa_voice_player != null and _streams.has(skey):
+		if master_muted:
+			return
+		_toa_voice_player.stop()
+		_toa_voice_player.stream = _streams[skey]
+		_toa_voice_player.volume_db = -1.2
+		_toa_voice_player.play()
+		return
 	play_sfx("toa_chime", -1.5, 1.0)
 
 
@@ -353,12 +384,19 @@ func play_net_land(is_remote: bool = false) -> void:
 	play_sfx("net_land", -10.0 if is_remote else -1.0, randf_range(0.95, 1.04))
 
 
-func play_weigh_verdict(is_valid_mouth_hook: bool, is_babon: bool = false) -> void:
+func play_weigh_verdict(is_valid_mouth_hook: bool, is_babon: bool = false, is_new_record: bool = false) -> void:
 	stop_fight_loops()
 	if is_valid_mouth_hook:
 		play_sfx("weigh_valid", 1.0 if is_babon else -1.0, 1.06 if is_babon else 1.0)
+		if is_new_record:
+			play_toa_announcement("new_record")
+		elif is_babon:
+			play_toa_announcement("babon")
+		else:
+			play_toa_announcement("valid")
 	else:
 		play_sfx("weigh_foul", -1.0, 1.0)
+		play_toa_announcement("foul")
 
 
 func play_rule_violation() -> void:

@@ -99,6 +99,14 @@ func apply_cosmetics_and_bobber_from_snapshot(snap: Dictionary) -> void:
 	var line_id := String(eq.get("line_id", InventoryController.equipped_loadout.get("line_id", "line_mono_8lb")))
 	if _humanoid != null:
 		_humanoid.apply_appearance(skin, "", false)
+		if app.has("gender") or app.has("hairstyle") or app.has("skin_tone"):
+			_humanoid.apply_character_customization(
+				String(app.get("gender", "male")),
+				String(app.get("hairstyle", "short")),
+				String(app.get("hair_color", "jet_black")),
+				String(app.get("skin_tone", "sawo_matang")),
+				bool(app.get("wear_cap", true))
+			)
 		_humanoid.apply_rod_tier_visual(rod_id)
 		if _humanoid.has_method("apply_reel_tier_visual"):
 			_humanoid.apply_reel_tier_visual(reel_id)

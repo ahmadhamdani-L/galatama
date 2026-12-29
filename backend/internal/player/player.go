@@ -39,6 +39,11 @@ type Appearance struct {
 	CharacterSkin     string `json:"character_skin"`
 	HatCosmetic       string `json:"hat_cosmetic"`
 	StarlightCosmetic string `json:"starlight_cosmetic,omitempty"`
+	Gender            string `json:"gender,omitempty"`
+	Hairstyle         string `json:"hairstyle,omitempty"`
+	HairColor         string `json:"hair_color,omitempty"`
+	SkinTone          string `json:"skin_tone,omitempty"`
+	WearCap           *bool  `json:"wear_cap,omitempty"`
 }
 
 type EquipmentConfig struct {
