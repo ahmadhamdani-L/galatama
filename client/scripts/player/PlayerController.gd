@@ -40,6 +40,9 @@ var _fight_tension_cam := 0.0
 var _fight_rod_lift_cam := 0.0
 var _fight_pull_dir_cam := 0.0
 var _is_fighting_cam := false
+var _bobber_focus_target := 0.0
+var _bobber_focus_cur := 0.0
+var _landing_climax_timer := 0.0
 var controls_blocked := false
 var reeling := false
 var _camera_pivot := preload("res://scripts/player/FishingOrbit.gd").new()
@@ -169,6 +172,8 @@ func on_cast_accepted(bobber_pos: Vector3, flight_ms: int = 650, dist_m: float =
 	_is_charging_cast = false
 	_is_fighting_cam = false
 	_fight_tension_cam = 0.0
+	_bobber_focus_target = 0.0
+	_landing_climax_timer = 0.0
 	if flight_ms > 0:
 		_cast_punch = 1.0
 	rod_equipped = true
@@ -191,6 +196,12 @@ func on_cast_accepted(bobber_pos: Vector3, flight_ms: int = 650, dist_m: float =
 
 
 func on_feeding_cue(cue: String, bite_style: String = "", fish_family: String = "lele") -> void:
+	if cue == "subtle_nibble":
+		_bobber_focus_target = 0.72
+	elif cue in ["water_ripple", "line_movement", "false_line_rub"]:
+		_bobber_focus_target = maxf(_bobber_focus_target, 0.45)
+	elif cue in ["fish_rejected_bait", "bait_unsuitable_30s", "bait_dissolved"]:
+		_bobber_focus_target = 0.0
 	if _fishing_rig != null:
 		_fishing_rig.trigger_feeding_nibble(cue, bite_style)
 		if RoomManager._arena_node != null and RoomManager._arena_node.get("fish_visuals") != null and cue in ["water_ripple", "line_movement", "subtle_nibble"]:
@@ -206,6 +217,8 @@ func on_feeding_cue(cue: String, bite_style: String = "", fish_family: String = 
 
 
 func on_bite_detected(bite_style: String = "") -> void:
+	_bobber_focus_target = 1.0
+	_strike_kick = maxf(_strike_kick, 0.45)
 	if _humanoid != null:
 		_humanoid.set_rod_bend(0.22)
 		_humanoid.play_blended("bobber_observation", 0.12)
@@ -214,6 +227,7 @@ func on_bite_detected(bite_style: String = "") -> void:
 
 
 func on_hook_attempt() -> void:
+	_bobber_focus_target = 0.0
 	_strike_kick = 1.35
 	if _humanoid != null:
 		_humanoid.set_rod_bend(0.72)
@@ -257,6 +271,9 @@ func on_fight_state(distance_m: float, tension: float, rod_angle_deg: float, is_
 
 func on_fish_landed(is_valid_catch: bool = true, species := "lele_master") -> void:
 	on_line_cleared()
+	if is_valid_catch:
+		_landing_climax_timer = 0.85
+		_strike_kick = maxf(_strike_kick, 0.65)
 	if _humanoid != null:
 		_humanoid.show_net_catch(species)
 		if is_valid_catch:
@@ -280,6 +297,7 @@ func on_line_cleared(reason: String = "") -> void:
 	_fight_tension_cam = 0.0
 	_fight_rod_lift_cam = 0.0
 	_fight_pull_dir_cam = 0.0
+	_bobber_focus_target = 0.0
 	if _humanoid != null:
 		if reason == "rod_snapped":
 			# Dramatic 3D whip-back flex recoil + golden splinter spark burst at the rod tip!
@@ -479,6 +497,10 @@ func _physics_process(delta: float) -> void:
 		_breath_time += delta
 		_strike_kick = move_toward(_strike_kick, 0.0, delta * 2.6)
 		_cast_punch = move_toward(_cast_punch, 0.0, delta * 2.8)
+		_landing_climax_timer = maxf(0.0, _landing_climax_timer - delta)
+		if _fishing_rig == null or not _fishing_rig.has_bobber or _is_fighting_cam:
+			_bobber_focus_target = 0.0
+		_bobber_focus_cur = lerpf(_bobber_focus_cur, _bobber_focus_target, minf(1.0, delta * 4.5))
 		var breath_y: float = 0.008 * sin(_breath_time * 1.65)
 		var breath_x: float = 0.005 * cos(_breath_time * 0.95)
 		var tension_tremor: float = 0.0
@@ -492,11 +514,24 @@ func _physics_process(delta: float) -> void:
 			target_cam_pos.z -= 0.10 + maxf(0.0, _fight_rod_lift_cam) * 0.09
 			target_look.x += _fight_pull_dir_cam * 1.15
 			target_look.y += _fight_rod_lift_cam * 0.42
+		elif _bobber_focus_cur > 0.01 and _fishing_rig != null and _fishing_rig.has_bobber and seated_station_id > 0:
+			# Smooth auto-focus toward the bobber when fish nibbles/bites so mobile players read bobber dips clearly!
+			var bob_local := _camera_pivot.to_local(_fishing_rig.current_bobber_world)
+			target_look = target_look.lerp(bob_local, _bobber_focus_cur * 0.56)
+			target_cam_pos.z -= _bobber_focus_cur * 0.16
+		elif _landing_climax_timer > 0.0:
+			var clx := sin((_landing_climax_timer / 0.85) * PI)
+			target_cam_pos.y += clx * 0.12
+			target_cam_pos.z -= clx * 0.22
 		var target_fov: float = 60.0
 		if _is_charging_cast:
 			target_fov = 56.2
 		elif _is_fighting_cam:
 			target_fov = 56.4 - _fight_tension_cam * 6.8 + _strike_kick * 2.2
+		elif _bobber_focus_cur > 0.01:
+			target_fov = lerpf(60.0, 42.0, _bobber_focus_cur) + _strike_kick * 1.6
+		elif _landing_climax_timer > 0.0:
+			target_fov = lerpf(60.0, 47.0, sin((_landing_climax_timer / 0.85) * PI))
 		else:
 			target_fov = 60.0 + _cast_punch * 2.8 + _strike_kick * 2.2
 		_camera_3d.fov = lerpf(_camera_3d.fov, target_fov, minf(1.0, delta * 6.5))

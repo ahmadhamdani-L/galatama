@@ -77,8 +77,8 @@ func _pattern(kind: String, duration: int, strength: float, second := 0, priorit
 	var ticket := _sequence
 	last_pattern = kind
 	pattern_counts[kind] = int(pattern_counts.get(kind, 0)) + 1
-	var delay := duration + 64
-	_free_at = now + (delay + second if second > 0 else duration) + 72
+	var delay := duration + 44
+	_free_at = now + (delay + second + 48 if second > 0 else duration + 48)
 	_pulse(duration, strength)
 	if second > 0:
 		await get_tree().create_timer(delay * 0.001, false).timeout
@@ -119,9 +119,9 @@ func play_strike(hooked: bool, is_mouth := true) -> void:
 	if not hooked:
 		_pattern("strike_miss", 36, 0.42, 0, true)
 	elif is_mouth:
-		_pattern("strike_mouth", 125, 1.0, 55, true)
+		_pattern("strike_mouth", 115, 1.0, 0, true)
 	else:
-		_pattern("strike_foul", 80, 0.85, 65, true)
+		_pattern("strike_foul", 72, 0.85, 55, true)
 
 
 func play_cast_release(power_ratio: float) -> void:

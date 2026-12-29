@@ -435,7 +435,9 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _envelope: Dictionary
 						String(payload.get("hook_location", "mouth")),
 						dist_m,
 						_active_fight_fish_family,
-						bool(payload.get("has_jackpot_ribbon", false))
+						bool(payload.get("has_jackpot_ribbon", false)),
+						String(payload.get("phase", "")),
+						float(payload.get("headshake_pulse", 0.0))
 					)
 		"FIGHT_EVENT":
 			_handle_fight_event(payload)

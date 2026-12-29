@@ -16,6 +16,8 @@ const FishingHUDPanelScript := preload("res://scripts/ui/FishingHUDPanel.gd")
 const RacikUmpanOverlayScript := preload("res://scripts/ui/RacikUmpanOverlay.gd")
 const TutorialOverlayScript := preload("res://scripts/ui/TutorialOverlay.gd")
 const SocialShopModalScript := preload("res://scripts/ui/SocialShopModal.gd")
+const SoloCupWidgetScript := preload("res://scripts/ui/SoloCupWidget.gd")
+const VenueNpcInteractorScript := preload("res://scripts/ui/VenueNpcInteractor.gd")
 
 var _auth_panel: PanelContainer
 var _lobby_panel: Control
@@ -24,6 +26,8 @@ var _racik_overlay: Control
 var _fishing_panel: Control
 var _drawer_modal: PanelContainer
 var _tutorial_overlay: Control
+var _solo_cup_widget: PanelContainer
+var _npc_interactor: Control
 var _auth_id_lbl: Label
 var _lang_btn_auth: Button
 var _lang_btn_lobby: Button
@@ -298,7 +302,11 @@ func _wire_scene_controllers() -> void:
 			_fishing_panel._apply_phase_ui()
 			if _tutorial_overlay.visible and _trophy_banner != null:
 				_trophy_banner.visible = false
+			if _solo_cup_widget != null and RoomManager.current_mode == RoomManager.GameMode.SINGLEPLAYER_PRACTICE:
+				_solo_cup_widget.visible = not _tutorial_overlay.visible
 		)
+	if _solo_cup_widget != null:
+		_solo_cup_widget.bind_fishing_controller(_fishing_ctrl_ref)
 	if PlayerOnboarding.auto_start and not _auto_online:
 		PlayerOnboarding.auto_start = false
 		call_deferred("_on_offline_practice_pressed")
@@ -407,6 +415,7 @@ func _process(delta: float) -> void:
 			or _lapak_map_modal.visible or not _spectate_target_pid.is_empty()
 			or (_fishing_panel._weigh_card != null and _fishing_panel._weigh_card.visible)
 			or (_tutorial_overlay != null and _tutorial_overlay.blocks_gameplay())
+			or (_npc_interactor != null and _npc_interactor.is_dialog_open())
 		)
 		if (blocked and not RoomManager._local_player.controls_blocked) or _input_station != RoomManager.local_station_id:
 			_input_station = RoomManager.local_station_id
@@ -812,6 +821,19 @@ func _build_ui() -> void:
 
 	_tutorial_overlay = TutorialOverlayScript.new()
 	add_child(_tutorial_overlay)
+
+	_solo_cup_widget = SoloCupWidgetScript.new()
+	_ingame_hud_root.add_child(_solo_cup_widget)
+
+	_npc_interactor = VenueNpcInteractorScript.new()
+	_npc_interactor.open_shop_requested.connect(func(): _drawer_modal.open_tab(2))
+	_npc_interactor.open_fishdex_requested.connect(func(): _drawer_modal.open_fishdex_subtab())
+	_npc_interactor.open_leaderboard_requested.connect(func(): _drawer_modal.open_tab(0))
+	_npc_interactor.start_solo_cup_requested.connect(func():
+		if _solo_cup_widget != null:
+			_solo_cup_widget.start_cup()
+	)
+	_ingame_hud_root.add_child(_npc_interactor)
 
 	_build_pond_rules_settings_modal()
 	_build_auth_and_lobby_panels()

@@ -1222,7 +1222,9 @@ func _build_fishdex_view() -> void:
 			var dpair: Array = dex_key_map[sid]
 			hab_txt = LocalizationManager.t(String(dpair[0]))
 			tip_txt = LocalizationManager.t(String(dpair[1]))
-		tip_l.text = "%s\n💡 %s" % [hab_txt, tip_txt]
+		var best_rec := String(rec.get("best_recipe", ""))
+		var rec_line := ("\n🏆 Resep Jitu: %s" % best_rec) if (is_un and not best_rec.is_empty()) else ""
+		tip_l.text = "%s\n💡 %s%s" % [hab_txt, tip_txt, rec_line]
 		cv.add_child(tip_l)
 
 

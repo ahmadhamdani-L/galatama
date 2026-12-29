@@ -45,6 +45,14 @@ var _fight_fish_carp_anim: AnimationPlayer
 var _fight_active: bool = false
 var _fight_foul: bool = false
 var _fight_splash_cd: float = 0.0
+var _mid_jump_elapsed: float = -1.0
+var _mid_jump_dur: float = 0.56
+var _mid_jump_height: float = 0.65
+var _mid_jump_cd: float = 2.4
+var _mid_jump_roll_dir: float = 1.0
+var _ambient_leap_idx: int = -1
+var _ambient_leap_t: float = 0.0
+var _ambient_leap_cd: float = 9.5
 var _breach_tween: Tween = null
 
 var _approach_fish_root: Node3D
@@ -330,7 +338,7 @@ static func _make_jackpot_ribbon_tag() -> Node3D:
 	return tag_root
 
 
-func update_active_fight_fish(world_pos: Vector3, angler_pos: Vector3, size_tier: String, hook_location: String, distance_m: float, fish_family: String = "catfish", has_ribbon: bool = false) -> void:
+func update_active_fight_fish(world_pos: Vector3, angler_pos: Vector3, size_tier: String, hook_location: String, distance_m: float, fish_family: String = "catfish", has_ribbon: bool = false, phase: String = "", headshake: float = 0.0) -> void:
 	hide_approaching_fish()
 	if _fight_fish_root == null:
 		return
@@ -353,9 +361,33 @@ func update_active_fight_fish(world_pos: Vector3, angler_pos: Vector3, size_tier
 		var rib_y := 0.19 if skey == "bawal" else (0.14 if skey == "carp" else (0.11 if skey == "patin" else 0.08))
 		_fight_ribbon_tag.position = Vector3(0.0, rib_y * active_fish.scale.y, -0.26 * active_fish.scale.z)
 
-	# Keep struggling hooked fish breaking the water surface clearly with dorsal fin, head & tail boils!
+	# Trigger dramatic mid-pond surface jump / tail-slap during explosive runs or heavy headshakes!
+	var can_jump := _mid_jump_elapsed < 0.0 and _mid_jump_cd <= 0.0 and distance_m > 3.0 and distance_m < 21.5
+	var jump_trigger := (phase in ["fish_run", "recovery_burst"] and headshake >= 0.48) or headshake >= 0.78
+	if can_jump and jump_trigger:
+		_mid_jump_elapsed = 0.0
+		_mid_jump_dur = 0.62 if skey in ["patin", "bawal", "arapaima"] else 0.50
+		var tier_boost := 1.25 if size_tier in ["babon", "rare_trophy"] else (1.05 if size_tier == "large" else 0.85)
+		var sp_base := 0.86 if skey in ["arapaima", "bawal", "patin"] else (0.64 if skey == "carp" else 0.42)
+		_mid_jump_height = clampf(sp_base * tier_boost, 0.36, 1.05)
+		_mid_jump_roll_dir = 1.0 if randf() > 0.5 else -1.0
+		_mid_jump_cd = randf_range(3.6, 6.2)
+		trigger_water_splash(world_pos, 1.35)
+		if RoomManager._arena_node != null and RoomManager._arena_node.has_method("register_water_splash"):
+			RoomManager._arena_node.register_water_splash(world_pos, 1.30)
+		AudioManager.play_fish_thrash(false)
+
+	# Keep struggling hooked fish breaking the water surface clearly with dorsal fin, head, tail boils & mid-pond jumps!
 	var boil_bob: float = sin(Time.get_ticks_msec() * 0.014) * 0.028
 	var submerge_y: float = lerpf(0.035, -0.075, clampf(distance_m / 15.0, 0.0, 1.0)) + boil_bob
+	var jump_pitch := 0.0
+	var jump_roll := 0.35 if _fight_foul else 0.0
+	if _mid_jump_elapsed >= 0.0:
+		var u := clampf(_mid_jump_elapsed / maxf(0.1, _mid_jump_dur), 0.0, 1.0)
+		var arc := 4.0 * u * (1.0 - u)
+		submerge_y = lerpf(-0.04, _mid_jump_height, arc)
+		jump_pitch = lerpf(-0.55, 0.52, u)
+		jump_roll += sin(u * PI * 2.0) * 0.48 * _mid_jump_roll_dir
 	_fight_fish_root.global_position = Vector3(world_pos.x, submerge_y, world_pos.z)
 
 	var to_angler := angler_pos - world_pos
@@ -363,7 +395,8 @@ func update_active_fight_fish(world_pos: Vector3, angler_pos: Vector3, size_tier
 	if to_angler.length_squared() > 0.01:
 		var base_yaw := atan2(to_angler.x, to_angler.z)
 		_fight_fish_root.rotation.y = base_yaw + (PI * 0.48 if _fight_foul else 0.0)
-		_fight_fish_root.rotation.z = 0.35 if _fight_foul else 0.0
+		_fight_fish_root.rotation.x = jump_pitch
+		_fight_fish_root.rotation.z = jump_roll
 
 	if active_anim != null:
 		var target_clip := "fight_foul" if (_fight_foul and active_anim.has_animation("fight_foul")) else ("fight_mouth" if active_anim.has_animation("fight_mouth") else "swim_cruise")
@@ -378,6 +411,8 @@ func update_active_fight_fish(world_pos: Vector3, angler_pos: Vector3, size_tier
 
 func hide_active_fight_fish() -> void:
 	_fight_active = false
+	_mid_jump_elapsed = -1.0
+	_mid_jump_cd = 2.0
 	if _fight_fish_root != null:
 		_fight_fish_root.visible = false
 
@@ -896,6 +931,14 @@ func _process(delta: float) -> void:
 			_approach_fish_root.visible = false
 
 	if _fight_active and _fight_fish_root != null and _fight_fish_root.visible:
+		_mid_jump_cd = maxf(0.0, _mid_jump_cd - delta)
+		if _mid_jump_elapsed >= 0.0:
+			_mid_jump_elapsed += delta
+			if _mid_jump_elapsed >= _mid_jump_dur:
+				_mid_jump_elapsed = -1.0
+				trigger_water_splash(_fight_fish_root.global_position, 1.25)
+				if RoomManager._arena_node != null and RoomManager._arena_node.has_method("register_water_splash"):
+					RoomManager._arena_node.register_water_splash(_fight_fish_root.global_position, 1.15)
 		_fight_splash_cd -= delta
 		if _fight_splash_cd <= 0.0:
 			_fight_splash_cd = 0.72
@@ -903,6 +946,28 @@ func _process(delta: float) -> void:
 
 	if GraphicsSettingsManager.current_preset == GraphicsSettingsManager.Preset.LOW:
 		return
+	if not _ambient_fish.is_empty():
+		if _ambient_leap_idx >= 0:
+			_ambient_leap_t += delta
+			if _ambient_leap_t >= 0.68:
+				var landed_node: Node3D = _ambient_fish[_ambient_leap_idx]
+				if is_instance_valid(landed_node):
+					landed_node.rotation.x = 0.0
+					trigger_water_splash(landed_node.global_position, 0.75)
+					if RoomManager._arena_node != null and RoomManager._arena_node.has_method("register_water_splash"):
+						RoomManager._arena_node.register_water_splash(landed_node.global_position, 0.65)
+				_ambient_leap_idx = -1
+				_ambient_leap_cd = randf_range(11.0, 19.0)
+		else:
+			_ambient_leap_cd -= delta
+			if _ambient_leap_cd <= 0.0:
+				_ambient_leap_idx = randi() % _ambient_fish.size()
+				_ambient_leap_t = 0.0
+				var leap_n: Node3D = _ambient_fish[_ambient_leap_idx]
+				if is_instance_valid(leap_n):
+					trigger_water_splash(leap_n.global_position, 0.65)
+					if RoomManager._arena_node != null and RoomManager._arena_node.has_method("register_water_splash"):
+						RoomManager._arena_node.register_water_splash(leap_n.global_position, 0.55)
 	for i in range(_ambient_fish.size()):
 		_fish_phases[i] += delta * 0.42
 		var ph: float = _fish_phases[i]
@@ -913,7 +978,12 @@ func _process(delta: float) -> void:
 		var nz: float = clampf(cz + sin(ph * 1.25) * 1.35, -10.8, 10.8)
 		var dx: float = nx - node.position.x
 		var dz: float = nz - node.position.z
-		node.position = Vector3(nx, -0.15, nz)
+		var ny: float = -0.15
+		if i == _ambient_leap_idx:
+			var lu := clampf(_ambient_leap_t / 0.68, 0.0, 1.0)
+			ny = lerpf(-0.15, 0.44, 4.0 * lu * (1.0 - lu))
+			node.rotation.x = lerpf(-0.52, 0.48, lu)
+		node.position = Vector3(nx, ny, nz)
 		if absf(dx) + absf(dz) > 0.0005:
 			node.rotation.y = atan2(dx, dz)
 

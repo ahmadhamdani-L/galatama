@@ -211,9 +211,9 @@ func adapt_layout(scale_factor: float) -> void:
 	for lbl in [_wait_top_lbl, _strike_prompt_lbl, _weigh_species_lbl, _event_alert_title]:
 		lbl.add_theme_font_size_override("font_size", font + 3)
 	_weight_value.add_theme_font_size_override("font_size", font + 26)
-	_place(_fight_telemetry_pill, -302, -98, 604, 86)
-	_place(_fight_hint_pill, -302, -156, 604, 52)
-	_place(_duel_tug_panel, -302, -220, 604, 58)
+	_place(_fight_telemetry_pill, -286, -98, 572, 86)
+	_place(_fight_hint_pill, -286, -148, 572, 46)
+	_place(_duel_tug_panel, -286, -204, 572, 52)
 	_place(_wait_bottom_pill, -282, -78, 564, 60)
 	_wait_top_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_wait_bottom_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
