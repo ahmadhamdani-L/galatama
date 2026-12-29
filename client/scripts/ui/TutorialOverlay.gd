@@ -9,10 +9,13 @@ const Widgets = preload("res://scripts/ui/PremiumWidgets.gd")
 const Lessons = preload("res://scripts/ui/FishingLessons.gd")
 const MINT := Color("#77f1ce")
 const GOLD := Color("#ffd165")
+const INCIDENT_CFG_PATH := "user://galatama_incident_lessons.cfg"
 enum Step { OFF, SEAT, BAIT, MIX, CAST, WAIT, STRIKE, FIGHT, NET, WEIGH, REVIEW }
 
 var current_step := Step.OFF
 var completed := false
+var _seen_incidents: Dictionary = {}
+var _incident_mode := false
 var _fish: Node
 var _fight: Node
 var _hud: Control
@@ -133,9 +136,32 @@ func _ready() -> void:
 	_progress.add_theme_stylebox_override("fill", Widgets.make_glass_pill(MINT, 4, Color.TRANSPARENT, 0))
 	box.add_child(_progress)
 	_build_quiz()
+	_load_seen_incidents()
 	if LocalizationManager != null:
 		LocalizationManager.language_changed.connect(func(_l): _on_language_changed())
 	set_process(false)
+
+
+func _load_seen_incidents() -> void:
+	_seen_incidents.clear()
+	var cfg := ConfigFile.new()
+	if cfg.load(INCIDENT_CFG_PATH) == OK:
+		for k in cfg.get_section_keys("seen"):
+			_seen_incidents[String(k)] = bool(cfg.get_value("seen", k, false))
+
+
+func _mark_incident_seen(key: String) -> void:
+	_seen_incidents[key] = true
+	var cfg := ConfigFile.new()
+	for k in _seen_incidents.keys():
+		cfg.set_value("seen", String(k), bool(_seen_incidents[k]))
+	cfg.save(INCIDENT_CFG_PATH)
+
+
+func open_situation_quiz() -> void:
+	_incident_mode = false
+	show()
+	_show_quiz(false, 0)
 
 
 func _on_language_changed() -> void:
@@ -256,12 +282,16 @@ func start_tutorial(resume_review := false) -> void:
 
 func _stop() -> void:
 	current_step = Step.OFF
+	_incident_mode = false
 	_quiz.hide()
 	_point(null)
 	hide()
 
 
 func dismiss_and_mark_done() -> void:
+	if _incident_mode:
+		_stop()
+		return
 	PlayerOnboarding.checkpoint("skipped")
 	completed = true
 	_hud.set_onboarding_enabled(false)
@@ -332,7 +362,11 @@ func _wait() -> void:
 
 
 func _feeding(cue: String, _state: String, _condition: float) -> void:
-	if not visible or current_step != Step.WAIT:
+	if not visible:
+		if completed and cue in ["fish_rejected_bait", "fish_rejected_bait_empty", "bait_unsuitable_30s"]:
+			_maybe_show_incident_lesson("fish_rejected_bait")
+		return
+	if current_step != Step.WAIT:
 		return
 	if cue in ["fish_rejected_bait", "bait_unsuitable_30s"]:
 		_guide(Step.WAIT, _t("tut_nobite_t"), _t("tut_nobite_b"), _hud._btn_reel, _t("tut_act_nobite"), _t("tut_ptr_reel"))
@@ -391,12 +425,54 @@ func _fight_updated(state: Dictionary) -> void:
 
 
 func _event(event: String, payload: Dictionary) -> void:
-	if not visible or not _mine(String(payload.get("player_id", ""))):
+	if not _mine(String(payload.get("player_id", ""))):
 		return
 	if event in ["line_snapped", "rod_snapped", "fish_escaped", "bite_missed"]:
 		var reason := String(payload.get("reason", ""))
+		var code := event if Lessons.help_for(reason).is_empty() else reason
+		if not visible:
+			if completed and event in ["line_snapped", "rod_snapped"]:
+				_maybe_show_incident_lesson(code)
+			return
 		_last_failure = event
-		_recover(event if Lessons.help_for(reason).is_empty() else reason)
+		_recover(code)
+
+
+func _maybe_show_incident_lesson(code: String) -> void:
+	var bucket := "foul_hook" if code == "foul_hook" else ("fish_rejected_bait" if code in ["fish_rejected_bait", "bait_unsuitable_30s"] else ("rod_snapped" if code in ["rod_snapped", "rod_overload_mismatch"] else "line_snapped"))
+	if bool(_seen_incidents.get(bucket, false)):
+		return
+	var lesson := Lessons.help_for(code)
+	if lesson.is_empty():
+		return
+	_mark_incident_seen(bucket)
+	_incident_mode = true
+	show()
+	_quiz.hide()
+	_point(null)
+	_panel.show()
+	if _mode_badge != null:
+		_mode_badge.text = "PELAJARAN KEJADIAN  ·  PERTAMA KALI"
+	_title.text = String(lesson[0])
+	_body.text = String(lesson[1])
+	if _action_panel != null and _action_lbl != null:
+		_action_panel.visible = true
+		_action_lbl.text = "▶ Tips tersimpan juga di menu Panduan (12 Situasi)."
+	_progress.visible = false
+	_help.visible = false
+	_skip.text = "Mengerti"
+	var width := 620.0
+	_title.custom_minimum_size.x = width - 36.0
+	_body.custom_minimum_size.x = width - 36.0
+	if _action_lbl != null:
+		_action_lbl.custom_minimum_size.x = width - 64.0
+	_panel.custom_minimum_size = Vector2(width, 0)
+	_panel.offset_left = -width * 0.5
+	_panel.offset_right = width * 0.5
+	_panel.offset_top = 74
+	_panel.offset_bottom = _panel.offset_top + 1
+	_panel.size = Vector2(width, 0)
+	_panel.call_deferred("reset_size")
 
 
 func _cleared(pid: String, reason: String) -> void:
@@ -419,11 +495,15 @@ func _recover(code: String) -> void:
 
 
 func _landed(payload: Dictionary) -> void:
-	if not visible or not _mine(String(payload.get("player_id", ""))):
+	if not _mine(String(payload.get("player_id", ""))):
 		return
 	_valid = bool(payload.get("is_valid_catch", false)) and String(payload.get("hook_location", "")) == "mouth"
+	if not visible:
+		if completed and not _valid:
+			_maybe_show_incident_lesson("foul_hook")
+		return
 	if _valid:
-		PlayerOnboarding.checkpoint("review")
+		PlayerOnboarding.checkpoint("done")
 		_guide(Step.WEIGH, _t("tut_valid_t"), _t("tut_valid_b"), _hud._release_btn, _t("tut_act_weigh"), _t("tut_ptr_release"))
 	else:
 		_guide(Step.WEIGH, _t("tut_invalid_t"), _t("tut_invalid_b"), _hud._release_btn, _t("tut_act_weigh"), _t("tut_ptr_release"))
@@ -432,15 +512,23 @@ func _landed(payload: Dictionary) -> void:
 func _weigh_closed() -> void:
 	if visible and current_step == Step.WEIGH:
 		if _valid:
-			_show_quiz(true, 0)
+			PlayerOnboarding.checkpoint("done")
+			completed = true
+			_hud.set_onboarding_enabled(false)
+			_stop()
+			RoomManager.room_status_message.emit("Tutorial dasar selesai! Latihan 12 Situasi tersedia kapan saja di menu Panduan.")
 		else:
 			_recover("foul_hook")
 
 
 func _guide(step: int, heading: String, body: String, target: Control = null,
 		action_hint: String = "", pointer_label: String = "") -> void:
+	_incident_mode = false
 	current_step = step
 	_panel.show()
+	_progress.visible = true
+	if _skip != null:
+		_skip.text = _t("tut_btn_skip_tut")
 	if _mode_badge != null:
 		_mode_badge.text = _t("tut_mode_badge", [step, Step.WEIGH])
 	_title.text = heading
@@ -579,6 +667,8 @@ func _next_case() -> void:
 func _back_from_quiz() -> void:
 	if _graduating:
 		dismiss_and_mark_done()
+	elif completed:
+		_stop()
 	else:
 		_quiz.hide()
 		_sync_phase()

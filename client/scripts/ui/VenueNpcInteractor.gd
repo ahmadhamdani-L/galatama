@@ -14,7 +14,6 @@ const PAK_UJANG_POS := Vector3(-31.1, 0.0, -9.9)
 const KANG_DEDI_POS := Vector3(-29.7, 0.0, -4.8)
 const INTERACT_RADIUS_SQ := 14.5 # ~3.8 m
 
-var coffee_buff_remaining_sec := 0.0
 var _near_npc := "" # "" | "pak_ujang" | "kang_dedi"
 var _prompt_btn: Button
 var _dialog_bg: ColorRect
@@ -119,9 +118,7 @@ func close_dialog() -> void:
 		_dialog_bg.visible = false
 
 
-func _process(delta: float) -> void:
-	if coffee_buff_remaining_sec > 0.0:
-		coffee_buff_remaining_sec = maxf(0.0, coffee_buff_remaining_sec - delta)
+func _process(_delta: float) -> void:
 	if RoomManager.current_mode == RoomManager.GameMode.NONE or RoomManager._local_player == null:
 		_prompt_btn.visible = false
 		return
@@ -149,8 +146,8 @@ func _open_dialog_for_current() -> void:
 	AudioManager.play_ui_tap()
 	if _near_npc == "pak_ujang":
 		_dialog_title.text = "☕ Pak Ujang · Warung Kopi Empang"
-		_dialog_body.text = "\"Monggo Mas! Mau ngopi dulu biar refleks sentak makin tajam, atau mau belanja stok bahan umpan oplosan?\""
-		_btn_primary.text = "☕ Seduh Kopi Tubruk (Fokus 5 Menit)"
+		_dialog_body.text = "\"Monggo Mas! Mau ngopi sebentar di warung, atau mau belanja stok bahan umpan oplosan?\""
+		_btn_primary.text = "☕ Seduh Kopi Tubruk"
 		_btn_secondary.text = "🛒 Buka Toko Bahan & Alat"
 	elif _near_npc == "kang_dedi":
 		_dialog_title.text = "🏆 Kang Dedi · Panitia Timbang Galatama"
@@ -173,9 +170,8 @@ func _on_primary_pressed() -> void:
 	var npc := _near_npc
 	close_dialog()
 	if npc == "pak_ujang":
-		coffee_buff_remaining_sec = 300.0
 		HapticManager.play_nibble()
-		RoomManager.room_status_message.emit("☕ Kopi Tubruk Pak Ujang mantap! Fokus & refleks sentak aktif 5 menit!")
+		RoomManager.room_status_message.emit("☕ Kopi Tubruk Pak Ujang mantap! Selamat menikmati kopi di tepi kolam.")
 	elif npc == "kang_dedi":
 		if RoomManager.current_mode == RoomManager.GameMode.SINGLEPLAYER_PRACTICE:
 			start_solo_cup_requested.emit()

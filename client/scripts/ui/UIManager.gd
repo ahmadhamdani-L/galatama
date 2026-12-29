@@ -295,6 +295,8 @@ func _wire_scene_controllers() -> void:
 	_refresh_identity_labels()
 
 	_drawer_modal.setup(chat_ctrl, _lb_ctrl_ref, _tourney_ctrl_ref, style, _fishing_ctrl_ref)
+	if not _drawer_modal.open_situation_quiz_requested.is_connected(_on_open_guide_quiz):
+		_drawer_modal.open_situation_quiz_requested.connect(_on_open_guide_quiz)
 	if _tutorial_overlay != null:
 		_tutorial_overlay.bind_controllers(_fishing_ctrl_ref, fight_ctrl, _fishing_panel, _racik_overlay, _sit_tap)
 		_tutorial_overlay.visibility_changed.connect(func():
@@ -335,6 +337,11 @@ func _wire_scene_controllers() -> void:
 		chat_ctrl.room_invitation_received.connect(_on_room_invitation)
 		chat_ctrl.chat_message_received.connect(_on_hud_chat_received)
 	InventoryController.retention_updated.connect(func(_r, _a): _refresh_quest_badge())
+
+
+func _on_open_guide_quiz() -> void:
+	if _tutorial_overlay != null and _tutorial_overlay.has_method("open_situation_quiz"):
+		_tutorial_overlay.open_situation_quiz()
 
 
 func _open_racik_umpan_scene() -> void:
@@ -416,6 +423,7 @@ func _process(delta: float) -> void:
 			or (_fishing_panel._weigh_card != null and _fishing_panel._weigh_card.visible)
 			or (_tutorial_overlay != null and _tutorial_overlay.blocks_gameplay())
 			or (_npc_interactor != null and _npc_interactor.is_dialog_open())
+			or (_solo_cup_widget != null and _solo_cup_widget.has_method("is_results_open") and _solo_cup_widget.is_results_open())
 		)
 		if (blocked and not RoomManager._local_player.controls_blocked) or _input_station != RoomManager.local_station_id:
 			_input_station = RoomManager.local_station_id
@@ -425,6 +433,11 @@ func _process(delta: float) -> void:
 		_joystick.visible = not blocked
 		if _location_pill.visible != show_location:
 			_location_pill.visible = show_location
+		if _solo_cup_widget != null and RoomManager.current_mode == RoomManager.GameMode.SINGLEPLAYER_PRACTICE:
+			var hide_solo: bool = (_tutorial_overlay != null and _tutorial_overlay.visible) or (_fishing_panel._phase_mode in ["biting", "fighting"])
+			var target_vis: bool = (not hide_solo) and _ingame_hud_root.visible
+			if _solo_cup_widget.visible != target_vis:
+				_solo_cup_widget.visible = target_vis
 	if _trophy_timer > 0.0:
 		_trophy_timer -= delta
 		if _trophy_timer <= 0.0 and _trophy_banner != null:

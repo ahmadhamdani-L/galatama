@@ -898,6 +898,10 @@ func _apply_proven_pond_recipe() -> void:
 	var ings = pr.get("ingredients", {})
 	if typeof(ings) != TYPE_DICTIONARY or (ings as Dictionary).is_empty():
 		return
+	var recipe: Dictionary = pr.get("recipe", {})
+	if recipe.has("liquid_ratio") and recipe.has("knead_level") and recipe.has("bait_size"):
+		apply_recipe_preset({"qty": ings, "liquid": recipe.liquid_ratio, "knead": recipe.knead_level, "size": recipe.bait_size})
+		return
 	AudioManager.play_ui_tap()
 	_selected_qty.clear()
 	for k in (ings as Dictionary).keys():
@@ -1028,7 +1032,7 @@ func _on_campur_pressed() -> void:
 		mix_changed.emit()
 		_mixed_bait_id = "bait_oplosan_offline"
 		if fishing_ctrl != null and fishing_ctrl.has_method("apply_offline_crafted_profile"):
-			fishing_ctrl.apply_offline_crafted_profile(_last_profile, active_ings)
+			fishing_ctrl.apply_offline_crafted_profile(_last_profile, active_ings, _liquid_ratio, _knead_level, _bait_size)
 		_rule_lbl.text = LocalizationManager.t("racik_practice_mixed_ok") if LocalizationManager != null else "✓ Adonan tercampur merata (5 porsi)! Klik Pasang Umpan ke Kail."
 		_rule_lbl.modulate = Color(0.45, 1.0, 0.65)
 		return
@@ -1119,6 +1123,7 @@ func _update_pond_bait_suitability_badge() -> void:
 	if overdosed or total_u < 2 or not _rule_compliant:
 		score = mini(score, 26)
 	score = clampi(score, 18, 98)
+	_last_profile["pond_fit"] = score
 
 	var target_tr := LocalizationManager.translate_species_list(pond_target) if (LocalizationManager != null and LocalizationManager.has_method("translate_species_list")) else pond_target
 	if score >= 80:

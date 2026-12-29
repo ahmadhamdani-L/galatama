@@ -108,7 +108,6 @@ var _line_clip_power: float = 0.65
 var _line_clip_angle: float = 0.0
 var _line_clip_dist_m: float = 13.0
 var _twitch_cooldown: float = 0.0
-var _pending_strike_quality: String = ""
 
 var _weigh_card: PanelContainer
 var _weigh_verdict_pill: PanelContainer
@@ -151,6 +150,7 @@ func setup(p_fishing: Node, p_fight: Node) -> void:
 	_build_hud_elements()
 
 	RoomManager.station_occupancy_changed.connect(func(_s): _refresh_visibility())
+	RoomManager.practice_started.connect(func(): _chum_used_local = 0)
 	RoomManager.room_joined.connect(func(_i):
 		_chum_used_local = 0
 		_refresh_chum_button()
@@ -211,9 +211,9 @@ func adapt_layout(scale_factor: float) -> void:
 	for lbl in [_wait_top_lbl, _strike_prompt_lbl, _weigh_species_lbl, _event_alert_title]:
 		lbl.add_theme_font_size_override("font_size", font + 3)
 	_weight_value.add_theme_font_size_override("font_size", font + 26)
-	_place(_fight_telemetry_pill, -286, -98, 572, 86)
-	_place(_fight_hint_pill, -286, -148, 572, 46)
-	_place(_duel_tug_panel, -286, -204, 572, 52)
+	_place(_fight_telemetry_pill, -276, -70, 552, 58)
+	_place(_fight_hint_pill, -276, -120, 552, 44)
+	_place(_duel_tug_panel, -276, -170, 552, 44)
 	_place(_wait_bottom_pill, -282, -78, 564, 60)
 	_wait_top_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_wait_bottom_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1052,9 +1052,9 @@ func _apply_hud_localization() -> void:
 	if _strike_prompt_lbl != null:
 		_strike_prompt_lbl.text = LocalizationManager.t("strike_bar_prompt")
 	if _duel_fish_lbl != null:
-		_duel_fish_lbl.text = LocalizationManager.t("duel_tug_fish")
+		_duel_fish_lbl.text = "◀ IKAN LARI"
 	if _duel_you_lbl != null:
-		_duel_you_lbl.text = LocalizationManager.t("duel_tug_you")
+		_duel_you_lbl.text = "KAMU TARIK ▶"
 	_refresh_chum_button()
 	_refresh_rig_stoper_buttons()
 	_refresh_rod_durability_badge()
@@ -1224,18 +1224,6 @@ func _fire_preset_cast(power_val: float) -> void:
 func _evaluate_and_fire_strike() -> void:
 	if fishing_ctrl == null:
 		return
-	var frac: float = clampf(_bite_elapsed_sec / maxf(0.4, _bite_window_sec), 0.0, 1.0)
-	var quality := "good"
-	if frac >= 0.14 and frac <= 0.52:
-		quality = "perfect"
-	elif frac > 0.68:
-		quality = "late"
-	_pending_strike_quality = quality
-	fishing_ctrl.apply_strike_quality(quality)
-	if _fight_feedback != null:
-		_fight_feedback.show_strike_quality(quality)
-	if quality == "perfect":
-		AudioManager.play_glosor_bell()
 	fishing_ctrl.request_hook()
 
 
@@ -1795,21 +1783,12 @@ func _on_hook_resolved(pid: String, hooked: bool, reason: String, h_loc: String,
 		_arc_gauge.title_text = LocalizationManager.t("hud_tension_title") if LocalizationManager != null else "Tegangan"
 		if is_foul:
 			_fight_telemetry_lbl.text = LocalizationManager.t("hud_foul_warn", [h_loc.to_upper()]) if LocalizationManager != null else ("PERINGATAN: Gerakan ikan miring (%s)!" % h_loc.to_upper())
-		var stier: String = String(fishing_ctrl.active_size_tier) if fishing_ctrl != null else "medium"
-		if stier == "babon" or stier == "rare_trophy":
-			_show_event_alert(
-				LocalizationManager.t("alert_babon_title") if LocalizationManager != null else "🚨 WAH! TANGKAPANMU SEPERTINYA SANGAT BESAR!",
-				LocalizationManager.t("alert_babon_body") if LocalizationManager != null else "Tarikan super berat terdeteksi! Jangan paksa gulung saat ikan lari — mainkan Drag & Tarik-Ulur agar joran tidak patah!",
-				Color(1.0, 0.82, 0.22, 0.98),
-				6.0
-			)
-		elif stier == "large":
-			_show_event_alert(
-				LocalizationManager.t("alert_large_title") if LocalizationManager != null else "⚡ Tarikan Ikan Besar!",
-				LocalizationManager.t("alert_large_body") if LocalizationManager != null else "Ikan perlawanan kuat tersangkut — jaga irama pompa & ulur senar!",
-				Color(0.38, 0.94, 0.72, 0.94),
-				4.5
-			)
+		if not is_foul and _fight_feedback != null:
+			var quality := String(fishing_ctrl.last_strike_quality) if (fishing_ctrl != null and not String(fishing_ctrl.last_strike_quality).is_empty()) else "good"
+			_fight_feedback.show_strike_quality(quality)
+			if quality == "perfect":
+				AudioManager.play_glosor_bell()
+
 	else:
 		_phase_mode = "idle"
 		_wait_bottom_lbl.text = LocalizationManager.t("hud_hook_miss", [reason]) if LocalizationManager != null else ("Kail lepas (%s) — Pasang umpan kembali." % reason)
@@ -1886,13 +1865,7 @@ func _on_fight_state_updated(st: Dictionary) -> void:
 			_last_hint_color = h_col
 			_fight_hint_pill.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.06, 0.10, 0.15, 0.93), 16, h_col, 2))
 
-	var load_pct := roundi(100 * clampf(float(st.get("pull_force", st.get("rod_load_ratio", tens))), 0, 1))
-	var line_key := "hud_load_line_crit" if tens >= 0.84 else ("hud_load_line_slack" if tens < 0.2 else "hud_load_line_safe")
-	var reel_key := "hud_load_reel_out" if out_spd > 0.12 else ("hud_load_reel_in" if fight_ctrl.current_reel_rate > 0.35 else "hud_load_reel_idle")
-	var line_state := LocalizationManager.t(line_key) if LocalizationManager != null else ("KRITIS" if tens >= 0.84 else ("Kendur" if tens < 0.2 else "Aman"))
-	var reel_state := LocalizationManager.t(reel_key) if LocalizationManager != null else ("Ulur" if out_spd > 0.12 else ("Gulung" if fight_ctrl.current_reel_rate > 0.35 else "Siaga"))
-	_load_label.text = LocalizationManager.t("hud_load_fmt", [line_state, roundi(tens * 100), load_pct, reel_state]) if LocalizationManager != null else ("Senar %s %d%%   ·   Tarikan %d%%   ·   Reel %s" % [line_state, roundi(tens * 100), load_pct, reel_state])
-	_load_label.modulate = Color("#ff907a") if tens >= 0.84 else Color("#9bf4da")
+	_load_label.hide()
 	var ready_tag := LocalizationManager.t("hud_ready_net_tag") if LocalizationManager != null else " · SIAP SEROK!"
 	var spool_str: String = (" · FOUL" if is_foul else "") + (ready_tag if net_ok else "")
 	_fight_telemetry_lbl.text = LocalizationManager.t("hud_rod_angle_fmt", [dist, int(round(rod_ang)), spool_str]) if LocalizationManager != null else ("%.1f m · Joran %d°%s" % [dist, int(round(rod_ang)), spool_str])

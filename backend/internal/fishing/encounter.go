@@ -277,6 +277,8 @@ type Encounter struct {
 	FalseRubUntil     time.Time            `json:"-"`
 	UnsuitableWarned  bool                 `json:"-"`
 	PendingRejection  bool                 `json:"-"`
+	TwitchCount       int                  `json:"-"`
+	LastTwitchAt      time.Time            `json:"-"`
 	RejectionCount    int                  `json:"-"`
 	RunBurstTimer     float64              `json:"-"`
 	OverTensionSec    float64              `json:"-"`
@@ -371,6 +373,34 @@ func NewEncounter(playerID string, stationID int, cast CastValidation, gear Gear
 		PendingRejection:  rolled.RejectFirstPass,
 		ResultState:       "active",
 	}
+}
+
+// ApplyTwitch lets an angler actively jiggle the bobber while waiting for a bite,
+// accelerating the impending bite by 700ms (max 3 times per cast, 2.6s cooldown).
+func (e *Encounter) ApplyTwitch(now time.Time) (bool, time.Duration) {
+	if e == nil || e.ResultState != "active" || e.FightPhase != PhaseNone || e.BiteAnnounced {
+		return false, 0
+	}
+	if e.TwitchCount >= 3 {
+		return false, 0
+	}
+	if !e.LastTwitchAt.IsZero() && now.Sub(e.LastTwitchAt) < 2600*time.Millisecond {
+		return false, 0
+	}
+	e.TwitchCount++
+	e.LastTwitchAt = now
+	const bonus = 700 * time.Millisecond
+	minBite := now.Add(250 * time.Millisecond)
+	nextBite := e.BiteAt.Add(-bonus)
+	if nextBite.Before(minBite) {
+		nextBite = minBite
+	}
+	saved := e.BiteAt.Sub(nextBite)
+	if saved < 0 {
+		saved = 0
+	}
+	e.BiteAt = nextBite
+	return true, saved
 }
 
 type StepEvent struct {

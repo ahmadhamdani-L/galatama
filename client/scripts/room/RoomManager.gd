@@ -82,6 +82,9 @@ func bind_pond_arena(arena: Node3D) -> void:
 	_arena_node = arena
 
 
+signal practice_started
+
+
 func start_singleplayer_practice() -> void:
 	if current_mode == GameMode.ONLINE_MULTIPLAYER:
 		leave_online_room()
@@ -93,6 +96,7 @@ func start_singleplayer_practice() -> void:
 		current_pond_id = "pond_jakarta_lele"
 	if InventoryController != null and InventoryController.auto_apply_pond_preset and InventoryController.has_pond_loadout_preset(current_pond_id):
 		InventoryController.apply_pond_loadout_preset(current_pond_id, true)
+	practice_started.emit()
 	active_pond_rules = get_offline_pond_rules(current_pond_id)
 	pond_rules_updated.emit(active_pond_rules, all_pond_rules)
 	local_station_id = 0

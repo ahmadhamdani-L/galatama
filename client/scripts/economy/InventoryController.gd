@@ -682,6 +682,10 @@ func _on_mut_completed(_res: int, code: int, _hdrs: PackedStringArray, body: Pac
 		_upsert_local_stack(c_bait)
 		var p_prof: Dictionary = d.get("physics_profile", {}) if typeof(d.get("physics_profile")) == TYPE_DICTIONARY else {}
 		equipped_loadout["bait_id"] = String(c_bait.get("item_id", equipped_loadout["bait_id"]))
+		var recipe = d.get("recipe")
+		if recipe is Dictionary and recipe.has("bait_item_id"):
+			saved_recipes = saved_recipes.filter(func(entry): return entry.get("bait_item_id") != recipe.bait_item_id)
+			saved_recipes.append(recipe)
 		bait_crafted_success.emit(c_bait, p_prof)
 	if typeof(d.get("retention")) == TYPE_DICTIONARY:
 		retention_status = d["retention"]

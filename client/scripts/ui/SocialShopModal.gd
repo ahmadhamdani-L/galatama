@@ -8,6 +8,8 @@ extends PanelContainer
 const Style := preload("res://scripts/ui/GalatamaStyle.gd")
 const Widgets := preload("res://scripts/ui/PremiumWidgets.gd")
 
+signal open_situation_quiz_requested
+
 var chat_ctrl: Node = null
 var lb_ctrl: Node = null
 var tourney_ctrl: Node = null
@@ -2448,7 +2450,10 @@ func _rebuild_quests_tab() -> void:
 
 
 func _rebuild_guide_tab() -> void:
-	preload("res://scripts/ui/GuideTabBuilder.gd").populate(_guide_box)
+	preload("res://scripts/ui/GuideTabBuilder.gd").populate(_guide_box, func():
+		hide()
+		open_situation_quiz_requested.emit()
+	)
 
 
 func _build_character_custom_panel() -> void:
