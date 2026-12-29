@@ -32,6 +32,7 @@ const (
 	TypePrivate    RoomType = "private"
 	TypeTournament RoomType = "tournament"
 	TypeCasual     RoomType = "casual"
+	TypeDuel       RoomType = "duel_1v1"
 )
 
 type LifecycleState string

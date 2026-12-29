@@ -41,6 +41,7 @@ type Options struct {
 	ReceiptVerifier   shop.ReceiptVerifier
 	AdMobSecret       string
 	AdMobPublicKeyPEM string
+	AdMobAdUnitID     string
 	Logger            *slog.Logger
 	TickRateHz        int
 	ReconnectGrace    time.Duration
@@ -53,6 +54,8 @@ type Instance struct {
 	Auth           *auth.Service
 	Economy        *economy.Service
 	Retention      *economy.RetentionService
+	Seasons        *economy.SeasonManager
+	LiveOps        *LiveOpsStore
 	Inventory      *inventory.Service
 	Shop           *shop.Service
 	Monetization   *shop.MonetizationService
@@ -63,6 +66,7 @@ type Instance struct {
 	Auditor        *security.Auditor
 	Logger         *slog.Logger
 	AdminAPIKey    string
+	AdMobAdUnitID  string
 	AllowedOrigins []string
 	StartedAt      time.Time
 	Handler        http.Handler
@@ -90,6 +94,8 @@ func NewInstance(opts Options) *Instance {
 	authSvc := auth.NewService(opts.Store, opts.JWTSecret, 24*time.Hour, opts.GoogleVerifier)
 	econSvc := economy.NewService(opts.Store)
 	retSvc := economy.NewRetentionService(opts.Store)
+	seasonMgr := economy.NewSeasonManager(opts.Store, 30)
+	liveOps := NewLiveOpsStore(1000)
 	invSvc := inventory.NewService(opts.Store)
 	shopSvc := shop.NewService(opts.Store, econSvc)
 	monSvc := shop.NewMonetizationService(opts.Store, opts.ReceiptVerifier, opts.AdMobSecret)
@@ -130,6 +136,8 @@ func NewInstance(opts Options) *Instance {
 		Auth:           authSvc,
 		Economy:        econSvc,
 		Retention:      retSvc,
+		Seasons:        seasonMgr,
+		LiveOps:        liveOps,
 		Inventory:      invSvc,
 		Shop:           shopSvc,
 		Monetization:   monSvc,
@@ -140,6 +148,7 @@ func NewInstance(opts Options) *Instance {
 		Auditor:        auditor,
 		Logger:         opts.Logger,
 		AdminAPIKey:    opts.AdminAPIKey,
+		AdMobAdUnitID:  strings.TrimSpace(opts.AdMobAdUnitID),
 		AllowedOrigins: opts.AllowedOrigins,
 		StartedAt:      time.Now().UTC(),
 	}
@@ -243,7 +252,25 @@ func (inst *Instance) buildMux() http.Handler {
 	mux.HandleFunc("POST /api/v1/retention/claim-season-tier", inst.Auth.RequireAuth(inst.handleClaimSeasonTier))
 	mux.HandleFunc("GET /api/v1/season-pass/status", inst.Auth.RequireAuth(inst.handleGetSeasonPassStatus))
 	mux.HandleFunc("POST /api/v1/season-pass/claim", inst.Auth.RequireAuth(inst.handleClaimSeasonPassReward))
+	mux.HandleFunc("GET /api/v1/season/current", inst.handleGetCurrentSeason)
+	mux.HandleFunc("POST /api/v1/season/claim-reward", inst.Auth.RequireAuth(inst.handleClaimSeasonEndReward))
 	mux.HandleFunc("GET /api/v1/security/events", inst.Auth.RequireAuth(inst.handleSecurityAuditEvents))
+
+	// Push Notification (FCM) Registration & Client Telemetry / Crash Reporting
+	mux.HandleFunc("POST /api/v1/devices/push-token", inst.Auth.RequireAuth(inst.handleRegisterPushToken))
+	mux.HandleFunc("POST /api/v1/telemetry/events", inst.rateLimitHTTP(120, time.Minute, inst.handleIngestTelemetry))
+
+	// Admin & Moderation Web Dashboard + Protected Admin JSON API
+	mux.HandleFunc("GET /admin", inst.handleAdminDashboardUI)
+	mux.HandleFunc("GET /api/v1/admin/overview", inst.requireAdmin(inst.handleAdminOverview))
+	mux.HandleFunc("GET /api/v1/admin/players", inst.requireAdmin(inst.handleAdminListPlayers))
+	mux.HandleFunc("POST /api/v1/admin/players/{id}/ban", inst.requireAdmin(inst.handleAdminBanPlayer))
+	mux.HandleFunc("POST /api/v1/admin/players/{id}/unban", inst.requireAdmin(inst.handleAdminUnbanPlayer))
+	mux.HandleFunc("GET /api/v1/admin/chat-reports", inst.requireAdmin(inst.handleAdminListChatReports))
+	mux.HandleFunc("POST /api/v1/admin/chat-reports/{id}/resolve", inst.requireAdmin(inst.handleAdminResolveChatReport))
+	mux.HandleFunc("GET /api/v1/admin/telemetry", inst.requireAdmin(inst.handleAdminTelemetry))
+	mux.HandleFunc("GET /api/v1/admin/security-events", inst.requireAdmin(inst.handleAdminSecurityEvents))
+	mux.HandleFunc("POST /api/v1/admin/season/reset", inst.requireAdmin(inst.handleAdminSeasonReset))
 
 	return inst.withSecurityAndRecover(mux)
 }

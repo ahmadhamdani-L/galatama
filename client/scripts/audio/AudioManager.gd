@@ -60,11 +60,11 @@ func _setup_audio_buses() -> void:
 
 func _load_streams() -> void:
 	var files := {
-		"ambience": ["res://assets/audio/ambience_empang_loop.wav", true],
-		"ambience_night": ["res://assets/audio/ambience_night_empang_loop.wav", true],
-		"ambience_rain": ["res://assets/audio/ambience_rain_empang_loop.wav", true],
-		"lobby_bgm": ["res://assets/audio/lobby_bgm_nusantara.wav", true],
-		"fight_bgm": ["res://assets/audio/fight_bgm_babon.wav", true],
+		"ambience": ["res://assets/audio/ambience_empang_loop.ogg", true],
+		"ambience_night": ["res://assets/audio/ambience_night_empang_loop.ogg", true],
+		"ambience_rain": ["res://assets/audio/ambience_rain_empang_loop.ogg", true],
+		"lobby_bgm": ["res://assets/audio/lobby_bgm_nusantara.ogg", true],
+		"fight_bgm": ["res://assets/audio/fight_bgm_babon.ogg", true],
 		"cast": ["res://assets/audio/cast_whoosh.wav", false],
 		"splash": ["res://assets/audio/bobber_splash.wav", false],
 		"chum_splash": ["res://assets/audio/chum_splash.wav", false],
@@ -90,9 +90,18 @@ func _load_streams() -> void:
 	for key in files.keys():
 		var path: String = files[key][0]
 		var should_loop: bool = files[key][1]
+		if not ResourceLoader.exists(path) and path.ends_with(".ogg"):
+			path = path.replace(".ogg", ".wav")
 		if ResourceLoader.exists(path):
 			var st := load(path)
-			if st is AudioStreamWAV:
+			if st is AudioStreamOggVorbis:
+				if should_loop:
+					var ogg := (st as AudioStreamOggVorbis).duplicate() as AudioStreamOggVorbis
+					ogg.loop = true
+					_streams[key] = ogg
+				else:
+					_streams[key] = st
+			elif st is AudioStreamWAV:
 				if should_loop:
 					var wav := (st as AudioStreamWAV).duplicate() as AudioStreamWAV
 					wav.loop_mode = AudioStreamWAV.LOOP_FORWARD

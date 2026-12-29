@@ -36,6 +36,7 @@ GraphicsSettingsManager="*res://scripts/ui/GraphicsSettingsManager.gd"
 LocalizationManager="*res://scripts/ui/LocalizationManager.gd"
 RoomManager="*res://scripts/room/RoomManager.gd"
 MotionFishingController="*res://scripts/fishing/MotionFishingController.gd"
+AnalyticsManager="*res://scripts/telemetry/AnalyticsManager.gd"
 
 [display]
 

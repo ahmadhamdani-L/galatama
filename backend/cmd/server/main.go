@@ -136,6 +136,7 @@ func main() {
 		ReceiptVerifier:   receiptVerifier,
 		AdMobSecret:       os.Getenv("ADMOB_SSV_SECRET"),
 		AdMobPublicKeyPEM: os.Getenv("ADMOB_SSV_PUBLIC_KEY_PEM"),
+		AdMobAdUnitID:     os.Getenv("ADMOB_REWARDED_UNIT_ID"),
 		Logger:            logger,
 		TickRateHz:        15,
 		ReconnectGrace:    60 * time.Second,

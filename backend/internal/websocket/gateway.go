@@ -171,6 +171,18 @@ func (g *Gateway) PushToPlayer(playerID, msgType string, payload any) bool {
 	return true
 }
 
+func (g *Gateway) KickPlayer(playerID, reason string) bool {
+	g.mu.Lock()
+	sess := g.byPlayer[playerID]
+	g.mu.Unlock()
+	if sess == nil {
+		return false
+	}
+	sess.sendError("", "ERR_SUSPENDED", reason)
+	sess.closeSocket()
+	return true
+}
+
 type ClientSession struct {
 	gateway          *Gateway
 	conn             *gws.Conn

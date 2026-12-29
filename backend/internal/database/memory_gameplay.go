@@ -651,11 +651,100 @@ func (m *MemoryStore) ListClans(_ context.Context) ([]ClanRecord, error) {
 func (m *MemoryStore) RecordChatReport(_ context.Context, rep ChatReportRecord) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if rep.ID == "" {
+		rep.ID = fmt.Sprintf("rep_%d_%d", time.Now().UTC().UnixNano(), len(m.chatReports)+1)
+	}
+	if rep.Status == "" {
+		rep.Status = "open"
+	}
 	if rep.CreatedAt.IsZero() {
 		rep.CreatedAt = time.Now().UTC()
 	}
 	m.chatReports = append(m.chatReports, rep)
 	return nil
+}
+
+func (m *MemoryStore) SetUserSuspended(_ context.Context, userID string, suspended bool, reason string) (*User, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	u, ok := m.users[userID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	u.IsSuspended = suspended
+	if suspended {
+		u.SuspensionReason = strings.TrimSpace(reason)
+	} else {
+		u.SuspensionReason = ""
+	}
+	u.UpdatedAt = time.Now().UTC()
+	return cloneUser(u), nil
+}
+
+func (m *MemoryStore) ListUsersSummary(_ context.Context, limit int) ([]AdminUserSummary, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]AdminUserSummary, 0, len(m.users))
+	for _, u := range m.users {
+		row := AdminUserSummary{
+			UserID:           u.ID,
+			AuthProvider:     string(u.AuthProvider),
+			IsSuspended:      u.IsSuspended,
+			SuspensionReason: u.SuspensionReason,
+			LastLoginAt:      u.LastLoginAt,
+		}
+		if p, ok := m.profiles[u.ID]; ok && p != nil {
+			row.DisplayName = p.DisplayName
+			row.Level = p.Level
+			row.XP = p.XP
+			row.TotalCatches = p.TotalCatches
+			row.HeaviestCatchKg = math.Round(p.HeaviestCatchKg*1000) / 1000
+		}
+		out = append(out, row)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].IsSuspended != out[j].IsSuspended {
+			return out[i].IsSuspended
+		}
+		return out[i].LastLoginAt.After(out[j].LastLoginAt)
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (m *MemoryStore) ListChatReports(_ context.Context, limit int) ([]ChatReportRecord, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	n := len(m.chatReports)
+	out := make([]ChatReportRecord, 0, min(n, limit))
+	for i := n - 1; i >= 0 && len(out) < limit; i-- {
+		out = append(out, m.chatReports[i])
+	}
+	return out, nil
+}
+
+func (m *MemoryStore) ResolveChatReport(_ context.Context, reportID, status string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	clean := strings.TrimSpace(status)
+	if clean == "" {
+		clean = "resolved"
+	}
+	for i := range m.chatReports {
+		if m.chatReports[i].ID == reportID {
+			m.chatReports[i].Status = clean
+			return nil
+		}
+	}
+	return ErrNotFound
 }
 
 func (m *MemoryStore) RecordVerifiedPurchase(ctx context.Context, p PurchaseRecord, grantMut *CurrencyMutation) (*PurchaseRecord, *Currencies, error) {

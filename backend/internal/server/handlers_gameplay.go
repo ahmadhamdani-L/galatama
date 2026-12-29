@@ -606,9 +606,24 @@ func (inst *Instance) handleAdMobSSV(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	if q.Get("transaction_id") != "" && q.Get("signature") != "" {
+		if expectedUnit := strings.TrimSpace(inst.AdMobAdUnitID); expectedUnit != "" {
+			gotUnit := strings.TrimSpace(q.Get("ad_unit"))
+			// Google AdMob SSV sends numeric unit suffix (e.g. "8029475623") or full unit ID
+			unitSuffix := expectedUnit
+			if slash := strings.LastIndex(expectedUnit, "/"); slash >= 0 && slash+1 < len(expectedUnit) {
+				unitSuffix = expectedUnit[slash+1:]
+			}
+			if gotUnit != "" && gotUnit != expectedUnit && gotUnit != unitSuffix {
+				writeError(w, http.StatusUnauthorized, "ERR_ADMOB_UNIT_MISMATCH", "unexpected AdMob ad_unit in SSV callback")
+				return
+			}
+		}
 		req.UserID = q.Get("user_id")
 		req.TransactionID = q.Get("transaction_id")
-		req.RewardType = q.Get("reward_item")
+		req.RewardType = q.Get("custom_data")
+		if req.RewardType == "" {
+			req.RewardType = q.Get("reward_item")
+		}
 		if req.RewardType == "" {
 			req.RewardType = q.Get("reward_type")
 		}
@@ -772,9 +787,17 @@ func (inst *Instance) handleGetGlobalLeaderboard(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusInternalServerError, "ERR_GLOBAL_LB", err.Error())
 		return
 	}
+	seasonName := "Musim Nusantara 1"
+	seasonID := currentSeasonPassID
+	if inst.Seasons != nil {
+		cur, _ := inst.Seasons.EnsureCurrent(r.Context(), time.Now().UTC())
+		seasonName = cur.SeasonName
+		seasonID = cur.SeasonID
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"season":  "Musim Nusantara 1",
-		"entries": entries,
+		"season":    seasonName,
+		"season_id": seasonID,
+		"entries":   entries,
 	})
 }
 
@@ -815,7 +838,14 @@ func (inst *Instance) buildSeasonPassView(ctx context.Context, userID string) (m
 	if err != nil {
 		return nil, err
 	}
-	claims, err := inst.Store.ListSeasonPassClaims(ctx, userID, currentSeasonPassID)
+	seasonID := currentSeasonPassID
+	seasonTitle := "Galatama Pass: Musim Nusantara 1"
+	if inst.Seasons != nil {
+		cur, _ := inst.Seasons.EnsureCurrent(ctx, time.Now().UTC())
+		seasonID = cur.SeasonID
+		seasonTitle = "Galatama Pass: " + cur.SeasonName
+	}
+	claims, err := inst.Store.ListSeasonPassClaims(ctx, userID, seasonID)
 	if err != nil {
 		return nil, err
 	}
@@ -834,8 +864,8 @@ func (inst *Instance) buildSeasonPassView(ctx context.Context, userID string) (m
 		tiers[i].VIPClaimed = claimed[fmt.Sprintf("%d:vip", tiers[i].Tier)]
 	}
 	return map[string]any{
-		"season_id":    currentSeasonPassID,
-		"season_name":  "Galatama Pass: Musim Nusantara 1",
+		"season_id":    seasonID,
+		"season_name":  seasonTitle,
 		"player_xp":    prof.XP,
 		"current_tier": currentTier,
 		"is_vip":       prof.IsVIPActive(time.Now().UTC()),
@@ -872,8 +902,13 @@ func (inst *Instance) claimCanonicalSeasonPass(ctx context.Context, userID strin
 	if track == "vip" && !prof.IsVIPActive(time.Now().UTC()) {
 		return nil, nil, def, http.StatusForbidden, "ERR_VIP_REQUIRED", "active VIP status required for VIP Season Pass track"
 	}
+	seasonID := currentSeasonPassID
+	if inst.Seasons != nil {
+		cur, _ := inst.Seasons.EnsureCurrent(ctx, time.Now().UTC())
+		seasonID = cur.SeasonID
+	}
 	// Check existing claims before crediting so already-claimed requests fail fast.
-	existingClaims, err := inst.Store.ListSeasonPassClaims(ctx, userID, currentSeasonPassID)
+	existingClaims, err := inst.Store.ListSeasonPassClaims(ctx, userID, seasonID)
 	if err != nil {
 		return nil, nil, def, http.StatusInternalServerError, "ERR_SEASON_PASS_CLAIM", err.Error()
 	}
@@ -900,12 +935,12 @@ func (inst *Instance) claimCanonicalSeasonPass(ctx context.Context, userID strin
 		}
 		_, c, errM := inst.Store.ApplyCurrencyMutation(ctx, database.CurrencyMutation{
 			UserID:         userID,
-			IdempotencyKey: fmt.Sprintf("sp:%s:%s:%d:%s:%s", currentSeasonPassID, userID, tier, track, suffix),
+			IdempotencyKey: fmt.Sprintf("sp:%s:%s:%d:%s:%s", seasonID, userID, tier, track, suffix),
 			Currency:       cType,
 			Delta:          delta,
 			Reason:         "season_pass_claim",
 			ReferenceType:  "season_pass",
-			ReferenceID:    fmt.Sprintf("%s_t%d_%s", currentSeasonPassID, tier, track),
+			ReferenceID:    fmt.Sprintf("%s_t%d_%s", seasonID, tier, track),
 		})
 		if errM == nil && c != nil {
 			curr = c
@@ -922,7 +957,7 @@ func (inst *Instance) claimCanonicalSeasonPass(ctx context.Context, userID strin
 		return nil, nil, def, http.StatusInternalServerError, "ERR_SEASON_PASS_REWARD", err.Error()
 	}
 
-	inserted, err := inst.Store.RecordSeasonPassClaim(ctx, userID, currentSeasonPassID, tier, track)
+	inserted, err := inst.Store.RecordSeasonPassClaim(ctx, userID, seasonID, tier, track)
 	if err != nil {
 		return nil, nil, def, http.StatusInternalServerError, "ERR_SEASON_PASS_CLAIM", err.Error()
 	}

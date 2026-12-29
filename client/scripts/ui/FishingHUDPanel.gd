@@ -938,100 +938,20 @@ func show_demo_event_alert(kind: String) -> void:
 
 
 func _build_judge_weigh_card() -> void:
-	_weigh_card = PanelContainer.new()
-	var card_sb := Widgets.make_glass_pill(Color(0.05, 0.09, 0.13, 0.96), 20, Color(0.96, 0.78, 0.22, 0.88), 2)
-	card_sb.content_margin_left = 18
-	card_sb.content_margin_right = 18
-	card_sb.content_margin_top = 16
-	card_sb.content_margin_bottom = 16
-	_weigh_card.add_theme_stylebox_override("panel", card_sb)
-	_weigh_card.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
-	_weigh_card.offset_left = -456
-	_weigh_card.offset_top = -196
-	_weigh_card.offset_right = -24
-	_weigh_card.offset_bottom = 172
-	_weigh_card.visible = false
-	add_child(_weigh_card)
-
-	var wv := VBoxContainer.new()
-	wv.add_theme_constant_override("separation", 8)
-	_weigh_card.add_child(wv)
-
-	_weigh_verdict_pill = PanelContainer.new()
-	_weigh_verdict_pill.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	_weigh_verdict_pill.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.09, 0.28, 0.20, 0.95), 14, Color(0.32, 0.96, 0.62, 0.85), 1))
-	wv.add_child(_weigh_verdict_pill)
-
-	_weigh_header_lbl = Label.new()
-	_weigh_header_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_weigh_header_lbl.add_theme_font_size_override("font_size", 13)
-	_weigh_header_lbl.text = "SAH • KAIL DI MULUT"
-	_weigh_verdict_pill.add_child(_weigh_header_lbl)
-
-	_weigh_species_lbl = Label.new()
-	_weigh_species_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_weigh_species_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_weigh_species_lbl.add_theme_font_size_override("font_size", 17)
-	wv.add_child(_weigh_species_lbl)
-
-	_weight_value = preload("res://scripts/ui/GalatamaStyle.gd").heading(wv, "0,00 KG", 36)
-	_weight_value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_weight_value.modulate = Color(1.0, 0.92, 0.48)
-
-	_weigh_hook_lbl = Label.new()
-	_weigh_hook_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_weigh_hook_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_weigh_hook_lbl.add_theme_font_size_override("font_size", 13)
-	wv.add_child(_weigh_hook_lbl)
-
-	_reward_row = HFlowContainer.new()
-	_reward_row.alignment = FlowContainer.ALIGNMENT_CENTER
-	_reward_row.add_theme_constant_override("h_separation", 6)
-	_reward_row.add_theme_constant_override("v_separation", 4)
-	wv.add_child(_reward_row)
-
-	_weigh_verdict_lbl = Label.new()
-	_weigh_verdict_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_weigh_verdict_lbl.add_theme_font_size_override("font_size", 13)
-	wv.add_child(_weigh_verdict_lbl)
-
-	_weigh_notes_lbl = Label.new()
-	_weigh_notes_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_weigh_notes_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_weigh_notes_lbl.add_theme_font_size_override("font_size", 11)
-	_weigh_notes_lbl.modulate = Color(0.80, 0.88, 0.94)
-	wv.add_child(_weigh_notes_lbl)
-
-	_weigh_spin_hint_lbl = Label.new()
-	_weigh_spin_hint_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_weigh_spin_hint_lbl.add_theme_font_size_override("font_size", 11)
-	_weigh_spin_hint_lbl.modulate = Color(0.56, 0.92, 0.98)
-	_weigh_spin_hint_lbl.text = LocalizationManager.t("weigh_spin_hint") if LocalizationManager != null else "↔ Geser area kiri 360° untuk putar ikan 3D"
-	wv.add_child(_weigh_spin_hint_lbl)
-
-	_photo_btn = Button.new()
-	_photo_btn.custom_minimum_size = Vector2(0, 34)
-	_photo_btn.add_theme_font_size_override("font_size", 12)
-	_photo_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.10, 0.24, 0.34, 0.94), 14, Color(0.42, 0.90, 1.0, 0.78), 1))
-	_photo_btn.text = LocalizationManager.t("weigh_photo_btn") if LocalizationManager != null else "📸 Simpan Foto Babon"
-	_photo_btn.pressed.connect(_on_save_trophy_photo_pressed)
-	wv.add_child(_photo_btn)
-
-	var rel_btn := Button.new()
-	rel_btn.custom_minimum_size = Vector2(0, 38)
-	rel_btn.text = LocalizationManager.t("weigh_release_btn") if LocalizationManager != null else "Lepaskan Hidup ke Kolam (Catch & Release)"
-	preload("res://scripts/ui/GalatamaStyle.gd").primary(rel_btn)
-	rel_btn.pressed.connect(_dismiss_weigh_card)
-	wv.add_child(rel_btn)
-	_release_btn = rel_btn
-
-	# Fullscreen Camera Shutter Flash overlay (used by "Simpan Foto Babon")
-	_shutter_flash = ColorRect.new()
-	_shutter_flash.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_shutter_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_shutter_flash.color = Color(1.0, 1.0, 1.0, 0.0)
-	_shutter_flash.visible = false
-	add_child(_shutter_flash)
+	var built: Dictionary = preload("res://scripts/ui/WeighInCardBuilder.gd").build(self, _on_save_trophy_photo_pressed, _dismiss_weigh_card)
+	_weigh_card = built["card"]
+	_weigh_verdict_pill = built["verdict_pill"]
+	_weigh_header_lbl = built["header_lbl"]
+	_weigh_species_lbl = built["species_lbl"]
+	_weight_value = built["weight_val"]
+	_weigh_hook_lbl = built["hook_lbl"]
+	_reward_row = built["reward_row"]
+	_weigh_verdict_lbl = built["verdict_lbl"]
+	_weigh_notes_lbl = built["notes_lbl"]
+	_weigh_spin_hint_lbl = built["spin_hint_lbl"]
+	_photo_btn = built["photo_btn"]
+	_release_btn = built["release_btn"]
+	_shutter_flash = built["shutter_flash"]
 
 
 func _apply_hud_localization() -> void:

@@ -288,3 +288,25 @@ type TournamentPayoutOutbox interface {
 	EnqueueTournamentPayouts(ctx context.Context, items []TournamentPayoutOutboxItem) error
 	DrainPendingTournamentPayouts(ctx context.Context, limit int) (delivered int, remaining int, err error)
 }
+
+// AdminUserSummary is a safe read-only summary row for the Admin / Moderation Dashboard.
+type AdminUserSummary struct {
+	UserID           string    `json:"user_id"`
+	DisplayName      string    `json:"display_name"`
+	AuthProvider     string    `json:"auth_provider"`
+	Level            int       `json:"level"`
+	XP               int64     `json:"xp"`
+	TotalCatches     int       `json:"total_catches"`
+	HeaviestCatchKg  float64   `json:"heaviest_catch_kg"`
+	IsSuspended      bool      `json:"is_suspended"`
+	SuspensionReason string    `json:"suspension_reason,omitempty"`
+	LastLoginAt      time.Time `json:"last_login_at"`
+}
+
+// ModerationStore provides admin moderation operations (ban/unban, player directory, chat report review).
+type ModerationStore interface {
+	SetUserSuspended(ctx context.Context, userID string, suspended bool, reason string) (*User, error)
+	ListUsersSummary(ctx context.Context, limit int) ([]AdminUserSummary, error)
+	ListChatReports(ctx context.Context, limit int) ([]ChatReportRecord, error)
+	ResolveChatReport(ctx context.Context, reportID, status string) error
+}

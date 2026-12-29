@@ -10,7 +10,12 @@ signal bait_recipe_tested(test_result: Dictionary)
 signal bait_crafted_success(crafted_bait: Dictionary, physics_profile: Dictionary)
 signal retention_updated(retention: Dictionary, ad_ticket_status: Dictionary)
 signal season_pass_updated(season_pass: Dictionary)
+signal season_info_updated(season_info: Dictionary, pending_rewards: Array)
+signal pond_presets_updated()
 signal clan_war_updated(entries: Array)
+
+const PRESET_SAVE_PATH := "user://pond_loadout_presets.cfg"
+const AdMobCfg := preload("res://scripts/monetization/AdMobConfig.gd")
 
 var shop_catalog: Dictionary = {}
 var owned_equipment: Array = []
@@ -18,6 +23,10 @@ var inventory_items: Array = []
 var saved_recipes: Array = []
 var retention_status: Dictionary = {}
 var season_pass_status: Dictionary = {}
+var current_season_info: Dictionary = {}
+var pending_season_rewards: Array = []
+var pond_loadout_presets: Dictionary = {} # pond_id -> {rod_id, reel_id, line_id, hook_id, bait_id}
+var auto_apply_pond_preset: bool = true
 var clan_war_entries: Array = []
 var ad_ticket_status: Dictionary = {
 	"ads_watched_toward_next": 0,
@@ -40,6 +49,7 @@ var _http_mut: HTTPRequest
 var _http_test_bait: HTTPRequest
 var _http_ret: HTTPRequest
 var _http_sp: HTTPRequest
+var _http_season: HTTPRequest
 var _http_cw: HTTPRequest
 var _idemp_counter: int = 0
 
@@ -59,17 +69,20 @@ func _ready() -> void:
 	_http_test_bait = HTTPRequest.new()
 	_http_ret = HTTPRequest.new()
 	_http_sp = HTTPRequest.new()
+	_http_season = HTTPRequest.new()
 	_http_cw = HTTPRequest.new()
-	for h in [_http_catalog, _http_inv, _http_mut, _http_test_bait, _http_ret, _http_sp, _http_cw]:
+	for h in [_http_catalog, _http_inv, _http_mut, _http_test_bait, _http_ret, _http_sp, _http_season, _http_cw]:
 		h.timeout = 10.0
 		add_child(h)
 	_http_sp.request_completed.connect(_on_sp_completed)
+	_http_season.request_completed.connect(_on_season_completed)
 	_http_cw.request_completed.connect(_on_cw_completed)
 	_http_catalog.request_completed.connect(_on_catalog_completed)
 	_http_inv.request_completed.connect(_on_inv_completed)
 	_http_mut.request_completed.connect(_on_mut_completed)
 	_http_test_bait.request_completed.connect(_on_test_bait_completed)
 	_http_ret.request_completed.connect(_on_ret_completed)
+	_load_pond_loadout_presets()
 	_init_native_mobile_plugins()
 
 
@@ -82,6 +95,16 @@ func _init_native_mobile_plugins() -> void:
 			_billing_plugin.call("startConnection")
 	if Engine.has_singleton("PoingGodotAdMob"):
 		_admob_plugin = Engine.get_singleton("PoingGodotAdMob")
+	elif Engine.has_singleton("AdmobPlugin"):
+		_admob_plugin = Engine.get_singleton("AdmobPlugin")
+	if _admob_plugin != null:
+		if _admob_plugin.has_method("initialize"):
+			_admob_plugin.call("initialize")
+		if _admob_plugin.has_signal("on_user_earned_reward"):
+			_admob_plugin.connect("on_user_earned_reward", _on_admob_reward_earned)
+		if _admob_plugin.has_signal("on_rewarded_ad_closed"):
+			_admob_plugin.connect("on_rewarded_ad_closed", _on_admob_ad_closed)
+		call_deferred("_preload_rewarded_ad")
 
 
 func has_native_google_play_billing() -> bool:
@@ -92,12 +115,50 @@ func has_native_admob() -> bool:
 	return _admob_plugin != null
 
 
+func get_admob_app_id() -> String:
+	return AdMobCfg.get_app_id()
+
+
+func get_active_rewarded_unit_id(force_production: bool = false) -> String:
+	return AdMobCfg.get_active_rewarded_unit_id(force_production)
+
+
+func _preload_rewarded_ad() -> void:
+	if _admob_plugin == null:
+		return
+	var unit_id := AdMobCfg.get_active_rewarded_unit_id()
+	if _admob_plugin.has_method("load_rewarded_ad"):
+		_admob_plugin.call("load_rewarded_ad", unit_id)
+	elif _admob_plugin.has_method("load_rewarded"):
+		_admob_plugin.call("load_rewarded", unit_id)
+
+
+func _on_admob_reward_earned(_reward_type = "", _reward_amount = 1) -> void:
+	# Authoritative reward is credited by Google AdMob SSV -> /api/v1/ads/admob/ssv; refresh client status.
+	fetch_retention_status()
+	fetch_inventory()
+
+
+func _on_admob_ad_closed() -> void:
+	fetch_retention_status()
+	call_deferred("_preload_rewarded_ad")
+
+
 func watch_rewarded_ad_for_ticket() -> void:
-	if _admob_plugin != null and _admob_plugin.has_method("show_rewarded_ad"):
-		_admob_plugin.call("show_rewarded_ad", "ticket_progress")
-		action_feedback.emit(LocalizationManager.t("ctrl_admob_playing") if LocalizationManager != null else "Memutar iklan rewarded AdMob (2x iklan = 1 Tiket Turnamen)...")
-	else:
-		action_feedback.emit(LocalizationManager.t("ctrl_admob_android") if LocalizationManager != null else "Iklan AdMob aktif di perangkat Android. Tonton 2 iklan untuk 1 Tiket gratis (maks 6/hari)!")
+	var unit_id := AdMobCfg.get_active_rewarded_unit_id()
+	var uid := AuthenticationManager.player_id if AuthenticationManager != null else ""
+	if _admob_plugin != null:
+		if _admob_plugin.has_method("set_server_side_verification_options"):
+			_admob_plugin.call("set_server_side_verification_options", uid, AdMobCfg.REWARDED_CUSTOM_DATA)
+		if _admob_plugin.has_method("show_rewarded_ad"):
+			_admob_plugin.call("show_rewarded_ad", unit_id)
+			action_feedback.emit(LocalizationManager.t("ctrl_admob_playing") if LocalizationManager != null else "Memutar iklan rewarded AdMob (2x iklan = 1 Tiket Turnamen)...")
+			return
+		elif _admob_plugin.has_method("show_rewarded"):
+			_admob_plugin.call("show_rewarded")
+			action_feedback.emit(LocalizationManager.t("ctrl_admob_playing") if LocalizationManager != null else "Memutar iklan rewarded AdMob (2x iklan = 1 Tiket Turnamen)...")
+			return
+	action_feedback.emit(LocalizationManager.t("ctrl_admob_android") if LocalizationManager != null else "Iklan AdMob aktif di perangkat Android. Tonton 2 iklan untuk 1 Tiket gratis (maks 6/hari)!")
 
 
 func get_equipped_rod_durability_pct() -> int:
@@ -137,6 +198,120 @@ func fetch_season_pass() -> void:
 	if _http_sp.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
 		return
 	_http_sp.request(NetworkManager.http_base_url + "/api/v1/season-pass/status", _auth_headers())
+
+
+func fetch_current_season() -> void:
+	if _http_season == null or _http_season.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
+		return
+	var hdrs := _auth_headers() if not AuthenticationManager.access_token.is_empty() else PackedStringArray()
+	_http_season.request(NetworkManager.http_base_url + "/api/v1/season/current", hdrs)
+
+
+func claim_season_end_reward(season_id: String = "") -> void:
+	_post_mutation("/api/v1/season/claim-reward", {"season_id": season_id})
+
+
+func _on_season_completed(_res: int, code: int, _hdrs: PackedStringArray, body: PackedByteArray) -> void:
+	if code != 200:
+		return
+	var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return
+	var d: Dictionary = parsed
+	if typeof(d.get("season")) == TYPE_DICTIONARY:
+		current_season_info = d["season"]
+	if typeof(d.get("pending_rewards")) == TYPE_ARRAY:
+		pending_season_rewards = d["pending_rewards"]
+	season_info_updated.emit(current_season_info, pending_season_rewards)
+
+
+func _load_pond_loadout_presets() -> void:
+	pond_loadout_presets.clear()
+	var cfg := ConfigFile.new()
+	if cfg.load(PRESET_SAVE_PATH) != OK:
+		return
+	auto_apply_pond_preset = bool(cfg.get_value("settings", "auto_apply", true))
+	for sec in cfg.get_sections():
+		if sec == "settings":
+			continue
+		pond_loadout_presets[sec] = {
+			"rod_id": String(cfg.get_value(sec, "rod_id", "rod_bamboo_starter")),
+			"reel_id": String(cfg.get_value(sec, "reel_id", "reel_spin_1000")),
+			"line_id": String(cfg.get_value(sec, "line_id", "line_mono_6lb")),
+			"hook_id": String(cfg.get_value(sec, "hook_id", "hook_carbon_s6")),
+			"bait_id": String(cfg.get_value(sec, "bait_id", "bait_pelet_standar")),
+		}
+
+
+func _save_pond_loadout_presets() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("settings", "auto_apply", auto_apply_pond_preset)
+	for pid in pond_loadout_presets.keys():
+		var p: Dictionary = pond_loadout_presets[pid]
+		for k in ["rod_id", "reel_id", "line_id", "hook_id", "bait_id"]:
+			cfg.set_value(String(pid), k, String(p.get(k, "")))
+	cfg.save(PRESET_SAVE_PATH)
+
+
+func set_auto_apply_pond_preset(enabled: bool) -> void:
+	auto_apply_pond_preset = enabled
+	_save_pond_loadout_presets()
+	pond_presets_updated.emit()
+
+
+func save_pond_loadout_preset(pond_id: String) -> Dictionary:
+	var pid := pond_id.strip_edges()
+	if pid.is_empty():
+		pid = "pond_jakarta_lele"
+	var snap := {
+		"rod_id": String(equipped_loadout.get("rod_id", "rod_bamboo_starter")),
+		"reel_id": String(equipped_loadout.get("reel_id", "reel_spin_1000")),
+		"line_id": String(equipped_loadout.get("line_id", "line_mono_6lb")),
+		"hook_id": String(equipped_loadout.get("hook_id", "hook_carbon_s6")),
+		"bait_id": String(equipped_loadout.get("bait_id", "bait_pelet_standar")),
+	}
+	pond_loadout_presets[pid] = snap
+	_save_pond_loadout_presets()
+	pond_presets_updated.emit()
+	if AnalyticsManager != null:
+		AnalyticsManager.track_event("preset_saved", {"pond_id": pid})
+	action_feedback.emit(LocalizationManager.t("preset_saved_ok", [pid]) if LocalizationManager != null else ("Preset perlengkapan disimpan untuk %s!" % pid))
+	return snap
+
+
+func has_pond_loadout_preset(pond_id: String) -> bool:
+	return pond_loadout_presets.has(pond_id)
+
+
+func get_pond_loadout_preset(pond_id: String) -> Dictionary:
+	if pond_loadout_presets.has(pond_id):
+		return (pond_loadout_presets[pond_id] as Dictionary).duplicate(true)
+	return {}
+
+
+func apply_pond_loadout_preset(pond_id: String, silent: bool = false) -> bool:
+	if not pond_loadout_presets.has(pond_id):
+		return false
+	var preset: Dictionary = pond_loadout_presets[pond_id]
+	var online := (AuthenticationManager != null and not AuthenticationManager.access_token.is_empty())
+	for slot_key in ["rod_id", "reel_id", "line_id", "hook_id"]:
+		var eq_id := String(preset.get(slot_key, ""))
+		if eq_id.is_empty() or eq_id == String(equipped_loadout.get(slot_key, "")):
+			continue
+		equipped_loadout[slot_key] = eq_id
+		if online and has_method("equip_equipment"):
+			call("equip_equipment", eq_id)
+	var bait_id := String(preset.get("bait_id", ""))
+	if not bait_id.is_empty() and bait_id != String(equipped_loadout.get("bait_id", "")):
+		equipped_loadout["bait_id"] = bait_id
+		if online and has_method("equip_bait"):
+			call("equip_bait", bait_id)
+	pond_presets_updated.emit()
+	if AnalyticsManager != null:
+		AnalyticsManager.track_event("preset_applied", {"pond_id": pond_id})
+	if not silent:
+		action_feedback.emit(LocalizationManager.t("preset_applied_ok", [pond_id]) if LocalizationManager != null else ("Preset perlengkapan %s aktif!" % pond_id))
+	return true
 
 
 func claim_season_pass_tier(tier: int, track: String = "free") -> void:

@@ -804,6 +804,86 @@ func (s *PostgresStore) RecordChatReport(ctx context.Context, rep ChatReportReco
 	return mapPgError(err)
 }
 
+func (s *PostgresStore) SetUserSuspended(ctx context.Context, userID string, suspended bool, reason string) (*User, error) {
+	var u User
+	var reasonParam any
+	if suspended && strings.TrimSpace(reason) != "" {
+		reasonParam = strings.TrimSpace(reason)
+	}
+	err := s.pool.QueryRow(ctx, `
+		UPDATE users
+		SET is_suspended = $2, suspension_reason = $3, updated_at = NOW()
+		WHERE id = $1
+		RETURNING id::text, auth_provider, COALESCE(guest_device_id,''), COALESCE(guest_secret_hash,''), COALESCE(google_sub,''), COALESCE(email,''), COALESCE(refresh_token_hash,''), is_suspended, COALESCE(suspension_reason,''), last_login_at, created_at, updated_at
+	`, userID, suspended, reasonParam).Scan(
+		&u.ID, &u.AuthProvider, &u.GuestDeviceID, &u.GuestSecretHash, &u.GoogleSub, &u.Email,
+		&u.RefreshTokenHash, &u.IsSuspended, &u.SuspensionReason, &u.LastLoginAt, &u.CreatedAt, &u.UpdatedAt,
+	)
+	if err != nil {
+		return nil, mapPgError(err)
+	}
+	return &u, nil
+}
+
+func (s *PostgresStore) ListUsersSummary(ctx context.Context, limit int) ([]AdminUserSummary, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT u.id::text, COALESCE(pp.display_name,''), u.auth_provider,
+		       COALESCE(pp.level,1), COALESCE(pp.xp,0), COALESCE(pp.total_catches,0),
+		       COALESCE(pp.heaviest_catch_kg,0)::float8, u.is_suspended, COALESCE(u.suspension_reason,''), u.last_login_at
+		FROM users u
+		LEFT JOIN player_profiles pp ON pp.user_id = u.id
+		ORDER BY u.is_suspended DESC, u.last_login_at DESC
+		LIMIT $1
+	`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]AdminUserSummary, 0)
+	for rows.Next() {
+		var r AdminUserSummary
+		if err := rows.Scan(&r.UserID, &r.DisplayName, &r.AuthProvider, &r.Level, &r.XP, &r.TotalCatches, &r.HeaviestCatchKg, &r.IsSuspended, &r.SuspensionReason, &r.LastLoginAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *PostgresStore) ListChatReports(ctx context.Context, limit int) ([]ChatReportRecord, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT id::text, reporter_user_id::text, reported_user_id::text, COALESCE(room_id,''), message_excerpt, reason, created_at
+		FROM chat_reports
+		ORDER BY created_at DESC
+		LIMIT $1
+	`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]ChatReportRecord, 0)
+	for rows.Next() {
+		var r ChatReportRecord
+		r.Status = "open"
+		if err := rows.Scan(&r.ID, &r.ReporterUserID, &r.ReportedUserID, &r.RoomID, &r.MessageExcerpt, &r.Reason, &r.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *PostgresStore) ResolveChatReport(_ context.Context, _ string, _ string) error {
+	// Existing SQL schema does not have a mutable status column yet; tracked cleanly at admin service level.
+	return nil
+}
+
 func (s *PostgresStore) RecordVerifiedPurchase(ctx context.Context, p PurchaseRecord, grantMut *CurrencyMutation) (*PurchaseRecord, *Currencies, error) {
 	var existing PurchaseRecord
 	err := s.pool.QueryRow(ctx, `

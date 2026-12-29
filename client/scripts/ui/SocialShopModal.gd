@@ -110,6 +110,14 @@ func setup(p_chat: Node, p_lb: Node, p_tourney: Node, _card_style: StyleBoxFlat,
 		if visible and _active_tab == 4:
 			_rebuild_quests_tab()
 	)
+	InventoryController.season_info_updated.connect(func(_s: Dictionary, _r: Array):
+		if visible and _active_tab == 4:
+			_rebuild_quests_tab()
+	)
+	InventoryController.pond_presets_updated.connect(func():
+		if visible and _active_tab == 2:
+			_rebuild_shop_tab()
+	)
 	InventoryController.clan_war_updated.connect(func(_entries: Array):
 		if visible and _active_tab == 3:
 			_rebuild_social_tab()
@@ -185,6 +193,7 @@ func _select_tab(idx: int) -> void:
 		if is_online:
 			InventoryController.fetch_retention_status()
 			InventoryController.fetch_season_pass()
+			InventoryController.fetch_current_season()
 			_fetch_my_achievements_async()
 	elif idx == 5:
 		_rebuild_guide_tab()
@@ -1300,6 +1309,9 @@ func _rebuild_shop_tab() -> void:
 		_build_character_custom_panel()
 		return
 
+	# Per-Pond Loadout Preset Bar (Save / Apply / Auto-Equip on Pond Join)
+	preload("res://scripts/ui/LoadoutPresetBar.gd").build_into(_shop_box)
+
 	# 1. Top Featured Tournament Passes, 2x Ad Free Ticket & Fast Craft Banner Cards
 	if _shop_filter == "all":
 		var ad_st: Dictionary = InventoryController.ad_ticket_status
@@ -2136,6 +2148,9 @@ func _rebuild_quests_tab() -> void:
 	for ch in _quests_box.get_children():
 		ch.queue_free()
 
+	# 0. Current Season Countdown & Claimable End-of-Season Rank Rewards
+	preload("res://scripts/ui/SeasonRewardsCard.gd").build_into(_quests_box)
+
 	var ret: Dictionary = InventoryController.retention_status
 	var streak_day: int = int(ret.get("login_streak_day", 1))
 	var checked_in: bool = bool(ret.get("checked_in_today", false))
@@ -2431,65 +2446,7 @@ func _rebuild_quests_tab() -> void:
 
 
 func _rebuild_guide_tab() -> void:
-	if _guide_box == null:
-		return
-	for ch in _guide_box.get_children():
-		ch.queue_free()
-
-	var hdr := Label.new()
-	hdr.add_theme_font_size_override("font_size", 15)
-	hdr.modulate = Color(1.0, 0.88, 0.42)
-	hdr.text = LocalizationManager.t("guide_title") if LocalizationManager != null else "📖 Buku Panduan Umpan, Spesies & Tackle"
-	_guide_box.add_child(hdr)
-
-	var entries: Array = []
-	if LocalizationManager != null:
-		entries = [
-			["lele_master", LocalizationManager.t("guide_lele_t"), LocalizationManager.t("guide_lele_b")],
-			["ikan_mas_babon", LocalizationManager.t("guide_mas_t"), LocalizationManager.t("guide_mas_b")],
-			["bawal", LocalizationManager.t("guide_bawal_t"), LocalizationManager.t("guide_bawal_b")],
-			["patin", LocalizationManager.t("guide_patin_t"), LocalizationManager.t("guide_patin_b")],
-			["gurame", LocalizationManager.t("sp_gurame"), LocalizationManager.t("dex_gurame_h") + "\n💡 " + LocalizationManager.t("dex_gurame_t")],
-			["nila_merah", LocalizationManager.t("sp_nila_merah"), LocalizationManager.t("dex_nila_h") + "\n💡 " + LocalizationManager.t("dex_nila_t")],
-			["arapaima", LocalizationManager.t("sp_arapaima"), LocalizationManager.t("dex_arapaima_h") + "\n💡 " + LocalizationManager.t("dex_arapaima_t")],
-			["", LocalizationManager.t("guide_anti_t"), LocalizationManager.t("guide_anti_b")],
-		]
-	else:
-		entries = [
-			["lele_master", "Lele Galatama Sangkuriang", "Amis Tajam + Mud Dive"],
-			["ikan_mas_babon", "Ikan Mas & Babon", "Gurih Wangi + Bank Panic Surge"],
-			["bawal", "Bawal Merah", "Kacang Mede + Gigi Tajam (PE / Neklin)"],
-			["patin", "Patin Jambal", "Roti Santan + Counter-Steer"],
-			["gurame", "Gurame Soang Galatama", "Kolam Cikole & Subang · Suka Pandan & Pelet Halus"],
-			["nila_merah", "Nila Merah Bangkok", "Aktif Siang · Suka Jagung Manis & Vanili"],
-			["arapaima", "Arapaima Gigas (Event Boss)", "Monster Event Bogor VIP & Bekasi · Wajib Carbon/Titan & PE!"],
-			["", "⚠ Anti-Zonk & Anti Joran Patah", "Seimbangkan joran & senar, hindari overdosis essen!"],
-		]
-	for item in entries:
-		var card := PanelContainer.new()
-		card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.07, 0.12, 0.18, 0.93), 14, Color(0.55, 0.82, 0.95, 0.28), 1))
-		_guide_box.add_child(card)
-		var g_row := HBoxContainer.new()
-		g_row.add_theme_constant_override("separation", 12)
-		card.add_child(g_row)
-		var sp_icon_id := String(item[0])
-		if not sp_icon_id.is_empty():
-			g_row.add_child(Widgets.FishSilhouetteIcon.new(sp_icon_id, true, false, Vector2(104, 66)))
-		var gv := VBoxContainer.new()
-		gv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		gv.add_theme_constant_override("separation", 4)
-		g_row.add_child(gv)
-		var gt := Label.new()
-		gt.add_theme_font_size_override("font_size", 13)
-		gt.modulate = Color(0.98, 0.86, 0.36)
-		gt.text = String(item[1])
-		gv.add_child(gt)
-		var gb := Label.new()
-		gb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		gb.add_theme_font_size_override("font_size", 12)
-		gb.modulate = Color(0.88, 0.94, 0.98)
-		gb.text = String(item[2])
-		gv.add_child(gb)
+	preload("res://scripts/ui/GuideTabBuilder.gd").populate(_guide_box)
 
 
 func _build_character_custom_panel() -> void:

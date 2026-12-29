@@ -75,42 +75,42 @@ func apply_preset(preset_idx: int, persist: bool = true) -> void:
 			_set_detail_lod_scale(0.55)
 			_scale_particles(0.35)
 			_configure_point_lights(2, 0.72)
-			_set_arena_low_mode(true)
+			_set_arena_quality_tier(Preset.LOW)
 
 		Preset.MEDIUM:
 			if vp != null:
 				vp.msaa_3d = Viewport.MSAA_DISABLED
-				vp.scaling_3d_scale = 0.90
+				vp.scaling_3d_scale = 0.86
 			if _sun_light != null:
 				_sun_light.shadow_enabled = true
 				_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-				_sun_light.directional_shadow_max_distance = 18.0
+				_sun_light.directional_shadow_max_distance = 15.0
 			if _world_env != null and _world_env.environment != null:
 				_world_env.environment.glow_enabled = false
 			if _water_mat != null:
 				_water_mat.set_shader_parameter("quality_tier", 1)
-			_set_detail_lod_scale(1.0)
-			_scale_particles(0.78)
-			_configure_point_lights(8, 0.88)
-			_set_arena_low_mode(false)
+			_set_detail_lod_scale(0.88)
+			_scale_particles(0.72)
+			_configure_point_lights(6, 0.85)
+			_set_arena_quality_tier(Preset.MEDIUM)
 
 		Preset.HIGH:
 			if vp != null:
-				vp.msaa_3d = Viewport.MSAA_4X
-				vp.scaling_3d_scale = 1.0
+				vp.msaa_3d = Viewport.MSAA_2X
+				vp.scaling_3d_scale = 0.96
 			if _sun_light != null:
 				_sun_light.shadow_enabled = true
-				_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-				_sun_light.directional_shadow_max_distance = 48.0
+				_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+				_sun_light.directional_shadow_max_distance = 28.0
 			if _world_env != null and _world_env.environment != null:
 				_world_env.environment.glow_enabled = true
-				_world_env.environment.glow_intensity = 0.35
+				_world_env.environment.glow_intensity = 0.32
 			if _water_mat != null:
 				_water_mat.set_shader_parameter("quality_tier", 2)
-			_set_detail_lod_scale(1.4)
+			_set_detail_lod_scale(1.25)
 			_scale_particles(1.0)
-			_configure_point_lights(32, 1.0)
-			_set_arena_low_mode(false)
+			_configure_point_lights(16, 1.0)
+			_set_arena_quality_tier(Preset.HIGH)
 
 	if _detail_props_group != null:
 		_detail_props_group.get_parent()._apply_blended_atmosphere_lighting()
@@ -119,16 +119,29 @@ func apply_preset(preset_idx: int, persist: bool = true) -> void:
 	preset_changed.emit(current_preset)
 
 
-func _set_arena_low_mode(is_low: bool) -> void:
+func _set_arena_quality_tier(tier: int) -> void:
+	var is_low := (tier == Preset.LOW)
 	if _detail_props_group == null or _detail_props_group.get_parent() == null:
 		return
 	var arena_root := _detail_props_group.get_parent()
-	# On LOW preset, lower water mesh tessellation & pause decorative ambient underwater fish (keep fight/weigh fish 100% active!)
+	# Scale water mesh tessellation per tier (normals & ripples run per-pixel analytically)
 	var water_inst := arena_root.get_node_or_null("GalatamaWaterSurface") as MeshInstance3D
 	if water_inst != null and water_inst.mesh is PlaneMesh:
 		var pm := water_inst.mesh as PlaneMesh
-		pm.subdivide_width = 20 if is_low else 56
-		pm.subdivide_depth = 10 if is_low else 24
+		if tier == Preset.LOW:
+			pm.subdivide_width = 16
+			pm.subdivide_depth = 8
+		elif tier == Preset.MEDIUM:
+			pm.subdivide_width = 28
+			pm.subdivide_depth = 12
+		else:
+			pm.subdivide_width = 40
+			pm.subdivide_depth = 18
+	# On LOW/MEDIUM disable shadow casting on distant decorative props to halve shadow pass draw calls
+	for child in _detail_props_group.find_children("*", "GeometryInstance3D", true, false):
+		var gi := child as GeometryInstance3D
+		if gi != null:
+			gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if tier == Preset.HIGH else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if arena_root.get("fish_visuals") != null:
 		var fv = arena_root.get("fish_visuals")
 		if fv.get("_ambient_fish") != null:

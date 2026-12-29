@@ -5,6 +5,7 @@ extends Control
 const MAIN_SCENE_PATH := "res://scenes/main/Main.tscn"
 const SPLASH_TEX := preload("res://assets/branding/galatama_boot_splash.png")
 const ICON_TEX := preload("res://assets/branding/galatama_app_icon.png")
+const ShaderPrewarmerScript := preload("res://scripts/rendering/ShaderPrewarmer.gd")
 
 const LOADING_TIP_KEYS := [
 	"boot_tip_1",
@@ -28,6 +29,8 @@ var _elapsed: float = 0.0
 var _min_showcase_sec: float = 0.65
 var _transitioning: bool = false
 var _threaded_started: bool = false
+var _shaders_ready: bool = false
+var _prewarmer: Node = null
 
 
 func _ready() -> void:
@@ -38,6 +41,12 @@ func _ready() -> void:
 
 	if DisplayServer.get_name() == "headless":
 		_min_showcase_sec = 0.05
+		_shaders_ready = true
+	else:
+		_prewarmer = ShaderPrewarmerScript.new()
+		add_child(_prewarmer)
+		_prewarmer.prewarm_completed.connect(func(): _shaders_ready = true)
+		_prewarmer.start_prewarm()
 
 	var err := ResourceLoader.load_threaded_request(MAIN_SCENE_PATH, "PackedScene")
 	_threaded_started = (err == OK)
@@ -205,7 +214,7 @@ func _process(delta: float) -> void:
 
 	_update_progress_visuals(_display_progress)
 
-	if _display_progress >= 0.995 and status == ResourceLoader.THREAD_LOAD_LOADED:
+	if _display_progress >= 0.995 and status == ResourceLoader.THREAD_LOAD_LOADED and _shaders_ready:
 		_transitioning = true
 		var packed := ResourceLoader.load_threaded_get(MAIN_SCENE_PATH) as PackedScene
 		if packed != null:

@@ -412,16 +412,18 @@ func _build_pond_basin_and_water() -> void:
 	var water_inst := MeshInstance3D.new()
 	water_inst.name = "GalatamaWaterSurface"
 	water_inst.mesh = water_mesh
+	water_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	water_inst.position = Vector3(0.0, -0.04, 0.0)
 	add_child(water_inst)
 
 
-func _add_slab(pos: Vector3, sz: Vector3, mat: Material) -> void:
+func _add_slab(pos: Vector3, sz: Vector3, mat: Material, cast_shadows: bool = false) -> void:
 	var mi := MeshInstance3D.new()
 	var b := BoxMesh.new()
 	b.size = sz
 	b.material = mat
 	mi.mesh = b
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.position = pos
 	add_child(mi)
 

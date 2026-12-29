@@ -177,27 +177,31 @@ def gen_hook_set_whip() -> list[float]:
 
 
 def gen_reel_drag_clicker_loop() -> list[float]:
-    """Iconic Galatama metallic spinning-reel drag clicker ('kreeek-tik-tik-tik!'). Seamless 1.0s loop (24 clicks)."""
+    """Iconic Galatama metallic spinning-reel drag clicker ('kreeek-tik-tik-tik!'). Seamless 1.0s loop (24 organic clicks)."""
+    rng = random.Random(4207)
     dur = 1.0
     n = int(SAMPLE_RATE * dur)
     clicks_per_sec = 24
     samples_per_click = n // clicks_per_sec
     out = [0.0] * n
     for c in range(clicks_per_sec):
-        start = c * samples_per_click
-        accent = 1.0 if (c % 4 == 0) else 0.82
-        for k in range(min(samples_per_click, int(0.028 * SAMPLE_RATE))):
+        jitter = rng.randint(-12, 12)
+        start = (c * samples_per_click + jitter) % n
+        accent = (1.0 if (c % 4 == 0) else 0.84) * rng.uniform(0.92, 1.06)
+        detune = rng.uniform(0.985, 1.015)
+        for k in range(min(samples_per_click, int(0.030 * SAMPLE_RATE))):
             kt = k / SAMPLE_RATE
-            # Metallic spring pawl + spool bell resonance (2.6 kHz + 4.1 kHz + 1.35 kHz body)
-            env = math.exp(-kt * 165.0) * accent
+            env = math.exp(-kt * 150.0) * accent
+            transient = rng.uniform(-1.0, 1.0) * math.exp(-kt * 680.0) * 0.28
             click = (
-                0.55 * math.sin(2.0 * math.pi * 2640.0 * kt)
-                + 0.35 * math.sin(2.0 * math.pi * 4180.0 * kt)
-                + 0.25 * math.sin(2.0 * math.pi * 1380.0 * kt)
+                0.50 * math.sin(2.0 * math.pi * 2580.0 * detune * kt)
+                + 0.34 * math.sin(2.0 * math.pi * 4090.0 * detune * kt)
+                + 0.24 * math.sin(2.0 * math.pi * 1340.0 * detune * kt)
+                + 0.12 * math.sin(2.0 * math.pi * 6120.0 * detune * kt) * math.exp(-kt * 260.0)
+                + transient
             )
-            idx = start + k
-            if idx < n:
-                out[idx] += click * env * 0.72
+            idx = (start + k) % n
+            out[idx] += click * env * 0.70
     return out
 
 

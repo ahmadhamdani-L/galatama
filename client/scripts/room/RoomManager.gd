@@ -91,6 +91,8 @@ func start_singleplayer_practice() -> void:
 	current_room_type = "offline_practice"
 	if current_pond_id.is_empty():
 		current_pond_id = "pond_jakarta_lele"
+	if InventoryController != null and InventoryController.auto_apply_pond_preset and InventoryController.has_pond_loadout_preset(current_pond_id):
+		InventoryController.apply_pond_loadout_preset(current_pond_id, true)
 	active_pond_rules = get_offline_pond_rules(current_pond_id)
 	pond_rules_updated.emit(active_pond_rules, all_pond_rules)
 	local_station_id = 0
@@ -476,6 +478,11 @@ func _handle_room_joined(payload: Dictionary) -> void:
 	_spawn_local_player(spawn_pos, spawn_yaw, AuthenticationManager.display_name)
 	if _local_player != null:
 		_local_player.apply_station_state(local_station_id, spawn_pos, spawn_yaw)
+	if InventoryController != null and InventoryController.auto_apply_pond_preset and InventoryController.has_pond_loadout_preset(current_pond_id):
+		InventoryController.apply_pond_loadout_preset(current_pond_id, true)
+	if AnalyticsManager != null:
+		var ev_name := "duel_joined" if current_room_type == "duel_1v1" else "room_joined"
+		AnalyticsManager.track_event(ev_name, {"pond_id": current_pond_id, "room_type": current_room_type})
 
 	room_joined.emit(payload)
 

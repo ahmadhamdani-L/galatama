@@ -153,11 +153,13 @@ type ClanRecord struct {
 }
 
 type ChatReportRecord struct {
+	ID             string    `json:"id,omitempty"`
 	ReporterUserID string    `json:"reporter_user_id"`
 	ReportedUserID string    `json:"reported_user_id"`
 	RoomID         string    `json:"room_id"`
 	MessageExcerpt string    `json:"message_excerpt"`
 	Reason         string    `json:"reason"`
+	Status         string    `json:"status,omitempty"`
 	CreatedAt      time.Time `json:"created_at"`
 }
 

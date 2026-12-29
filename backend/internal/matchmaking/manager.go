@@ -246,13 +246,15 @@ func (m *Manager) CreateRoom(ctx context.Context, spec CreateRoomSpec) (*room.Ro
 	if spec.RoomType == "" {
 		spec.RoomType = room.TypePublic
 	}
-	if spec.MaxPlayers <= 0 || spec.MaxPlayers > 50 {
+	if spec.RoomType == room.TypeDuel {
+		spec.MaxPlayers = 2
+	} else if spec.MaxPlayers <= 0 || spec.MaxPlayers > 50 {
 		spec.MaxPlayers = 50
 	}
 
 	roomID := "rm_" + string(spec.RoomType) + "_" + randomAlphaNum(8)
 	inviteCode := ""
-	if spec.RoomType == room.TypePrivate {
+	if spec.RoomType == room.TypePrivate || spec.RoomType == room.TypeDuel {
 		inviteCode = strings.ToUpper(randomAlphaNum(6))
 	}
 	pwHash := ""
@@ -263,7 +265,7 @@ func (m *Manager) CreateRoom(ctx context.Context, spec CreateRoomSpec) (*room.Ro
 	var tournCfg *room.TournamentConfig
 	var tournRec *database.TournamentRecord
 	pondRule := rules.ForPond(spec.PondID)
-	if spec.RoomType == room.TypeTournament {
+	if spec.RoomType == room.TypeTournament || spec.RoomType == room.TypeDuel {
 		mode := spec.RankingMode
 		if mode == "" {
 			mode = pondRule.TournamentScoringMode
@@ -272,20 +274,32 @@ func (m *Manager) CreateRoom(ctx context.Context, spec CreateRoomSpec) (*room.Ro
 			mode = "heaviest_single"
 		}
 		dur := spec.DurationSeconds
-		if dur < 10 {
-			dur = pondRule.TournamentDurationSec
-		}
-		if dur < 10 {
-			dur = 900
+		if spec.RoomType == room.TypeDuel {
+			if dur < 10 {
+				dur = 180
+			}
+		} else {
+			if dur < 10 {
+				dur = pondRule.TournamentDurationSec
+			}
+			if dur < 10 {
+				dur = 900
+			}
 		}
 		tID := newTournamentUUID()
 		now := time.Now().UTC()
+		titlePrefix := "Turnamen Galatama "
+		entryCost := 1
+		if spec.RoomType == room.TypeDuel {
+			titlePrefix = "Duel 1v1 "
+			entryCost = 0
+		}
 		tournCfg = &room.TournamentConfig{
 			TournamentID:    tID,
-			Title:           "Turnamen Galatama " + SupportedPonds[spec.PondID],
+			Title:           titlePrefix + SupportedPonds[spec.PondID],
 			RankingMode:     mode,
 			DurationSeconds: dur,
-			EntryTicketCost: 1,
+			EntryTicketCost: entryCost,
 		}
 		tournRec = &database.TournamentRecord{
 			ID:              tID,
@@ -293,7 +307,7 @@ func (m *Manager) CreateRoom(ctx context.Context, spec CreateRoomSpec) (*room.Ro
 			PondID:          spec.PondID,
 			Title:           tournCfg.Title,
 			RankingMode:     mode,
-			EntryTicketCost: 1,
+			EntryTicketCost: entryCost,
 			MaxParticipants: spec.MaxPlayers,
 			DurationSeconds: dur,
 			Status:          "active",
@@ -405,11 +419,32 @@ func (m *Manager) AllocateQuickPlayRoom(ctx context.Context, pondID string, room
 	if best != nil {
 		return best, nil
 	}
+	maxP := 50
+	if roomType == room.TypeDuel {
+		maxP = 2
+	}
 	return m.CreateRoom(ctx, CreateRoomSpec{
 		PondID:     pondID,
 		RoomType:   roomType,
-		MaxPlayers: 50,
+		MaxPlayers: maxP,
 	})
+}
+
+// ListAllRooms returns summaries of all currently live rooms (including private & duel rooms) for admin observability.
+func (m *Manager) ListAllRooms() []room.Summary {
+	m.mu.RLock()
+	list := make([]room.Summary, 0, len(m.rooms))
+	for _, rm := range m.rooms {
+		list = append(list, rm.GetSummary())
+	}
+	m.mu.RUnlock()
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].CurrentPlayers != list[j].CurrentPlayers {
+			return list[i].CurrentPlayers > list[j].CurrentPlayers
+		}
+		return list[i].RoomID < list[j].RoomID
+	})
+	return list
 }
 
 // FindBusiestPublicRoomSummary returns the summary of the non-full free (public/casual) active room

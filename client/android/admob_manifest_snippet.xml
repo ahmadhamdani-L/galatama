@@ -1,0 +1,8 @@
+<!--
+  AdMob Android Manifest metadata for Galatama Indonesia Online.
+  Place inside <application> in client/android/build/AndroidManifest.xml once
+  Godot Android Gradle Build + PoingGodotAdMob plugin are enabled.
+-->
+<meta-data
+    android:name="com.google.android.gms.ads.APPLICATION_ID"
+    android:value="ca-app-pub-6953774620667597~4513378778" />

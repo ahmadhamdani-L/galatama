@@ -59,10 +59,12 @@ func _update_lod(snapshot := false) -> void:
 	var reference := camera.global_position if camera else global_position
 	var dist := global_position.distance_to(reference)
 	var preset := GraphicsSettingsManager.current_preset
-	var limit := float([6.0, 9.0, 15.0][preset])
+	var limit := float([5.5, 7.2, 10.8][preset])
 	# Hysteresis avoids rebuilding the rig repeatedly at the boundary.
 	var far := station_id > 0 and not _standing_cast and dist > limit + (1.5 if _humanoid != null else 0.0)
-	_name_label.visible = not far and dist < 16.0
+	_name_label.visible = not far and dist < 14.0
+	if _remote_collider != null:
+		_remote_collider.disabled = (station_id > 0) or far
 	if far:
 		if _humanoid != null:
 			_humanoid.queue_free()
@@ -100,8 +102,8 @@ func _update_lod(snapshot := false) -> void:
 		else:
 			_fishing_rig.clear_cast()
 			_sync_locomotion_anim()
-	_current_lod_tier = 0 if dist < limit * 0.62 else 1
-	_humanoid.set_lod_tier(_current_lod_tier, preset == 0)
+	_current_lod_tier = 0 if dist < limit * 0.55 else 1
+	_humanoid.set_lod_tier(_current_lod_tier, preset <= 1)
 
 
 func apply_initial_snapshot(snap: Dictionary) -> void:
