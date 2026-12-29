@@ -118,6 +118,7 @@ var _charging_cast: bool = false
 var _cast_power: float = 0.78
 var _charge_dir: float = 1.0
 var _holding_reel: bool = false
+var _gp_r2_down: bool = false
 var _pumping_rod: bool = false
 var _phase_mode: String = "idle"
 var _last_net_ready := false
@@ -1281,6 +1282,54 @@ func _unhandled_input(event: InputEvent) -> void:
 				fight_ctrl.adjust_drag(0.08)
 			elif event.keycode == KEY_B and _phase_mode == "idle":
 				open_racik_umpan_requested.emit()
+	elif event is InputEventJoypadButton:
+		match event.button_index:
+			JOY_BUTTON_A:
+				if event.pressed:
+					if _weigh_card != null and _weigh_card.visible:
+						_dismiss_weigh_card()
+					elif _phase_mode == "idle" and fishing_ctrl != null and not fishing_ctrl.hook_baited:
+						fishing_ctrl.request_attach_bait()
+					else:
+						_on_primary_gold_down()
+				else:
+					_on_primary_gold_up()
+			JOY_BUTTON_Y:
+				_pumping_rod = event.pressed
+				if event.pressed and AudioManager.has_method("play_rod_pump"):
+					AudioManager.play_rod_pump()
+			JOY_BUTTON_X:
+				if event.pressed and _phase_mode == "fighting" and fight_ctrl != null and fight_ctrl.can_land and fishing_ctrl != null:
+					fishing_ctrl.request_landing()
+			JOY_BUTTON_B:
+				if event.pressed:
+					if _weigh_card != null and _weigh_card.visible:
+						_dismiss_weigh_card()
+					elif _phase_mode == "waiting" and fishing_ctrl != null:
+						fishing_ctrl.request_cancel_cast()
+					elif _charging_cast:
+						cancel_controls()
+			JOY_BUTTON_LEFT_SHOULDER:
+				if event.pressed and _phase_mode == "fighting" and fight_ctrl != null:
+					fight_ctrl.adjust_drag(-0.08)
+			JOY_BUTTON_RIGHT_SHOULDER:
+				if event.pressed and _phase_mode == "fighting" and fight_ctrl != null:
+					fight_ctrl.adjust_drag(0.08)
+			JOY_BUTTON_BACK:
+				if event.pressed and _phase_mode == "idle":
+					open_racik_umpan_requested.emit()
+	elif event is InputEventJoypadMotion:
+		var jm := event as InputEventJoypadMotion
+		if jm.axis == JOY_AXIS_TRIGGER_RIGHT:
+			var pressed_r2: bool = jm.axis_value > 0.45
+			if pressed_r2 and not _gp_r2_down:
+				_gp_r2_down = true
+				_on_primary_gold_down()
+			elif not pressed_r2 and _gp_r2_down:
+				_gp_r2_down = false
+				_on_primary_gold_up()
+		elif jm.axis == JOY_AXIS_TRIGGER_LEFT:
+			_pumping_rod = jm.axis_value > 0.45
 
 
 func _process(delta: float) -> void:
@@ -1344,7 +1393,10 @@ func _process(delta: float) -> void:
 			_btn_umpan.queue_redraw()
 
 	if _phase_mode == "idle" and not (get_viewport().gui_get_focus_owner() is LineEdit):
-		var aim_axis := stick.x if absf(stick.x) > 0.06 else Input.get_axis("move_left", "move_right")
+		var gp_x := Input.get_joy_axis(0, JOY_AXIS_LEFT_X)
+		if absf(gp_x) < 0.16:
+			gp_x = (-1.0 if Input.is_joy_button_pressed(0, JOY_BUTTON_DPAD_LEFT) else (1.0 if Input.is_joy_button_pressed(0, JOY_BUTTON_DPAD_RIGHT) else 0.0))
+		var aim_axis := stick.x if absf(stick.x) > 0.06 else (gp_x if absf(gp_x) > 0.06 else Input.get_axis("move_left", "move_right"))
 		if absf(aim_axis) > 0.05:
 			apply_joystick_aim(aim_axis, delta)
 
@@ -1364,7 +1416,10 @@ func _process(delta: float) -> void:
 		var focus_line := get_viewport().gui_get_focus_owner() is LineEdit
 		var key_pump: bool = not focus_line and Input.is_action_pressed("move_forward")
 		var key_steer: float = 0.0 if focus_line else Input.get_axis("move_left", "move_right")
-		var screen_steer := _steering_dir if absf(_steering_dir) > 0.1 else (stick.x if absf(stick.x) > 0.08 else key_steer)
+		var gp_steer: float = Input.get_joy_axis(0, JOY_AXIS_LEFT_X)
+		if absf(gp_steer) < 0.16:
+			gp_steer = (-1.0 if Input.is_joy_button_pressed(0, JOY_BUTTON_DPAD_LEFT) else (1.0 if Input.is_joy_button_pressed(0, JOY_BUTTON_DPAD_RIGHT) else 0.0))
+		var screen_steer := _steering_dir if absf(_steering_dir) > 0.1 else (stick.x if absf(stick.x) > 0.08 else (gp_steer if absf(gp_steer) > 0.08 else key_steer))
 		var steer_val: float = screen_steer * player.steer_sign()
 		var pump_active: bool = _pumping_rod or key_pump or stick.y < -0.62
 		var reel_val: float = 0.86 if _holding_reel else 0.0

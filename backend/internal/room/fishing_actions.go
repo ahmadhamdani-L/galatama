@@ -193,6 +193,13 @@ func (r *Room) HandleAttachBait(playerID, reqID, baitID, baitSize string) {
 			})
 			return
 		}
+		if acc.bracket != nil && acc.bracket.Enabled && acc.bracket.Stage == "FINAL" && !acc.bracket.FinalistIDs[playerID] {
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_NOT_FINALIST",
+				"message": ErrNotFinalist.Error(),
+			})
+			return
+		}
 		if _, busy := acc.encounters[playerID]; busy {
 			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
 				"code":    "ERR_ALREADY_FISHING",
@@ -449,6 +456,13 @@ func (r *Room) HandleCastRequestFull(playerID, reqID string, power, dirX, dirZ, 
 			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
 				"code":    "ERR_DISQUALIFIED",
 				"message": "Anda telah didiskualifikasi dari sesi turnamen ini akibat pelanggaran aturan.",
+			})
+			return
+		}
+		if acc.bracket != nil && acc.bracket.Enabled && acc.bracket.Stage == "FINAL" && !acc.bracket.FinalistIDs[playerID] {
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_NOT_FINALIST",
+				"message": ErrNotFinalist.Error(),
 			})
 			return
 		}
@@ -990,6 +1004,11 @@ func (r *Room) HandleLandingRequest(playerID, reqID, encounterID string) {
 				finalized.HasJackpotRibbon,
 				now.UTC(),
 			)
+			if acc.clanWar != nil {
+				acc.clanWar.recordValidCatch(slot.data.ClanTag, finalized.WeightKg)
+				acc.clanWar.recountTeams(acc.members)
+				acc.broadcast("CLAN_WAR_STATE", *acc.clanWar, "")
+			}
 			if r.cfg.HallOfFame != nil {
 				newPondRecord, _ = r.cfg.HallOfFame.ObserveValidCatch(
 					r.cfg.PondID,

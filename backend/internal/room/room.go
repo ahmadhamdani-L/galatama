@@ -33,6 +33,7 @@ const (
 	TypeTournament RoomType = "tournament"
 	TypeCasual     RoomType = "casual"
 	TypeDuel       RoomType = "duel_1v1"
+	TypeClanWar    RoomType = "clan_war_5v5"
 )
 
 type LifecycleState string
@@ -100,11 +101,14 @@ type PondConditions struct {
 }
 
 type TournamentConfig struct {
-	TournamentID    string `json:"tournament_id"`
-	Title           string `json:"title"`
-	RankingMode     string `json:"ranking_mode"`
-	DurationSeconds int    `json:"duration_seconds"`
-	EntryTicketCost int    `json:"entry_ticket_cost"`
+	TournamentID     string `json:"tournament_id"`
+	Title            string `json:"title"`
+	RankingMode      string `json:"ranking_mode"`
+	DurationSeconds  int    `json:"duration_seconds"`
+	EntryTicketCost  int    `json:"entry_ticket_cost"`
+	BracketMode      bool   `json:"bracket_mode,omitempty"`
+	QualifierSeconds int    `json:"qualifier_seconds,omitempty"`
+	FinalistCut      int    `json:"finalist_cut,omitempty"`
 }
 
 type Config struct {
@@ -122,6 +126,7 @@ type Config struct {
 	HallOfFame      *leaderboard.HallOfFame
 	BaitLookup      func(userID, baitID string) inventory.BaitPhysicsProfile
 	Tournament      *TournamentConfig
+	ClanWar         *ClanWarConfig
 	OnValidCatch    func(playerID string, weightKg float64)
 	OnPlayerEvicted func(roomID, playerID string)
 	OnRoomClosed    func(roomID string, peakPlayers int)
@@ -141,6 +146,10 @@ type Summary struct {
 	TimeOfDay      string         `json:"time_of_day,omitempty"`
 	RankingMode    string         `json:"ranking_mode"`
 	RemainingSec   int            `json:"remaining_sec"`
+	BracketMode    bool           `json:"bracket_mode,omitempty"`
+	BracketStage   string         `json:"bracket_stage,omitempty"`
+	ClanATag       string         `json:"clan_a_tag,omitempty"`
+	ClanBTag       string         `json:"clan_b_tag,omitempty"`
 }
 
 type JoinRequest struct {
@@ -257,12 +266,18 @@ func NewRoom(cfg Config, logger *slog.Logger, auditor *security.Auditor, onBroad
 		if cfg.Tournament.RankingMode != "" {
 			rankMode = cfg.Tournament.RankingMode
 		}
+	} else if cfg.RoomType == TypeClanWar && cfg.ClanWar != nil {
+		remSec = cfg.ClanWar.DurationSeconds
+		if remSec <= 0 {
+			remSec = 300
+		}
+		rankMode = string(leaderboard.ModeTotalWeight)
 	}
 	if cfg.BiteDelayScale <= 0 {
 		cfg.BiteDelayScale = 1.0
 	}
 	r.cfg = cfg
-	r.atomicSummary.Store(Summary{
+	sum := Summary{
 		RoomID:         cfg.RoomID,
 		PondID:         cfg.PondID,
 		RoomType:       cfg.RoomType,
@@ -276,7 +291,16 @@ func NewRoom(cfg Config, logger *slog.Logger, auditor *security.Auditor, onBroad
 		TimeOfDay:      "day",
 		RankingMode:    rankMode,
 		RemainingSec:   remSec,
-	})
+	}
+	if cfg.Tournament != nil && cfg.Tournament.BracketMode {
+		sum.BracketMode = true
+		sum.BracketStage = "QUALIFIER"
+	}
+	if cfg.ClanWar != nil {
+		sum.ClanATag = cfg.ClanWar.ClanATag
+		sum.ClanBTag = cfg.ClanWar.ClanBTag
+	}
+	r.atomicSummary.Store(sum)
 	return r
 }
 
@@ -365,12 +389,21 @@ func (r *Room) Run(ctx context.Context) {
 	remainingSec := 0
 	endingSec := 0
 	tournamentPaidOut := false
+	clanWar := newClanWarState(r.cfg.ClanWar)
+	bracket := newBracketState(r.cfg.Tournament)
 	if r.cfg.RoomType == TypeTournament && r.cfg.Tournament != nil {
-		remainingSec = r.cfg.Tournament.DurationSeconds
+		if bracket != nil && bracket.Enabled {
+			remainingSec = bracket.QualifierSec
+		} else {
+			remainingSec = r.cfg.Tournament.DurationSeconds
+		}
+	} else if r.cfg.RoomType == TypeClanWar && clanWar != nil {
+		remainingSec = clanWar.RemainingSec
+		rankMode = leaderboard.ModeTotalWeight
 	}
 
 	updateSummary := func() {
-		r.atomicSummary.Store(Summary{
+		sum := Summary{
 			RoomID:         r.cfg.RoomID,
 			PondID:         r.cfg.PondID,
 			RoomType:       r.cfg.RoomType,
@@ -384,7 +417,16 @@ func (r *Room) Run(ctx context.Context) {
 			TimeOfDay:      conditions.TimeOfDay,
 			RankingMode:    string(rankMode),
 			RemainingSec:   remainingSec,
-		})
+		}
+		if bracket != nil && bracket.Enabled {
+			sum.BracketMode = true
+			sum.BracketStage = bracket.Stage
+		}
+		if clanWar != nil {
+			sum.ClanATag = clanWar.ClanATag
+			sum.ClanBTag = clanWar.ClanBTag
+		}
+		r.atomicSummary.Store(sum)
 	}
 
 	broadcast := func(msgType string, payload any, excludePlayerID string) {
@@ -484,7 +526,7 @@ func (r *Room) Run(ctx context.Context) {
 		if r.cfg.HallOfFame != nil {
 			records = r.cfg.HallOfFame.ListRecords()
 		}
-		return map[string]any{
+		snapPayload := map[string]any{
 			"room":          r.GetSummary(),
 			"rules":         rules.ForPond(r.cfg.PondID),
 			"conditions":    conditions,
@@ -495,6 +537,24 @@ func (r *Room) Run(ctx context.Context) {
 			"categories":    board.CategoriesSnapshot(),
 			"pond_records":  records,
 		}
+		if clanWar != nil {
+			clanWar.recountTeams(members)
+			clanWar.RemainingSec = remainingSec
+			snapPayload["clan_war"] = *clanWar
+		}
+		if bracket != nil && bracket.Enabled {
+			fids := make([]string, 0, len(bracket.FinalistIDs))
+			for id := range bracket.FinalistIDs {
+				fids = append(fids, id)
+			}
+			snapPayload["bracket"] = map[string]any{
+				"enabled":      true,
+				"stage":        bracket.Stage,
+				"finalist_cut": bracket.FinalistCut,
+				"finalist_ids": fids,
+			}
+		}
+		return snapPayload
 	}
 
 	accObj := &roomStateAccess{
@@ -512,6 +572,8 @@ func (r *Room) Run(ctx context.Context) {
 		state:                &state,
 		peakPlayers:          &peakPlayers,
 		joinSpawnCounter:     &joinSpawnCounter,
+		clanWar:              clanWar,
+		bracket:              bracket,
 		updateSummary:        updateSummary,
 		broadcast:            broadcast,
 		sendDirect:           sendDirect,
@@ -640,15 +702,51 @@ func (r *Room) Run(ctx context.Context) {
 			}
 			tier := tournament.ResolvePrizeTier(participants)
 			if remainingSec%5 == 0 || remainingSec <= 10 {
-				broadcast("TOURNAMENT_STATE", map[string]any{
+				tPayload := map[string]any{
 					"state":             state,
 					"remaining_sec":     remainingSec,
 					"participant_count": tier.ParticipantCount,
 					"prize_tier":        tier.Tier,
 					"prize_tier_label":  tier.Label,
-				}, "")
+				}
+				if bracket != nil && bracket.Enabled {
+					tPayload["bracket_mode"] = true
+					tPayload["stage"] = bracket.Stage
+					tPayload["finalist_cut"] = bracket.FinalistCut
+				}
+				broadcast("TOURNAMENT_STATE", tPayload, "")
 			}
-			if remainingSec == 0 && !tournamentPaidOut {
+			// Stage 1 (QUALIFIER) -> Stage 2 (FINAL) transition for Multi-Stage Bracket Tournaments!
+			if remainingSec == 0 && bracket != nil && bracket.Enabled && bracket.Stage == "QUALIFIER" {
+				finalistIDs, eliminatedIDs, qualBoard := bracket.advanceQualifierToFinal(board, members)
+				for _, epid := range eliminatedIDs {
+					if _, activeEnc := encounters[epid]; activeEnc {
+						delete(encounters, epid)
+						if eslot, ok := members[epid]; ok {
+							eslot.data.HasActiveBobber = false
+							eslot.data.FishingState = player.FishingSeated
+						}
+						broadcast("LINE_CLEARED", map[string]any{
+							"player_id": epid,
+							"reason":    "qualifier_eliminated",
+						}, "")
+					}
+				}
+				remainingSec = bracket.FinalSec
+				broadcast("TOURNAMENT_STAGE_UPDATE", map[string]any{
+					"stage":             "FINAL",
+					"remaining_sec":     remainingSec,
+					"finalist_ids":      finalistIDs,
+					"eliminated_ids":    eliminatedIDs,
+					"qualifier_results": qualBoard,
+				}, "")
+				broadcast("LEADERBOARD_UPDATE", map[string]any{
+					"ranking_mode": string(rankMode),
+					"entries":      board.Snapshot(),
+					"categories":   board.CategoriesSnapshot(),
+				}, "")
+				updateSummary()
+			} else if remainingSec == 0 && !tournamentPaidOut {
 				tournamentPaidOut = true
 				state = StateEnding
 				snap := board.Snapshot()
@@ -658,7 +756,7 @@ func (r *Room) Run(ctx context.Context) {
 				finalTier := tournament.ResolvePrizeTier(participants)
 				results := tournament.ComputeResultsAndPrizesForEntrants(r.tournamentID(), snap, participants)
 				r.distributeTournamentPrizes(ctx, results)
-				broadcast("TOURNAMENT_STATE", map[string]any{
+				endPayload := map[string]any{
 					"state":             state,
 					"remaining_sec":     0,
 					"participant_count": finalTier.ParticipantCount,
@@ -666,7 +764,16 @@ func (r *Room) Run(ctx context.Context) {
 					"prize_tier_label":  finalTier.Label,
 					"results":           results,
 					"categories":        board.CategoriesSnapshot(),
-				}, "")
+				}
+				if bracket != nil && bracket.Enabled {
+					bracket.Stage = "COMPLETED"
+					dual := board.DualAwardsSnapshot()
+					r.awardDualBracketBonus(ctx, dual)
+					endPayload["bracket_mode"] = true
+					endPayload["stage"] = "COMPLETED"
+					endPayload["dual_awards"] = dual
+				}
+				broadcast("TOURNAMENT_STATE", endPayload, "")
 				if len(members) == 0 {
 					updateSummary()
 					r.Close()
@@ -675,6 +782,32 @@ func (r *Room) Run(ctx context.Context) {
 			}
 			updateSummary()
 		} else if r.cfg.RoomType == TypeTournament && state == StateEnding {
+			endingSec++
+			if len(members) == 0 || endingSec >= 15 {
+				r.Close()
+				return
+			}
+		} else if r.cfg.RoomType == TypeClanWar && clanWar != nil && state == StateActive && remainingSec > 0 {
+			remainingSec--
+			clanWar.RemainingSec = remainingSec
+			clanWar.recountTeams(members)
+			if remainingSec%5 == 0 || remainingSec <= 10 {
+				broadcast("CLAN_WAR_STATE", *clanWar, "")
+			}
+			if remainingSec == 0 && !tournamentPaidOut {
+				tournamentPaidOut = true
+				state = StateEnding
+				clanWar.State = StateEnding
+				r.distributeClanWarPrizes(ctx, clanWar, members)
+				broadcast("CLAN_WAR_STATE", *clanWar, "")
+				if len(members) == 0 {
+					updateSummary()
+					r.Close()
+					return
+				}
+			}
+			updateSummary()
+		} else if r.cfg.RoomType == TypeClanWar && state == StateEnding {
 			endingSec++
 			if len(members) == 0 || endingSec >= 15 {
 				r.Close()
@@ -705,6 +838,8 @@ type roomStateAccess struct {
 	state                *LifecycleState
 	peakPlayers          *int
 	joinSpawnCounter     *int
+	clanWar              *ClanWarState
+	bracket              *BracketState
 	updateSummary        func()
 	broadcast            func(msgType string, payload any, excludePlayerID string)
 	sendDirect           func(sub Subscriber, reqID, msgType string, payload any)

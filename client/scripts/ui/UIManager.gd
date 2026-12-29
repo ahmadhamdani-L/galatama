@@ -78,12 +78,16 @@ var _lapak_map_south_lbl: Label
 var _ctrl_slider_rows: Array = []
 var _motion_strike_btn: CheckButton
 var _colorblind_btn: CheckButton
+var _gamepad_status_lbl: Label
+var _base_hud_scale: float = 1.0
 var _motion_cal_btn: Button
 var _motion_hint_lbl: Label
 
 var _trophy_banner: PanelContainer
 var _trophy_lbl: Label
 var _trophy_timer: float = 0.0
+var _clan_war_hud_pill: PanelContainer
+var _clan_war_hud_lbl: Label
 var _invite_banner: PanelContainer
 var _invite_lbl: Label
 var _pending_invite: Dictionary = {}
@@ -254,7 +258,8 @@ func _apply_mobile_safe_area() -> void:
 	var density := float(DisplayServer.screen_get_dpi()) / 160.0
 	var units_per_dp := density * area.y / maxf(1, win_sz.y)
 	var scale_factor := clampf(maxf(area.y / 800.0, units_per_dp * 0.62), 1.0, 1.15)
-	_fishing_panel.adapt_layout(scale_factor)
+	_base_hud_scale = scale_factor
+	_apply_ui_text_scale(GraphicsSettingsManager.ui_text_scale if GraphicsSettingsManager != null else 1.0)
 	_rules_modal.offset_left = (pad_l - pad_r) * 0.5 - minf(585, area.x * 0.48)
 	_rules_modal.offset_right = (pad_l - pad_r) * 0.5 + minf(585, area.x * 0.48)
 	_rules_modal.offset_top = (pad_t - pad_b) * 0.5 - minf(298, area.y * 0.48)
@@ -322,6 +327,10 @@ func _wire_scene_controllers() -> void:
 		_lb_ctrl_ref.leaderboard_updated.connect(_on_live_leaderboard_updated)
 	if _tourney_ctrl_ref != null:
 		_tourney_ctrl_ref.tournament_state_changed.connect(_on_tourney_timer_updated)
+		if _tourney_ctrl_ref.has_signal("bracket_stage_changed"):
+			_tourney_ctrl_ref.bracket_stage_changed.connect(_on_bracket_stage_changed)
+		if _tourney_ctrl_ref.has_signal("clan_war_state_updated"):
+			_tourney_ctrl_ref.clan_war_state_updated.connect(_on_clan_war_state_updated)
 	if chat_ctrl != null:
 		chat_ctrl.room_invitation_received.connect(_on_room_invitation)
 		chat_ctrl.chat_message_received.connect(_on_hud_chat_received)
@@ -1311,6 +1320,19 @@ func _build_mobile_controls(cols: HBoxContainer) -> void:
 	_colorblind_btn.button_pressed = GraphicsSettingsManager.colorblind_mode
 	_colorblind_btn.toggled.connect(func(active): GraphicsSettingsManager.set_colorblind_mode(active))
 	box.add_child(_colorblind_btn)
+	_add_control_slider(box, "set_ui_text_scale", "Skala ukuran teks UI", 0.85, 1.30, GraphicsSettingsManager.ui_text_scale, func(v):
+		GraphicsSettingsManager.set_ui_text_scale(v)
+	)
+	_gamepad_status_lbl = Label.new()
+	_gamepad_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_gamepad_status_lbl.add_theme_font_size_override("font_size", 13)
+	_gamepad_status_lbl.modulate = Color("#ffe599")
+	box.add_child(_gamepad_status_lbl)
+	_refresh_gamepad_status_label()
+	if not Input.joy_connection_changed.is_connected(_on_joy_connection_changed):
+		Input.joy_connection_changed.connect(_on_joy_connection_changed)
+	if not GraphicsSettingsManager.ui_text_scale_changed.is_connected(_apply_ui_text_scale):
+		GraphicsSettingsManager.ui_text_scale_changed.connect(_apply_ui_text_scale)
 	_add_control_slider(box, "set_motion_sens", "Sensitivitas gerak", 0.55, 1.8, motion.sensitivity, func(v): motion.configure(motion.enabled, v))
 	_motion_cal_btn = Button.new()
 	_motion_cal_btn.text = LocalizationManager.t("set_motion_cal") if LocalizationManager != null else "Kalibrasi ulang"
@@ -2074,6 +2096,7 @@ func _build_venue_browser() -> void:
 	var mode_defs := [
 		["public", "Umum 50P", false],
 		["tournament", "Turnamen", false],
+		["bracket_tournament", "Kejuaraan", false],
 		["duel_1v1", "Duel 1v1", false],
 		["night_public", "Malam 🌙", true],
 		["casual", "Santai", false],
@@ -2299,6 +2322,7 @@ func _refresh_lobby_mode_desc() -> void:
 	var kmap := {
 		"public": "mode_desc_public",
 		"tournament": "mode_desc_tournament",
+		"bracket_tournament": "mode_bracket_desc",
 		"duel_1v1": "mode_desc_duel",
 		"night_public": "mode_desc_night",
 		"casual": "mode_desc_casual",
@@ -2418,7 +2442,7 @@ func _apply_localized_ui_texts() -> void:
 		_settings_close_btn.tooltip_text = LocalizationManager.t("settings_close")
 	_refresh_settings_button_texts()
 	_refresh_quest_badge()
-	var mkeys := {"public": "mode_public", "tournament": "mode_tournament", "duel_1v1": "mode_duel", "night_public": "mode_night", "casual": "mode_casual", "private": "mode_private"}
+	var mkeys := {"public": "mode_public", "tournament": "mode_tournament", "bracket_tournament": "mode_bracket", "duel_1v1": "mode_duel", "night_public": "mode_night", "casual": "mode_casual", "private": "mode_private"}
 	for mk in mkeys.keys():
 		if _mode_pill_buttons.has(mk):
 			(_mode_pill_buttons[mk] as Button).text = LocalizationManager.t(mkeys[mk])
@@ -2457,6 +2481,7 @@ func _apply_localized_ui_texts() -> void:
 		_motion_strike_btn.text = LocalizationManager.t("set_motion_strike")
 	if _colorblind_btn != null:
 		_colorblind_btn.text = LocalizationManager.t("set_colorblind")
+	_refresh_gamepad_status_label()
 	if _motion_cal_btn != null:
 		_motion_cal_btn.text = LocalizationManager.t("set_motion_cal")
 	if _motion_hint_lbl != null:
@@ -2705,8 +2730,13 @@ func _on_room_list_updated(rooms: Array, ponds: Dictionary) -> void:
 func _on_room_joined(_info: Dictionary) -> void:
 	_was_disconnected_in_room = false
 	if _tourney_ctrl_ref != null:
-		_tourney_ctrl_ref.state = "WAITING"
-		_tourney_ctrl_ref.remaining_seconds = 0
+		if _tourney_ctrl_ref.has_method("reset_session"):
+			_tourney_ctrl_ref.reset_session()
+		else:
+			_tourney_ctrl_ref.state = "WAITING"
+			_tourney_ctrl_ref.remaining_seconds = 0
+	if _clan_war_hud_pill != null:
+		_clan_war_hud_pill.visible = false
 	if _reconnect_banner != null:
 		_reconnect_banner.visible = false
 	_auth_panel.visible = false
@@ -2731,6 +2761,10 @@ func _on_room_joined(_info: Dictionary) -> void:
 
 func _on_room_left(_reason: String) -> void:
 	_stop_spectating()
+	if _clan_war_hud_pill != null:
+		_clan_war_hud_pill.visible = false
+	if _tourney_ctrl_ref != null and _tourney_ctrl_ref.has_method("reset_session"):
+		_tourney_ctrl_ref.reset_session()
 	if _lapak_rec_card != null:
 		_lapak_rec_card.visible = false
 	if _lapak_map_modal != null:
@@ -2773,10 +2807,67 @@ func _on_live_leaderboard_updated(_mode: String, entries: Array) -> void:
 
 
 func _on_tourney_timer_updated(st: String, rem_sec: int) -> void:
-	var st_keys := {"ENDING": "tourney_st_ending", "ACTIVE": "tourney_st_active", "WAITING": "tourney_st_waiting"}
-	var st_key: String = String(st_keys.get(st, "tourney_st_active"))
-	_round_title_lbl.text = LocalizationManager.t(st_key) if LocalizationManager != null else {"ENDING": "Selesai", "ACTIVE": "Turnamen", "WAITING": "Menunggu"}.get(st, "Turnamen")
+	if _tourney_ctrl_ref != null and bool(_tourney_ctrl_ref.get("bracket_mode")):
+		var bstage := String(_tourney_ctrl_ref.get("bracket_stage"))
+		var bkey := "bracket_stage_final" if bstage == "FINAL" else ("bracket_stage_completed" if bstage == "COMPLETED" else "bracket_stage_qualifier")
+		_round_title_lbl.text = LocalizationManager.t(bkey) if LocalizationManager != null else bstage
+	else:
+		var st_keys := {"ENDING": "tourney_st_ending", "ACTIVE": "tourney_st_active", "WAITING": "tourney_st_waiting"}
+		var st_key: String = String(st_keys.get(st, "tourney_st_active"))
+		_round_title_lbl.text = LocalizationManager.t(st_key) if LocalizationManager != null else {"ENDING": "Selesai", "ACTIVE": "Turnamen", "WAITING": "Menunggu"}.get(st, "Turnamen")
 	_round_clock_lbl.text = _format_hms(maxi(0, rem_sec))
+
+
+func _on_bracket_stage_changed(stage: String, finalist_ids: Array, eliminated_ids: Array) -> void:
+	AudioManager.play_toa_announcement("session_start")
+	if stage == "FINAL":
+		if AuthenticationManager.player_id in eliminated_ids:
+			_show_trophy_toast(LocalizationManager.t("bracket_eliminated_toast") if LocalizationManager != null else "👀 Anda belum lolos ke Babak Final. Saksikan duel para finalis!")
+		else:
+			_show_trophy_toast(LocalizationManager.t("bracket_advance_toast", [finalist_ids.size()]) if LocalizationManager != null else ("🏆 BABAK FINAL DIMULAI! %d finalis terbaik beradu di kolam!" % finalist_ids.size()))
+
+
+func _on_clan_war_state_updated(cw: Dictionary) -> void:
+	if cw.is_empty():
+		if _clan_war_hud_pill != null:
+			_clan_war_hud_pill.visible = false
+		return
+	if _clan_war_hud_pill == null:
+		_clan_war_hud_pill = PanelContainer.new()
+		_clan_war_hud_pill.z_index = 40
+		var cwsb := Widgets.make_glass_pill(Color(0.14, 0.06, 0.10, 0.94), 16, Color(1.0, 0.56, 0.22, 0.90), 2)
+		cwsb.content_margin_left = 14
+		cwsb.content_margin_right = 14
+		cwsb.content_margin_top = 5
+		cwsb.content_margin_bottom = 5
+		_clan_war_hud_pill.add_theme_stylebox_override("panel", cwsb)
+		_clan_war_hud_pill.set_anchors_preset(Control.PRESET_CENTER_TOP)
+		_clan_war_hud_pill.offset_left = -250
+		_clan_war_hud_pill.offset_right = 250
+		_clan_war_hud_pill.offset_top = 66
+		_clan_war_hud_pill.offset_bottom = 98
+		_ingame_hud_root.add_child(_clan_war_hud_pill)
+		_clan_war_hud_lbl = Label.new()
+		_clan_war_hud_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_clan_war_hud_lbl.add_theme_font_size_override("font_size", 13)
+		_clan_war_hud_lbl.modulate = Color(1.0, 0.92, 0.56)
+		_clan_war_hud_pill.add_child(_clan_war_hud_lbl)
+	var tag_a := String(cw.get("clan_a_tag", "A"))
+	var tag_b := String(cw.get("clan_b_tag", ""))
+	if tag_b.is_empty():
+		tag_b = LocalizationManager.t("cw5_open_slot") if LocalizationManager != null else "TERBUKA"
+	var wa := LocalizationManager.format_weight_kg(float(cw.get("clan_a_weight_kg", 0.0)), false) if LocalizationManager != null else ("%.2f kg" % float(cw.get("clan_a_weight_kg", 0.0)))
+	var wb := LocalizationManager.format_weight_kg(float(cw.get("clan_b_weight_kg", 0.0)), false) if LocalizationManager != null else ("%.2f kg" % float(cw.get("clan_b_weight_kg", 0.0)))
+	var t_hms := _format_hms(maxi(0, int(cw.get("remaining_sec", 0))))
+	_clan_war_hud_lbl.text = LocalizationManager.t("cw5_hud_fmt", [tag_a, wa, tag_b, wb, t_hms]) if LocalizationManager != null else ("⚔️ [%s] %s  vs  [%s] %s  ·  %s" % [tag_a, wa, tag_b, wb, t_hms])
+	_clan_war_hud_pill.visible = true
+	if String(cw.get("state", "")) == "ENDING":
+		var winner := String(cw.get("winner_tag", ""))
+		AudioManager.play_toa_announcement("final_countdown")
+		if winner == "DRAW" or winner.is_empty():
+			_show_trophy_toast(LocalizationManager.t("cw5_draw_toast") if LocalizationManager != null else "🤝 CLAN WAR 5v5 SERI!")
+		else:
+			_show_trophy_toast(LocalizationManager.t("cw5_winner_toast", [winner]) if LocalizationManager != null else ("🏆 CLAN WAR 5v5 SELESAI! Pemenang: [%s]!" % winner))
 
 
 func _show_trophy_toast(msg: String) -> void:
@@ -3236,6 +3327,10 @@ func _on_station_btn_pressed() -> void:
 
 func _on_leave_pressed() -> void:
 	_stop_spectating()
+	if _clan_war_hud_pill != null:
+		_clan_war_hud_pill.visible = false
+	if _tourney_ctrl_ref != null and _tourney_ctrl_ref.has_method("reset_session"):
+		_tourney_ctrl_ref.reset_session()
 	if RoomManager.current_mode == RoomManager.GameMode.SINGLEPLAYER_PRACTICE:
 		RoomManager.leave_online_room()
 		_ingame_hud_root.visible = false
@@ -3328,6 +3423,33 @@ func _show_final_scores(kind: String, data: Dictionary, _env: Dictionary) -> voi
 	Art.heading(column, LocalizationManager.t("ui_podium_title") if LocalizationManager != null else "🏆 PODIUM KEJUARAAN GALATAMA RESMI", 26)
 	var prize := Art.heading(column, LocalizationManager.t("ui_podium_none") if LocalizationManager != null else "Belum ada tangkapan sah untukmu pada ronde ini", 16, Color("#ffe89c"))
 
+	# Dual Official Galatama Champions banner for 2-Stage Bracket Championships!
+	if typeof(data.get("dual_awards")) == TYPE_DICTIONARY and not (data["dual_awards"] as Dictionary).is_empty():
+		var dual: Dictionary = data["dual_awards"]
+		var dual_row := HBoxContainer.new()
+		dual_row.add_theme_constant_override("separation", 10)
+		column.add_child(dual_row)
+		for dpair in [
+			["total_weight_champion", "bracket_dual_total_fmt", true],
+			["heaviest_babon_champion", "bracket_dual_babon_fmt", false],
+		]:
+			var champ: Variant = dual.get(String(dpair[0]), null)
+			if typeof(champ) != TYPE_DICTIONARY or (champ as Dictionary).is_empty():
+				continue
+			var cd: Dictionary = champ
+			var dc := PanelContainer.new()
+			dc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			dc.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.14, 0.12, 0.04, 0.95), 12, Art.GOLD, 2))
+			dual_row.add_child(dc)
+			var dl := Label.new()
+			dl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			dl.add_theme_font_size_override("font_size", 12)
+			dl.modulate = Color(1.0, 0.92, 0.45)
+			var wkg := float(cd.get("total_weight_kg", 0.0)) if bool(dpair[2]) else float(cd.get("best_fish_kg", 0.0))
+			var wfmt := LocalizationManager.format_weight_kg(wkg, false) if LocalizationManager != null else ("%.2f kg" % wkg)
+			dl.text = LocalizationManager.t(String(dpair[1]), [String(cd.get("display_name", "—")), wfmt]) if LocalizationManager != null else ("%s (%s)" % [String(cd.get("display_name", "—")), wfmt])
+			dc.add_child(dl)
+
 	var cats: Dictionary = data.get("categories", {}) if typeof(data.get("categories")) == TYPE_DICTIONARY else (_lb_ctrl_ref.categories if _lb_ctrl_ref != null else {})
 	if not cats.is_empty():
 		var pod_row := GridContainer.new()
@@ -3382,3 +3504,64 @@ func _show_final_scores(kind: String, data: Dictionary, _env: Dictionary) -> voi
 	Art.primary(leave)
 	leave.pressed.connect(_on_leave_pressed)
 	column.add_child(leave)
+
+
+func _apply_ui_text_scale(scale_val: float) -> void:
+	var s := clampf(scale_val, 0.85, 1.30)
+	if _fishing_panel != null and _fishing_panel.has_method("adapt_layout"):
+		_fishing_panel.adapt_layout(_base_hud_scale * s)
+	var base_fs := roundi(14.0 * s)
+	for panel in [_auth_panel, _lobby_panel, _rules_modal, _drawer_modal, _racik_overlay, _tutorial_overlay, _ingame_hud_root]:
+		if panel == null:
+			continue
+		if panel.theme != null:
+			panel.theme.default_font_size = base_fs
+		_scale_subtree_fonts(panel, s)
+
+
+func _scale_subtree_fonts(node: Node, scale_val: float) -> void:
+	if node == _fishing_panel:
+		return
+	if node is Control:
+		var ctrl := node as Control
+		if ctrl.has_theme_font_size_override("font_size"):
+			var base_sz: int = int(ctrl.get_meta("_base_fs")) if ctrl.has_meta("_base_fs") else ctrl.get_theme_font_size("font_size")
+			if not ctrl.has_meta("_base_fs"):
+				ctrl.set_meta("_base_fs", base_sz)
+			ctrl.add_theme_font_size_override("font_size", clampi(roundi(float(base_sz) * scale_val), 10, 44))
+	for child in node.get_children():
+		_scale_subtree_fonts(child, scale_val)
+
+
+func _on_joy_connection_changed(_device: int, _connected: bool) -> void:
+	_refresh_gamepad_status_label()
+
+
+func _refresh_gamepad_status_label() -> void:
+	if _gamepad_status_lbl == null:
+		return
+	var pads := Input.get_connected_joypads()
+	if not pads.is_empty():
+		var nm := Input.get_joy_name(pads[0])
+		if nm.is_empty():
+			nm = "Controller #%d" % pads[0]
+		_gamepad_status_lbl.text = LocalizationManager.t("set_gamepad_connected", [nm]) if LocalizationManager != null else ("🎮 Gamepad terhubung: %s" % nm)
+	else:
+		_gamepad_status_lbl.text = LocalizationManager.t("set_gamepad_none") if LocalizationManager != null else "🎮 Gamepad belum terhubung — sambungkan stik Bluetooth/USB kapan saja."
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventJoypadButton and event.pressed:
+		if event.button_index == JOY_BUTTON_START and _ingame_hud_root != null and _ingame_hud_root.visible:
+			_open_rules_and_settings_modal()
+			get_viewport().set_input_as_handled()
+		elif event.button_index == JOY_BUTTON_B:
+			if _rules_modal != null and _rules_modal.visible:
+				_close_rules_modal()
+				get_viewport().set_input_as_handled()
+			elif _drawer_modal != null and _drawer_modal.visible:
+				_drawer_modal.visible = false
+				get_viewport().set_input_as_handled()
+			elif _racik_overlay != null and _racik_overlay.visible:
+				_racik_overlay.visible = false
+				get_viewport().set_input_as_handled()

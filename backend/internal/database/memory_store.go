@@ -45,6 +45,7 @@ type MemoryStore struct {
 	adTicketStates   map[string]*AdTicketStateRecord
 	seasonPassClaims map[string]bool
 	payoutOutbox     map[string]TournamentPayoutOutboxItem
+	baitTrades       map[string]*BaitTradeRecord
 }
 
 func NewMemoryStore() *MemoryStore {
@@ -87,6 +88,7 @@ func NewMemoryStore() *MemoryStore {
 		adTicketStates:   make(map[string]*AdTicketStateRecord),
 		seasonPassClaims: make(map[string]bool),
 		payoutOutbox:     make(map[string]TournamentPayoutOutboxItem),
+		baitTrades:       make(map[string]*BaitTradeRecord),
 	}
 }
 

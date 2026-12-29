@@ -1,6 +1,6 @@
 # Inventaris Otomatis Repositori — GALATAMA INDONESIA ONLINE
 
-> Dihasilkan otomatis dari filesystem oleh `tools/generate_inventory.py` pada `2026-12-29T13:39:17Z`.
+> Dihasilkan otomatis dari filesystem oleh `tools/generate_inventory.py` pada `2026-12-29T14:01:54Z`.
 
 ## Ringkasan Kuantitatif Aktual
 
@@ -14,10 +14,10 @@
 | Script Client GDScript (`.gd`) | **48** | — |
 | Script Test / Tool GDScript (`tools/*.gd`) | **9** | — |
 | Autoload Godot (`project.godot`) | **12** | — |
-| File Go Backend (`.go`) | **67** (29 test files) | — |
+| File Go Backend (`.go`) | **72** (30 test files) | — |
 | Package Go | **23** | — |
-| File Migrasi SQL (`.sql`) | **22** | — |
-| Tabel PostgreSQL (`CREATE TABLE`) | **25** | — |
+| File Migrasi SQL (`.sql`) | **24** | — |
+| Tabel PostgreSQL (`CREATE TABLE`) | **27** | — |
 
 ## Daftar Model 3D (`.glb`)
 
@@ -163,6 +163,8 @@
 - `player_ad_ticket_progress`
 - `player_season_pass_claims`
 - `tournament_payout_outbox`
+- `bait_trades`
+- `clan_war_matches`
 
 ## Daftar Migrasi SQL
 
@@ -188,3 +190,5 @@
 - `backend/migrations/000010_outbox_and_catalog_sync.up.sql`
 - `backend/migrations/000011_character_appearance.down.sql`
 - `backend/migrations/000011_character_appearance.up.sql`
+- `backend/migrations/000012_social_competition_advanced.down.sql`
+- `backend/migrations/000012_social_competition_advanced.up.sql`

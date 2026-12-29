@@ -237,9 +237,16 @@ func (inst *Instance) buildMux() http.Handler {
 	mux.HandleFunc("POST /api/v1/friends/invite", inst.Auth.RequireAuth(inst.handleFriendRoomInvite))
 	mux.HandleFunc("GET /api/v1/clans", inst.handleListClans)
 	mux.HandleFunc("GET /api/v1/clans/war", inst.handleGetClanWarStandings)
+	mux.HandleFunc("GET /api/v1/clans/war/matches", inst.handleListClanWarMatches)
+	mux.HandleFunc("POST /api/v1/clans/war/match", inst.Auth.RequireAuth(inst.handleCreateClanWarMatch))
 	mux.HandleFunc("POST /api/v1/clans", inst.Auth.RequireAuth(inst.handleCreateClan))
 	mux.HandleFunc("POST /api/v1/clans/join", inst.Auth.RequireAuth(inst.handleJoinClan))
 	mux.HandleFunc("POST /api/v1/clans/leave", inst.Auth.RequireAuth(inst.handleLeaveClan))
+	mux.HandleFunc("POST /api/v1/social/bait-gift", inst.Auth.RequireAuth(inst.handleGiftBait))
+	mux.HandleFunc("POST /api/v1/social/bait-trade", inst.Auth.RequireAuth(inst.handleCreateBaitBarter))
+	mux.HandleFunc("GET /api/v1/social/bait-trades", inst.Auth.RequireAuth(inst.handleListBaitTrades))
+	mux.HandleFunc("POST /api/v1/social/bait-trade/{id}/accept", inst.Auth.RequireAuth(inst.handleAcceptBaitBarter))
+	mux.HandleFunc("POST /api/v1/social/bait-trade/{id}/decline", inst.Auth.RequireAuth(inst.handleDeclineBaitBarter))
 	mux.HandleFunc("POST /api/v1/chat/report", inst.Auth.RequireAuth(inst.handleChatReport))
 
 	// Monetization, Retention (7-Day Login & Daily Quests) & Anti-Cheat Observability
@@ -476,25 +483,31 @@ func (inst *Instance) handleTournamentSchedule(w http.ResponseWriter, _ *http.Re
 func (inst *Instance) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 	claims, _ := auth.ClaimsFromContext(r.Context())
 	var req struct {
-		PondID          string `json:"pond_id"`
-		RoomType        string `json:"room_type"`
-		Password        string `json:"password"`
-		MaxPlayers      int    `json:"max_players"`
-		RankingMode     string `json:"ranking_mode"`
-		DurationSeconds int    `json:"duration_seconds"`
+		PondID           string `json:"pond_id"`
+		RoomType         string `json:"room_type"`
+		Password         string `json:"password"`
+		MaxPlayers       int    `json:"max_players"`
+		RankingMode      string `json:"ranking_mode"`
+		DurationSeconds  int    `json:"duration_seconds"`
+		BracketMode      bool   `json:"bracket_mode"`
+		QualifierSeconds int    `json:"qualifier_seconds"`
+		FinalistCut      int    `json:"finalist_cut"`
 	}
 	if err := decodeJSONBody(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "ERR_BAD_JSON", err.Error())
 		return
 	}
 	rm, err := inst.Matchmaking.CreateRoom(r.Context(), matchmaking.CreateRoomSpec{
-		PondID:          req.PondID,
-		RoomType:        room.RoomType(req.RoomType),
-		OwnerPlayerID:   claims.Subject,
-		Password:        req.Password,
-		MaxPlayers:      req.MaxPlayers,
-		RankingMode:     req.RankingMode,
-		DurationSeconds: req.DurationSeconds,
+		PondID:           req.PondID,
+		RoomType:         room.RoomType(req.RoomType),
+		OwnerPlayerID:    claims.Subject,
+		Password:         req.Password,
+		MaxPlayers:       req.MaxPlayers,
+		RankingMode:      req.RankingMode,
+		DurationSeconds:  req.DurationSeconds,
+		BracketMode:      req.BracketMode,
+		QualifierSeconds: req.QualifierSeconds,
+		FinalistCut:      req.FinalistCut,
 	})
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "ERR_CREATE_ROOM", err.Error())

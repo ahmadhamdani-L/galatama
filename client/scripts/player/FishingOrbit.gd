@@ -88,6 +88,19 @@ func rotate_view(motion: Vector2) -> void:
 
 func follow(camera: Camera3D, actor: Vector3, offset: Vector3, look: Vector3, dt: float) -> void:
 	_camera = camera
+	# Physical Gamepad Right Stick 360° camera orbit & D-Pad Up/Down zoom
+	var parent_node := get_parent()
+	if parent_node == null or not bool(parent_node.get("controls_blocked")):
+		var rx := Input.get_joy_axis(0, JOY_AXIS_RIGHT_X)
+		var ry := Input.get_joy_axis(0, JOY_AXIS_RIGHT_Y)
+		if absf(rx) > 0.16 or absf(ry) > 0.16:
+			var g := GraphicsSettingsManager.camera_sensitivity * 2.1 * dt
+			yaw = wrapf(yaw - (rx if absf(rx) > 0.16 else 0.0) * g, -PI, PI)
+			pitch = clampf(pitch + (ry if absf(ry) > 0.16 else 0.0) * g * 0.75, -0.28, 0.86)
+		if Input.is_joy_button_pressed(0, JOY_BUTTON_DPAD_UP):
+			zoom = maxf(MIN_ZOOM, zoom - dt * 1.35)
+		elif Input.is_joy_button_pressed(0, JOY_BUTTON_DPAD_DOWN):
+			zoom = minf(MAX_ZOOM, zoom + dt * 1.35)
 	var smooth := 1.0 - exp(-dt * 16.0)
 	var focus := actor + Vector3.UP * 1.48
 	global_position = global_position.lerp(focus, smooth)

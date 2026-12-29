@@ -316,3 +316,32 @@ type ModerationStore interface {
 	ListChatReports(ctx context.Context, limit int) ([]ChatReportRecord, error)
 	ResolveChatReport(ctx context.Context, reportID, status string) error
 }
+
+// BaitTradeRecord represents a direct bait gift or 2-way escrowed bait barter between friends/clanmates.
+type BaitTradeRecord struct {
+	ID              string     `json:"id"`
+	FromUserID      string     `json:"from_user_id"`
+	FromDisplayName string     `json:"from_display_name,omitempty"`
+	ToUserID        string     `json:"to_user_id"`
+	ToDisplayName   string     `json:"to_display_name,omitempty"`
+	TradeType       string     `json:"trade_type"` // "gift" | "barter"
+	OfferItemType   string     `json:"offer_item_type"`
+	OfferItemID     string     `json:"offer_item_id"`
+	OfferQty        int        `json:"offer_qty"`
+	RequestItemType string     `json:"request_item_type,omitempty"`
+	RequestItemID   string     `json:"request_item_id,omitempty"`
+	RequestQty      int        `json:"request_qty,omitempty"`
+	Status          string     `json:"status"` // "pending" | "completed" | "declined" | "cancelled"
+	Note            string     `json:"note,omitempty"`
+	CreatedAt       time.Time  `json:"created_at"`
+	ResolvedAt      *time.Time `json:"resolved_at,omitempty"`
+}
+
+// BaitTradeStore handles atomic bait gifting and escrowed 2-way barter trades.
+type BaitTradeStore interface {
+	GiftBaitAtomic(ctx context.Context, fromUserID, toUserID, itemType, itemID string, qty int, note string) (*BaitTradeRecord, error)
+	CreateBaitBarterAtomic(ctx context.Context, fromUserID, toUserID, offerType, offerID string, offerQty int, reqType, reqID string, reqQty int, note string) (*BaitTradeRecord, error)
+	AcceptBaitBarterAtomic(ctx context.Context, tradeID, actingUserID string) (*BaitTradeRecord, error)
+	DeclineBaitBarterAtomic(ctx context.Context, tradeID, actingUserID string) (*BaitTradeRecord, error)
+	ListBaitTradesForUser(ctx context.Context, userID string, limit int) ([]BaitTradeRecord, error)
+}

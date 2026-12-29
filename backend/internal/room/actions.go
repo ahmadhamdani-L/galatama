@@ -71,9 +71,38 @@ func (r *Room) Join(ctx context.Context, req JoinRequest) (*JoinResult, error) {
 			return
 		}
 
+		// Real-Time 5v5 Clan War team validation & opposite-side station allocation (#1..#5 vs #26..#30)
+		cwSide := ""
+		if acc.clanWar != nil {
+			side, cwErr := acc.clanWar.validateAndAssignTeam(req.ClanTag, acc.members)
+			if cwErr != nil {
+				joinErr = cwErr
+				return
+			}
+			cwSide = side
+		}
+
 		*acc.joinSpawnCounter++
 		spawnTf := player.SpawnWalkwayTransform(*acc.joinSpawnCounter)
-		stationID := acc.allocateFreeStation()
+		stationID := 0
+		if cwSide == "A" {
+			for st := 1; st <= 5; st++ {
+				if acc.stations[st] == "" {
+					stationID = st
+					break
+				}
+			}
+		} else if cwSide == "B" {
+			for st := 26; st <= 30; st++ {
+				if acc.stations[st] == "" {
+					stationID = st
+					break
+				}
+			}
+		}
+		if stationID == 0 {
+			stationID = acc.allocateFreeStation()
+		}
 		anim := player.AnimIdle
 		fishState := player.FishingIdle
 		if stationID > 0 {

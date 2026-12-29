@@ -14,9 +14,11 @@ const SAVE_PATH := "user://galatama_graphics.cfg"
 
 signal preset_changed(new_preset: int)
 signal colorblind_changed(enabled: bool)
+signal ui_text_scale_changed(scale: float)
 
 var camera_sensitivity := 1.0
 var colorblind_mode: bool = false
+var ui_text_scale: float = 1.0
 var current_preset: int = Preset.MEDIUM
 var _sun_light: DirectionalLight3D = null
 var _world_env: WorldEnvironment = null
@@ -33,6 +35,7 @@ func _load_saved_preset() -> void:
 	if cfg.load(SAVE_PATH) == OK:
 		camera_sensitivity = clampf(float(cfg.get_value("camera", "sensitivity", 1.0)), 0.35, 2.0)
 		colorblind_mode = bool(cfg.get_value("accessibility", "colorblind_mode", false))
+		ui_text_scale = clampf(float(cfg.get_value("accessibility", "ui_text_scale", 1.0)), 0.85, 1.30)
 		current_preset = clampi(int(cfg.get_value("graphics", "preset", Preset.MEDIUM)), Preset.LOW, Preset.HIGH)
 		return
 	# Safe conservative default for Android mobile devices when no saved preference exists
@@ -51,10 +54,17 @@ func set_colorblind_mode(enabled: bool) -> void:
 	colorblind_changed.emit(colorblind_mode)
 
 
+func set_ui_text_scale(scale_val: float) -> void:
+	ui_text_scale = clampf(scale_val, 0.85, 1.30)
+	_save_preset()
+	ui_text_scale_changed.emit(ui_text_scale)
+
+
 func _save_preset() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("camera", "sensitivity", camera_sensitivity)
 	cfg.set_value("accessibility", "colorblind_mode", colorblind_mode)
+	cfg.set_value("accessibility", "ui_text_scale", ui_text_scale)
 	cfg.set_value("graphics", "preset", current_preset)
 	cfg.save(SAVE_PATH)
 
