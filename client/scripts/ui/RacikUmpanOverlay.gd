@@ -3,7 +3,7 @@ class_name RacikUmpanOverlay
 ## Premium Dedicated Bait Preparation & Close-Up Hook Attachment UI (Scene A & Section 7).
 ## Matches the reference layout:
 ## - Top-left rounded dark pill: "<- Racik Umpan  ?"
-## - Left dark-glass card: 2x3 Illustrated Ingredient Grid (Pelet, Tepung, Essen Lele, Kroto, Jagung, Vanili)
+## - Left dark-glass card: Horizontal Ingredient Carousel (Pelet, Tepung, Essen Lele, Kroto, Jagung, Vanili)
 ##   with gold selection frames, quantity badges, Pond Rule prohibition tags, plus Air/Cairan & Kepadatan sliders.
 ## - Center open 3D viewport: frames BaitPrepStage3D's wooden tackle table, ceramic bowl, live-morphing 3D dough,
 ##   and 7-step close-up fingers pressing bait onto the metallic Galatama hook!
@@ -13,6 +13,7 @@ const Widgets := preload("res://scripts/ui/PremiumWidgets.gd")
 
 signal closed_bait_mode()
 signal bait_ready_on_hook(bait_id: String, bait_size: String)
+signal mix_changed()
 
 const GRID_INGREDIENTS := [
 	{"id": "ing_pelet_halus", "name": "Pelet", "price_g": 50},
@@ -118,7 +119,12 @@ var _liq_lbl: Label
 var _knd_lbl: Label
 var _detail_title_lbl: Label
 var _save_preset_btn: Button
-var _card_buy_buttons: Array[Button] = []
+var _carousel := preload("res://scripts/ui/BaitCarousel.gd").new()
+var _buy := Button.new()
+var _add := Button.new()
+var _remove := Button.new()
+var _effect_labels := {}
+var _counter := Label.new()
 var _aroma_lbl: Label
 var _tekstur_lbl: Label
 var _ikat_lbl: Label
@@ -230,7 +236,7 @@ func _build_ui() -> void:
 	add_child(_help_toast)
 	_help_lbl = Label.new()
 	_help_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_help_lbl.add_theme_font_size_override("font_size", 12)
+	_help_lbl.add_theme_font_size_override("font_size", 15)
 	_help_lbl.text = "Tips Racik Galatama: Padukan Pelet + Tepung (pengikat) + Essen + Vanili/Jagung dengan takaran Air ~50% untuk adonan Lembut Gurih Manis yang awet di kail. Hindari bahan yang dilarang aturan kolam!"
 	_help_toast.add_child(_help_lbl)
 
@@ -253,54 +259,44 @@ func _build_ui() -> void:
 		var p_dict: Dictionary = pr
 		var pb := Button.new()
 		pb.text = String(p_dict["label"])
-		pb.add_theme_font_size_override("font_size", 12)
+		pb.add_theme_font_size_override("font_size", 15)
 		pb.pressed.connect(func(): apply_recipe_preset(p_dict))
 		pr_row.add_child(pb)
 		_preset_buttons[String(p_dict["id"])] = pb
 
 	_custom_preset_btn = Button.new()
 	_custom_preset_btn.text = "★ Resepku"
-	_custom_preset_btn.add_theme_font_size_override("font_size", 12)
+	_custom_preset_btn.add_theme_font_size_override("font_size", 15)
 	_custom_preset_btn.pressed.connect(_load_custom_saved_preset)
 	pr_row.add_child(_custom_preset_btn)
 
 	var save_pr_btn := Button.new()
 	save_pr_btn.text = "Simpan"
-	save_pr_btn.add_theme_font_size_override("font_size", 12)
+	save_pr_btn.add_theme_font_size_override("font_size", 15)
 	save_pr_btn.pressed.connect(save_current_recipe_preset)
 	pr_row.add_child(save_pr_btn)
 	_save_preset_btn = save_pr_btn
 
-	# 2. Left Card: 2x3 Illustrated Ingredient Grid + Air & Kepadatan Sliders
+	# 2. Left Card: Horizontal Ingredient Carousel + Air & Kepadatan Sliders
 	var left_card := PanelContainer.new()
 	left_card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.07, 0.10, 0.14, 0.86), 16, Color(0.85, 0.90, 0.96, 0.22), 1))
 	left_card.set_anchors_preset(Control.PRESET_CENTER_LEFT)
 	left_card.offset_left = 20
-	left_card.offset_top = -222
-	left_card.offset_right = 368
-	left_card.offset_bottom = 188
+	left_card.offset_top = -239
+	left_card.offset_right = 460
+	left_card.offset_bottom = 239
 	add_child(left_card)
 
 	var left_v := VBoxContainer.new()
 	left_v.add_theme_constant_override("separation", 8)
 	left_card.add_child(left_v)
 
-	var grid_scroll := ScrollContainer.new()
-	grid_scroll.custom_minimum_size = Vector2(332, 260)
-	grid_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	left_v.add_child(grid_scroll)
-
-	var grid := GridContainer.new()
-	grid.columns = 3
-	grid.add_theme_constant_override("h_separation", 8)
-	grid.add_theme_constant_override("v_separation", 8)
-	grid_scroll.add_child(grid)
-
+	left_v.add_child(_carousel)
+	_carousel.selected.connect(func(_index): _refresh_stepper())
 	for item in GRID_INGREDIENTS:
 		var ing_id: String = item["id"]
 		var card := PanelContainer.new()
-		card.custom_minimum_size = Vector2(102, 118)
-		grid.add_child(card)
+		card.custom_minimum_size = Vector2(208, 194)
 		_card_buttons[ing_id] = card
 
 		var cv := VBoxContainer.new()
@@ -309,51 +305,56 @@ func _build_ui() -> void:
 		card.add_child(cv)
 
 		var art := Widgets.IngredientArtIcon.new(ing_id)
+		art.custom_minimum_size = Vector2(100, 100)
 		art.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		cv.add_child(art)
 
 		var nm := Label.new()
 		nm.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		nm.add_theme_font_size_override("font_size", 13)
+		nm.clip_text = true
+		nm.add_theme_font_size_override("font_size", 19)
 		nm.text = item["name"]
 		cv.add_child(nm)
 		_card_name_labels[ing_id] = nm
 
 		var sub := Label.new()
 		sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		sub.add_theme_font_size_override("font_size", 11)
+		sub.clip_text = true
+		sub.add_theme_font_size_override("font_size", 16)
 		sub.modulate = Color(0.95, 0.84, 0.48)
 		sub.text = "%dG" % int(item.get("price_g", 50))
 		cv.add_child(sub)
 		_card_qty_labels[ing_id] = sub
 
-		# Stepper row (- / + / Beli)
-		var step_row := HBoxContainer.new()
-		step_row.alignment = BoxContainer.ALIGNMENT_CENTER
-		step_row.add_theme_constant_override("separation", 4)
-		cv.add_child(step_row)
+		var effect := Label.new()
+		effect.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		effect.add_theme_font_size_override("font_size", 15)
+		_effect_labels[ing_id] = effect
+		cv.add_child(effect)
+		_carousel.add_card(card)
 
-		var m_btn := Button.new()
-		m_btn.text = "-"
-		m_btn.custom_minimum_size = Vector2(24, 22)
-		m_btn.add_theme_font_size_override("font_size", 11)
-		m_btn.pressed.connect(func(): _adjust_ing(ing_id, -1))
-		step_row.add_child(m_btn)
-
-		var p_btn := Button.new()
-		p_btn.text = "+"
-		p_btn.custom_minimum_size = Vector2(24, 22)
-		p_btn.add_theme_font_size_override("font_size", 11)
-		p_btn.pressed.connect(func(): _adjust_ing(ing_id, 1))
-		step_row.add_child(p_btn)
-
-		var b_btn := Button.new()
-		b_btn.text = "Beli"
-		b_btn.custom_minimum_size = Vector2(36, 22)
-		b_btn.add_theme_font_size_override("font_size", 10)
-		b_btn.pressed.connect(func(): _buy_single_ingredient(ing_id))
-		step_row.add_child(b_btn)
-		_card_buy_buttons.append(b_btn)
+	var steps := HBoxContainer.new()
+	steps.alignment = BoxContainer.ALIGNMENT_CENTER
+	steps.add_theme_constant_override("separation", 9)
+	left_v.add_child(steps)
+	var back := Button.new()
+	var next := Button.new()
+	back.text = "◀"
+	next.text = "▶"
+	_remove.text = "−"
+	_add.text = "+"
+	back.pressed.connect(func(): _carousel.choose(_carousel.index - 1))
+	next.pressed.connect(func(): _carousel.choose(_carousel.index + 1))
+	_remove.pressed.connect(func(): _adjust_ing(GRID_INGREDIENTS[_carousel.index].id, -1))
+	_add.pressed.connect(func(): _adjust_ing(GRID_INGREDIENTS[_carousel.index].id, 1))
+	_buy.pressed.connect(func(): _buy_single_ingredient(GRID_INGREDIENTS[_carousel.index].id))
+	for button in [back, _remove, _add, _buy, next]:
+		button.custom_minimum_size = Vector2(62, 54)
+		button.add_theme_font_size_override("font_size", 22 if button != _buy else 17)
+		steps.add_child(button)
+	_counter.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_counter.add_theme_font_size_override("font_size", 15)
+	left_v.add_child(_counter)
 
 	# Water/Liquid & Kneading Sliders + Hook Bait Size selector
 	var liq_row := HBoxContainer.new()
@@ -361,16 +362,17 @@ func _build_ui() -> void:
 	var liq_l := Label.new()
 	liq_l.text = "Takaran Air:"
 	liq_l.custom_minimum_size = Vector2(92, 0)
-	liq_l.add_theme_font_size_override("font_size", 12)
+	liq_l.add_theme_font_size_override("font_size", 15)
 	liq_row.add_child(liq_l)
 	_liq_lbl = liq_l
 	_liq_slider = HSlider.new()
+	_liq_slider.custom_minimum_size.y = 38
 	_liq_slider.min_value = 0.15
 	_liq_slider.max_value = 0.88
 	_liq_slider.step = 0.03
 	_liq_slider.value = _liquid_ratio
 	_liq_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_liq_slider.value_changed.connect(func(v): _liquid_ratio = v; _has_mixed_current = false; _evaluate_live_preview())
+	_liq_slider.value_changed.connect(func(v): _liquid_ratio = v; _has_mixed_current = false; mix_changed.emit(); _evaluate_live_preview())
 	liq_row.add_child(_liq_slider)
 
 	var knd_row := HBoxContainer.new()
@@ -378,20 +380,22 @@ func _build_ui() -> void:
 	var knd_l := Label.new()
 	knd_l.text = "Kepadatan:"
 	knd_l.custom_minimum_size = Vector2(92, 0)
-	knd_l.add_theme_font_size_override("font_size", 12)
+	knd_l.add_theme_font_size_override("font_size", 15)
 	knd_row.add_child(knd_l)
 	_knd_lbl = knd_l
 	_knd_slider = HSlider.new()
+	_knd_slider.custom_minimum_size.y = 38
 	_knd_slider.min_value = 0.15
 	_knd_slider.max_value = 0.90
 	_knd_slider.step = 0.03
 	_knd_slider.value = _knead_level
 	_knd_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_knd_slider.value_changed.connect(func(v): _knead_level = v; _has_mixed_current = false; _evaluate_live_preview())
+	_knd_slider.value_changed.connect(func(v): _knead_level = v; _has_mixed_current = false; mix_changed.emit(); _evaluate_live_preview())
 	knd_row.add_child(_knd_slider)
 
 	_size_btn = Button.new()
-	_size_btn.add_theme_font_size_override("font_size", 12)
+	_size_btn.custom_minimum_size.y = 48
+	_size_btn.add_theme_font_size_override("font_size", 15)
 	_size_btn.text = "Ukuran Umpan di Kail: Sedang (Ujung Kail Terbuka)"
 	_size_btn.pressed.connect(_cycle_bait_size)
 	left_v.add_child(_size_btn)
@@ -399,8 +403,8 @@ func _build_ui() -> void:
 	# 3. Right Card: "Detail Resep" + Golden "Campur" & "Pasang ke Kail" Buttons (matching reference image!)
 	var right_box := VBoxContainer.new()
 	right_box.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
-	right_box.offset_left = -304
-	right_box.offset_top = -175
+	right_box.offset_left = -368
+	right_box.offset_top = -249
 	right_box.offset_right = -24
 	right_box.offset_bottom = 245
 	right_box.add_theme_constant_override("separation", 12)
@@ -435,13 +439,13 @@ func _build_ui() -> void:
 	dv.add_child(_suitability_pill)
 	_suitability_lbl = Label.new()
 	_suitability_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_suitability_lbl.add_theme_font_size_override("font_size", 12)
+	_suitability_lbl.add_theme_font_size_override("font_size", 15)
 	_suitability_lbl.modulate = Color(0.75, 1.0, 0.84)
 	_suitability_pill.add_child(_suitability_lbl)
 
 	_rule_lbl = Label.new()
 	_rule_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_rule_lbl.add_theme_font_size_override("font_size", 12)
+	_rule_lbl.add_theme_font_size_override("font_size", 15)
 	_rule_lbl.modulate = Color(0.36, 0.96, 0.58)
 	_rule_lbl.text = "✓ Sesuai Aturan Kolam Aktif"
 	dv.add_child(_rule_lbl)
@@ -480,7 +484,8 @@ func _add_detail_row(parent: VBoxContainer, initial_text: String) -> Label:
 
 	var lbl := Label.new()
 	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	lbl.add_theme_font_size_override("font_size", 13)
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl.add_theme_font_size_override("font_size", 16)
 	lbl.text = initial_text
 	row.add_child(lbl)
 	return lbl
@@ -491,6 +496,7 @@ func _adjust_ing(ing_id: String, delta_q: int) -> void:
 	var next_q: int = clampi(cur + delta_q, 0, 4)
 	_selected_qty[ing_id] = next_q
 	_has_mixed_current = false
+	mix_changed.emit()
 	if delta_q > 0 and next_q > cur:
 		AudioManager.play_ui_tap()
 		var stage := _get_stage_3d()
@@ -523,6 +529,7 @@ func apply_recipe_preset(preset: Dictionary) -> void:
 	if _knd_slider != null:
 		_knd_slider.value = _knead_level
 	_has_mixed_current = false
+	mix_changed.emit()
 	_refresh_ingredient_cards()
 	_evaluate_live_preview()
 
@@ -615,7 +622,18 @@ func _get_current_stock_map() -> Dictionary:
 	return stock_map
 
 
+func _refresh_stepper() -> void:
+	var id: String = GRID_INGREDIENTS[_carousel.index].id
+	var used := int(_selected_qty.get(id, 0))
+	var banned: bool = id in RoomManager.active_pond_rules.get("prohibited_ingredients", [])
+	_add.disabled = banned or used >= 4
+	_buy.disabled = banned
+	_remove.disabled = used == 0
+	_counter.text = "%02d / %02d    ·    %s  × %d" % [_carousel.index + 1, GRID_INGREDIENTS.size(), _card_name_labels[id].text, used]
+
+
 func _refresh_ingredient_cards() -> void:
+	_refresh_stepper()
 	var stock_map := _get_current_stock_map()
 
 	var banned_arr: Array = RoomManager.active_pond_rules.get("prohibited_ingredients", [])
@@ -635,7 +653,12 @@ func _refresh_ingredient_cards() -> void:
 		var is_banned: bool = ing_id in banned_arr
 
 		var card: PanelContainer = _card_buttons[ing_id]
-		if is_banned and qty > 0:
+		var score := _ingredient_bonus(ing_id)
+		var effect: Label = _effect_labels[ing_id]
+		var effect_key := "racik_eff_banned" if is_banned else ("racik_eff_match" if score >= 15 else ("racik_eff_poor" if score < 0 else "racik_eff_neutral"))
+		effect.text = LocalizationManager.t(effect_key) if LocalizationManager != null else effect_key
+		effect.modulate = Color("#ff997c") if is_banned or score < 0 else Color("#92efd1")
+		if is_banned:
 			card.add_theme_stylebox_override("panel", ban_style)
 		elif qty > 0:
 			card.add_theme_stylebox_override("panel", sel_style)
@@ -752,7 +775,9 @@ func _apply_local_chemistry_fallback(active_ings: Dictionary, total_u: int) -> v
 	for bid in banned_arr:
 		if bid in ing_ids:
 			_rule_compliant = false
-			_rule_warning = "Bahan '%s' dilarang keras oleh aturan kolam ini!" % String(bid).replace("ing_", "")
+			var vname := String(RoomManager.active_pond_rules.get("venue_name", "Kolam"))
+			var ing_nm := LocalizationManager.translate_ingredient_name(String(bid), String(bid).replace("ing_", "")) if LocalizationManager != null else String(bid).replace("ing_", "")
+			_rule_warning = LocalizationManager.t("fish_illegal_bait_fmt", [vname, ing_nm]) if LocalizationManager != null else ("Bahan '%s' dilarang keras oleh aturan kolam ini!" % ing_nm)
 			break
 
 	var target_str := "Lele, Ikan Mas"
@@ -767,15 +792,15 @@ func _apply_local_chemistry_fallback(active_ings: Dictionary, total_u: int) -> v
 
 	var advice := ""
 	if overdosed:
-		advice = "AWAS OVERDOSIS ESSEN! Ikan akan menolak makan."
+		advice = LocalizationManager.t("racik_adv_overdose") if LocalizationManager != null else "AWAS OVERDOSIS ESSEN! Ikan akan menolak makan."
 	elif plain_flour:
-		advice = "Tepung polos hambar — ikan tidak mau menyambar!"
+		advice = LocalizationManager.t("racik_adv_bland") if LocalizationManager != null else "Tepung polos hambar — ikan tidak mau menyambar!"
 	elif tex == "crumbly_bait":
-		advice = "Adonan terlalu rapuh — mudah buyar sebelum dimakan."
+		advice = LocalizationManager.t("racik_adv_fragile") if LocalizationManager != null else "Adonan terlalu rapuh — mudah buyar sebelum dimakan."
 	elif sweet_u > 0 and meat_u == 0 and essen_u == 0 and fish_p_u == 0:
-		advice = "Kurang disukai: Lele. Cocok untuk Patin & Ikan Mas."
+		advice = LocalizationManager.t("racik_adv_no_lele") if LocalizationManager != null else "Kurang disukai: Lele. Cocok untuk Patin & Ikan Mas."
 	elif meat_u > 0 and fish_p_u == 0 and sweet_u == 0:
-		advice = "Kurang disukai: Ikan Mas. Mantap untuk Lele Babon!"
+		advice = LocalizationManager.t("racik_adv_no_mas") if LocalizationManager != null else "Kurang disukai: Ikan Mas. Mantap untuk Lele Babon!"
 
 	_last_profile["aroma_label"] = aroma_l
 	_last_profile["texture_class"] = tex
@@ -784,6 +809,7 @@ func _apply_local_chemistry_fallback(active_ings: Dictionary, total_u: int) -> v
 	_last_profile["attraction_label"] = "Sangat Rendah (Ditolak)" if is_poor else ("Tinggi (Spesialis)" if active_ings.size() >= 3 else "Sedang")
 	_last_profile["target_display"] = target_str
 	_last_profile["recipe_advice"] = advice
+	_last_profile["is_warning_advice"] = is_poor
 	_last_profile["hook_exposure"] = hook_exp
 	_last_profile["water_stability_sec"] = water_stab
 	_last_profile["rejection_chance"] = rej
@@ -836,9 +862,7 @@ func _apply_racik_localization() -> void:
 		_custom_preset_btn.text = LocalizationManager.t("racik_my_preset")
 	if _save_preset_btn != null:
 		_save_preset_btn.text = LocalizationManager.t("racik_save_preset")
-	for bb in _card_buy_buttons:
-		if is_instance_valid(bb):
-			bb.text = LocalizationManager.t("racik_buy_btn")
+	_buy.text = LocalizationManager.t("racik_buy_btn")
 	for ing in GRID_INGREDIENTS:
 		var iid: String = String(ing["id"])
 		if _card_name_labels.has(iid) and is_instance_valid(_card_name_labels[iid]):
@@ -884,13 +908,14 @@ func _update_detail_labels() -> void:
 		if not adv.is_empty():
 			var adv_tr := LocalizationManager.translate_recipe_advice(adv) if (LocalizationManager != null and LocalizationManager.has_method("translate_recipe_advice")) else adv
 			_rule_lbl.text = adv_tr
-			_rule_lbl.modulate = Color(1.0, 0.62, 0.32) if ("AWAS" in adv or "tidak mau" in adv or "rapuh" in adv) else Color(0.55, 0.96, 0.72)
+			var is_warn := bool(_last_profile.get("is_warning_advice", false)) or ("AWAS" in adv or "tidak mau" in adv or "rapuh" in adv)
+			_rule_lbl.modulate = Color(1.0, 0.62, 0.32) if is_warn else Color(0.55, 0.96, 0.72)
 		else:
 			var vnm := String(RoomManager.active_pond_rules.get("venue_name", "Galatama"))
 			_rule_lbl.text = LocalizationManager.t("racik_valid_pond_fmt", [vnm]) if LocalizationManager != null else ("✓ Sah sesuai aturan %s" % vnm)
 			_rule_lbl.modulate = Color(0.36, 0.96, 0.58)
 	else:
-		_rule_lbl.text = LocalizationManager.t("racik_banned_warn") if (LocalizationManager != null and LocalizationManager.current_lang != "id") else ("✕ " + (_rule_warning if not _rule_warning.is_empty() else "Bahan ini dilarang di kolam aktif!"))
+		_rule_lbl.text = ("✕ " + _rule_warning) if not _rule_warning.is_empty() else (LocalizationManager.t("racik_banned_warn") if LocalizationManager != null else "✕ Bahan ini dilarang di kolam aktif!")
 		_rule_lbl.modulate = Color(1.0, 0.36, 0.36)
 
 
@@ -927,6 +952,7 @@ func _on_campur_pressed() -> void:
 		_apply_local_chemistry_fallback(active_ings, total_u)
 		_refresh_ingredient_cards()
 		_has_mixed_current = true
+		mix_changed.emit()
 		_mixed_bait_id = "bait_oplosan_offline"
 		if fishing_ctrl != null and fishing_ctrl.has_method("apply_offline_crafted_profile"):
 			fishing_ctrl.apply_offline_crafted_profile(_last_profile, active_ings)
@@ -944,6 +970,7 @@ func _on_bait_crafted(c_bait: Dictionary, p_prof: Dictionary) -> void:
 		_last_profile = p_prof
 		_update_detail_labels()
 	_has_mixed_current = true
+	mix_changed.emit()
 	_rule_lbl.text = LocalizationManager.t("racik_mixed_ok_fmt", [int(c_bait.get("quantity", 5))]) if LocalizationManager != null else ("✓ Adonan siap (%d porsi)! Klik Pasang Umpan ke Kail." % int(c_bait.get("quantity", 5)))
 	_rule_lbl.modulate = Color(0.42, 1.0, 0.65)
 
@@ -974,23 +1001,29 @@ func _on_3d_hook_attach_done() -> void:
 	close_racik_mode()
 
 
+# The card and recipe score share the same pond affinity coefficients.
+func _ingredient_bonus(id: String) -> int:
+	match RoomManager.current_pond_id:
+		"pond_subang", "pond_cikole":
+			return {"ing_tuna_deho":22, "ing_jagung_manis":16, "ing_vanili_wangi":14, "ing_kroto_kristal":18, "ing_pelet_halus":8, "ing_cacing_kalung":-24, "ing_essen_lele":-12}.get(id, 0)
+		"pond_bogor_vip":
+			return {"ing_roti_santan":24, "ing_vanili_wangi":16, "ing_tuna_deho":18, "ing_jagung_manis":12, "ing_pelet_halus":8, "ing_cacing_kalung":-15}.get(id, 0)
+		"pond_bekasi":
+			return {"ing_kacang_mede":24, "ing_cacing_kalung":20, "ing_essen_lele":18, "ing_pelet_halus":10}.get(id, 0)
+		_:
+			return {"ing_cacing_kalung":24, "ing_essen_lele":22, "ing_pelet_halus":12, "ing_tepung_pengikat":6, "ing_jagung_manis":-14, "ing_roti_santan":-14, "ing_vanili_wangi":-14}.get(id, 0)
+
+
 func _update_pond_bait_suitability_badge() -> void:
 	if _suitability_pill == null or _suitability_lbl == null:
 		return
 	var pond_id: String = RoomManager.current_pond_id
-	var pelet_u: int = int(_selected_qty.get("ing_pelet_halus", 0))
-	var binder_u: int = int(_selected_qty.get("ing_tepung_pengikat", 0))
-	var essen_u: int = int(_selected_qty.get("ing_essen_lele", 0))
-	var meat_u: int = int(_selected_qty.get("ing_cacing_kalung", 0))
-	var deho_u: int = int(_selected_qty.get("ing_tuna_deho", 0))
-	var nut_u: int = int(_selected_qty.get("ing_kacang_mede", 0))
-	var roti_u: int = int(_selected_qty.get("ing_roti_santan", 0))
-	var kroto_u: int = int(_selected_qty.get("ing_kroto_kristal", 0))
-	var jagung_u: int = int(_selected_qty.get("ing_jagung_manis", 0))
-	var vanili_u: int = int(_selected_qty.get("ing_vanili_wangi", 0))
-	var total_u: int = pelet_u + binder_u + essen_u + meat_u + deho_u + nut_u + roti_u + kroto_u + jagung_u + vanili_u
-	var overdosed: bool = essen_u >= 4 or (total_u > 0 and binder_u == total_u)
-
+	var total_u := 0
+	var bonus := 0
+	for id in _selected_qty:
+		total_u += int(_selected_qty[id])
+		bonus += int(_selected_qty[id]) * _ingredient_bonus(id)
+	var overdosed := int(_selected_qty.get("ing_essen_lele", 0)) >= 4 or (total_u > 0 and int(_selected_qty.get("ing_tepung_pengikat", 0)) == total_u)
 	var score: int = 58
 	var pond_target := "Lele"
 	var tip_ing := "Cacing/Essen Lele"
@@ -998,19 +1031,19 @@ func _update_pond_bait_suitability_badge() -> void:
 		"pond_subang", "pond_cikole":
 			pond_target = "Ikan Mas"
 			tip_ing = "Tuna Deho / Jagung / Vanili"
-			score = 48 + deho_u * 22 + jagung_u * 16 + vanili_u * 14 + kroto_u * 18 + pelet_u * 8 - meat_u * 24 - essen_u * 12
+			score = 48 + bonus
 		"pond_bogor_vip":
 			pond_target = "Patin & Mas Babon"
 			tip_ing = "Roti Santan / Vanili / Deho"
-			score = 48 + roti_u * 24 + vanili_u * 16 + deho_u * 18 + jagung_u * 12 + pelet_u * 8 - meat_u * 15
+			score = 48 + bonus
 		"pond_bekasi":
 			pond_target = "Bawal & Lele Monster"
 			tip_ing = "Kacang Mede / Cacing / Essen"
-			score = 48 + nut_u * 24 + meat_u * 20 + essen_u * 18 + pelet_u * 10
+			score = 48 + bonus
 		_:
 			pond_target = "Lele Sangkuriang"
 			tip_ing = "Cacing/Hati + Essen Lele"
-			score = 44 + meat_u * 24 + essen_u * 22 + pelet_u * 12 + binder_u * 6 - (jagung_u + roti_u + vanili_u) * 14
+			score = 44 + bonus
 	if overdosed or total_u < 2 or not _rule_compliant:
 		score = mini(score, 26)
 	score = clampi(score, 18, 98)

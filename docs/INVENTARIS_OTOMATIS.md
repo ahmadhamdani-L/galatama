@@ -1,6 +1,6 @@
 # Inventaris Otomatis Repositori — GALATAMA INDONESIA ONLINE
 
-> Dihasilkan otomatis dari filesystem oleh `tools/generate_inventory.py` pada `2026-12-28T00:08:00Z`.
+> Dihasilkan otomatis dari filesystem oleh `tools/generate_inventory.py` pada `2026-12-29T01:03:22Z`.
 
 ## Ringkasan Kuantitatif Aktual
 
@@ -11,9 +11,9 @@
 | Tekstur / Gambar Client (`.png`) | **66** | 20.83 MB |
 | Shader (`.gdshader`) | **11** | — |
 | Scene Godot (`.tscn`) | **8** | — |
-| Script Client GDScript (`.gd`) | **34** | — |
-| Script Test / Tool GDScript (`tools/*.gd`) | **5** | — |
-| Autoload Godot (`project.godot`) | **9** | — |
+| Script Client GDScript (`.gd`) | **40** | — |
+| Script Test / Tool GDScript (`tools/*.gd`) | **8** | — |
+| Autoload Godot (`project.godot`) | **11** | — |
 | File Go Backend (`.go`) | **61** (26 test files) | — |
 | Package Go | **23** | — |
 | File Migrasi SQL (`.sql`) | **20** | — |
@@ -106,11 +106,13 @@
 - `HapticManager` -> `res://scripts/audio/HapticManager.gd`
 - `NetworkManager` -> `res://scripts/network/NetworkManager.gd`
 - `AuthenticationManager` -> `res://scripts/auth/AuthenticationManager.gd`
+- `PlayerOnboarding` -> `res://scripts/auth/PlayerOnboarding.gd`
 - `EconomyController` -> `res://scripts/economy/EconomyController.gd`
 - `InventoryController` -> `res://scripts/economy/InventoryController.gd`
 - `GraphicsSettingsManager` -> `res://scripts/ui/GraphicsSettingsManager.gd`
 - `LocalizationManager` -> `res://scripts/ui/LocalizationManager.gd`
 - `RoomManager` -> `res://scripts/room/RoomManager.gd`
+- `MotionFishingController` -> `res://scripts/fishing/MotionFishingController.gd`
 
 ## Daftar Package Go Backend
 

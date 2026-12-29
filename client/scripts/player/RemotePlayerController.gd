@@ -30,13 +30,78 @@ var _fight_pulse: float = 0.0
 var _lod_frame_counter: int = 0
 var _current_lod_tier: int = 0
 var _lod_stagger_offset: int = 0
+var _distant: MeshInstance3D
+var _appearance := {}
+var _equipment := {}
+var _bobber := Vector3.ZERO
+var _has_line := false
+var _rig_type := "float"
+var _standing_cast := false
+var _heading := 0.0
 
 
 func _ready() -> void:
-	_build_remote_humanoid()
-	_fishing_rig = AnglerFishingRigScript.new()
-	_fishing_rig.is_remote_rig = true
-	add_child(_fishing_rig)
+	_build_remote_labels()
+	_distant = MeshInstance3D.new()
+	_distant.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_distant)
+
+
+func _refresh_distant() -> void:
+	if _distant.visible:
+		_distant.rotation.y = _heading
+		_distant.mesh = preload("res://scripts/player/DistantAngler.gd").seated(
+				absi(player_id.hash()) % 4, is_fighting_remote, rod_equipped or _has_line)
+
+
+func _update_lod(snapshot := false) -> void:
+	var camera := get_viewport().get_camera_3d()
+	var reference := camera.global_position if camera else global_position
+	var dist := global_position.distance_to(reference)
+	var preset := GraphicsSettingsManager.current_preset
+	var limit := float([6.0, 9.0, 15.0][preset])
+	# Hysteresis avoids rebuilding the rig repeatedly at the boundary.
+	var far := station_id > 0 and not _standing_cast and dist > limit + (1.5 if _humanoid != null else 0.0)
+	_name_label.visible = not far and dist < 16.0
+	if far:
+		if _humanoid != null:
+			_humanoid.queue_free()
+			_fishing_rig.queue_free()
+			_humanoid = null
+			_fishing_rig = null
+		if snapshot or not _distant.visible:
+			_distant.show()
+			_refresh_distant()
+		_current_lod_tier = 2
+		return
+	_distant.hide()
+	if _humanoid == null:
+		_humanoid = HumanoidVisualScript.new()
+		_humanoid.is_remote_actor = true
+		add_child(_humanoid)
+		_fishing_rig = AnglerFishingRigScript.new()
+		_fishing_rig.is_remote_rig = true
+		add_child(_fishing_rig)
+		snapshot = true
+	if snapshot:
+		_humanoid.rotation.y = _heading
+		_humanoid.set_stance(station_id > 0 and _standing_cast)
+		_humanoid.apply_appearance(String(_appearance.get("character_skin", "angler_jacket_blue")),
+				String(_appearance.get("hat_cosmetic", "cap_galatama")), true, player_id + "_" + display_name + "_" + str(station_id))
+		_humanoid.apply_rod_tier_visual(String(_equipment.get("rod_id", "rod_bamboo_starter")))
+		_humanoid.set_rod_visible(rod_equipped or _has_line)
+		_fishing_rig.set_starlight_style(String(_appearance.get("starlight_cosmetic", "starlight_green")))
+		_fishing_rig.set_starlight_active(RoomManager.pond_conditions.get("time_of_day", "day") == "night")
+		if _has_line:
+			_fishing_rig.rig_mode = _rig_type
+			_fishing_rig.show_cast(_bobber)
+			_fishing_rig.is_fighting = is_fighting_remote
+			_humanoid.play_blended("fish_fight" if is_fighting_remote else "waiting_bite", 0.2)
+		else:
+			_fishing_rig.clear_cast()
+			_sync_locomotion_anim()
+	_current_lod_tier = 0 if dist < limit * 0.62 else 1
+	_humanoid.set_lod_tier(_current_lod_tier, preset == 0)
 
 
 func apply_initial_snapshot(snap: Dictionary) -> void:
@@ -51,20 +116,13 @@ func apply_initial_snapshot(snap: Dictionary) -> void:
 	rod_equipped = bool(snap.get("rod_equipped", false))
 	is_connected = bool(snap.get("connected", true))
 
-	var app: Dictionary = snap.get("appearance", {})
-	var eq: Dictionary = snap.get("equipment", {})
-	var skin := String(app.get("character_skin", "angler_jacket_blue"))
-	var hat := String(app.get("hat_cosmetic", "cap_galatama"))
-	var starlight_id := String(app.get("starlight_cosmetic", "starlight_green"))
-	var rod_id := String(eq.get("rod_id", "rod_bamboo_starter"))
-	if _humanoid != null:
-		var variant_seed: String = player_id + "_" + display_name + "_" + str(station_id)
-		_humanoid.apply_appearance(skin, hat, true, variant_seed)
-		_humanoid.apply_rod_tier_visual(rod_id)
-		_humanoid.set_rod_visible(rod_equipped)
-	if _fishing_rig != null and _fishing_rig.has_method("set_starlight_style"):
-		_fishing_rig.set_starlight_style(starlight_id)
-
+	_appearance = snap.get("appearance", {})
+	_equipment = snap.get("equipment", {})
+	_has_line = bool(snap.get("has_bobber", false))
+	_bobber = Vector3(float(snap.get("bobber_x", 0)), 0, float(snap.get("bobber_z", 0)))
+	_standing_cast = bool(snap.get("standing_cast", false))
+	_rig_type = String(snap.get("rig_type", "float"))
+	is_fighting_remote = _has_line and String(snap.get("fishing_state", "")) == "fighting"
 	var pos := Vector3(
 		float(snap.get("x", 0.0)),
 		float(snap.get("y", 0.0)),
@@ -73,22 +131,8 @@ func apply_initial_snapshot(snap: Dictionary) -> void:
 	var yaw := float(snap.get("yaw", 0.0))
 
 	global_position = pos
-	if _humanoid != null:
-		_humanoid.rotation.y = yaw
-		_humanoid.set_stance(station_id > 0 and bool(snap.get("standing_cast", false)))
-
-	if bool(snap.get("has_bobber", false)) and _fishing_rig != null and _humanoid != null:
-		rod_equipped = true
-		_humanoid.set_rod_visible(true)
-		_fishing_rig.rig_mode = String(snap.get("rig_type", "float"))
-		_fishing_rig.show_cast(Vector3(float(snap.get("bobber_x", 0.0)), 0.0, float(snap.get("bobber_z", 0.0))))
-		is_fighting_remote = (String(snap.get("fishing_state", "")) == "fighting")
-		if is_fighting_remote:
-			_humanoid.play_blended("fish_fight", 0.2)
-		else:
-			_humanoid.play_blended("waiting_bite", 0.2)
-	elif _humanoid != null:
-		_sync_locomotion_anim()
+	_heading = yaw
+	_update_lod(true)
 
 	_snapshots.clear()
 	_snapshots.append({
@@ -106,9 +150,15 @@ func show_bait_change() -> void:
 
 
 func on_remote_cast(bobber_pos: Vector3, flight_ms: int = 650, standing := false, rig_type: String = "float") -> void:
-	_humanoid.set_stance(standing)
+	_has_line = true
+	_bobber = bobber_pos
+	_rig_type = rig_type
+	_standing_cast = standing
+	if _humanoid != null:
+		_humanoid.set_stance(standing)
 	rod_equipped = true
 	is_fighting_remote = false
+	_refresh_distant()
 	if _humanoid != null:
 		_humanoid.set_rod_visible(true)
 		_humanoid.set_rod_bend(0.26)
@@ -123,6 +173,9 @@ func on_remote_cast(bobber_pos: Vector3, flight_ms: int = 650, standing := false
 
 
 func on_remote_fight_event(event_name: String) -> void:
+	if event_name in ["landed", "bite_missed", "line_snapped", "rod_snapped", "fish_escaped", "line_retrieved"]:
+		_has_line = false
+		_standing_cast = false
 	match event_name:
 		"bobber_bite":
 			if _fishing_rig != null:
@@ -182,6 +235,8 @@ func on_remote_fight_event(event_name: String) -> void:
 				var clip: String = {"line_retrieved":"retrieve_line", "bite_missed":"missed_bite"}.get(event_name,"lost_fish")
 				_humanoid.play_one_shot(clip, 1.15, "waiting_bite", 0.08)
 
+	_refresh_distant()
+
 
 func push_network_snapshot(delta_info: Dictionary) -> void:
 	var now_sec := Time.get_ticks_msec() / 1000.0
@@ -214,8 +269,9 @@ func apply_station_update(new_station_id: int, pos: Vector3, yaw: float) -> void
 	station_id = new_station_id
 	if _remote_collider != null:
 		_remote_collider.disabled = (station_id > 0)
+	_heading = yaw
 	if station_id == 0:
-		_humanoid.set_stance(false)
+		_standing_cast = false
 		on_remote_fight_event("line_retrieved")
 	_snapshots.clear()
 	var now_sec := Time.get_ticks_msec() / 1000.0
@@ -227,9 +283,7 @@ func apply_station_update(new_station_id: int, pos: Vector3, yaw: float) -> void
 		"anim": anim_state,
 	})
 	global_position = pos
-	if _humanoid != null:
-		_humanoid.rotation.y = yaw
-		_sync_locomotion_anim()
+	_update_lod(true)
 	_refresh_nameplate()
 
 
@@ -256,19 +310,8 @@ func _process(delta: float) -> void:
 	# Staggered distance LOD evaluation across 50 players (never spikes all 49 on the same frame!)
 	_lod_frame_counter = (_lod_frame_counter + 1) % 12
 	var is_low := (GraphicsSettingsManager != null and GraphicsSettingsManager.current_preset == GraphicsSettingsManager.Preset.LOW)
-	if (_lod_frame_counter == _lod_stagger_offset) and _humanoid != null:
-		var ref_pos := Vector3.ZERO
-		if RoomManager != null and RoomManager._local_player != null:
-			ref_pos = RoomManager._local_player.global_position
-		var dist_sq := global_position.distance_squared_to(ref_pos)
-		var near_sq := 49.0 if is_low else (121.0 if GraphicsSettingsManager.current_preset == GraphicsSettingsManager.Preset.MEDIUM else 256.0)
-		var mid_sq := 196.0 if is_low else (484.0 if GraphicsSettingsManager.current_preset == GraphicsSettingsManager.Preset.MEDIUM else 1024.0)
-		var next_tier := 0 if dist_sq < near_sq else (1 if dist_sq < mid_sq else 2)
-		_current_lod_tier = next_tier
-		if _humanoid.has_method("set_lod_tier"):
-			_humanoid.set_lod_tier(next_tier, is_low)
-		if _name_label != null:
-			_name_label.visible = (dist_sq <= mid_sq)
+	if _lod_frame_counter == _lod_stagger_offset:
+		_update_lod()
 
 	if is_fighting_remote and _humanoid != null:
 		_fight_pulse += delta * 4.8
@@ -341,7 +384,7 @@ func _refresh_nameplate() -> void:
 	_name_label.text = prefix + display_name + vip_badge + suffix
 
 
-func _build_remote_humanoid() -> void:
+func _build_remote_labels() -> void:
 	var sb := StaticBody3D.new()
 	sb.name = "RemoteAnglerColliderBody"
 	sb.collision_layer = 1
@@ -356,10 +399,6 @@ func _build_remote_humanoid() -> void:
 	add_child(sb)
 
 	_lod_stagger_offset = absi(get_instance_id()) % 12
-	_humanoid = HumanoidVisualScript.new()
-	_humanoid.is_remote_actor = true
-	add_child(_humanoid)
-	_humanoid.apply_appearance("angler_jacket_blue", "cap_galatama", true)
 
 	_name_label = Label3D.new()
 	_name_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED

@@ -94,6 +94,7 @@ var active_size_tier: String = "medium"
 var active_fish_family: String = "catfish"
 var fishdex_entries: Dictionary = {}
 
+var _hud_elapsed := 0.0
 var _practice_distance := 0.0
 var _practice_idle := 0.0
 var _practice_overtension_sec := 0.0
@@ -122,6 +123,7 @@ var _offline_phase: String = ""
 
 
 func _ready() -> void:
+	MotionFishingController.jerk_detected.connect(_motion_strike)
 	state_machine = FishingStateMachineScript.new()
 	add_child(state_machine)
 	_load_fishdex()
@@ -135,7 +137,10 @@ func _ready() -> void:
 
 func _reset_local_state() -> void:
 	AudioManager.stop_fight_loops()
-	HapticManager.update_fight_haptics(0.0, false, 0.0, 0.0, 0.0, 0.0)
+	MotionFishingController.calibrate()
+	_practice_overtension_sec = 0.0
+	_practice_rod_stress_sec = 0.0
+	_practice_bawal_chew_sec = 0.0
 	if _fight != null and _fight.has_method("reset_fight_state"):
 		_fight.reset_fight_state()
 	elif _fight != null:
@@ -390,10 +395,9 @@ func request_attach_bait(bait_id: String = "", bait_size: String = "medium") -> 
 			var used_ings: Array = _offline_bait_profile.get("ingredient_ids", [])
 			for bid in banned_arr:
 				if bid in used_ings:
-					var msg := "Pelanggaran Aturan %s: Bahan '%s' dilarang keras digunakan!" % [
-						String(RoomManager.active_pond_rules.get("venue_name", "Kolam")),
-						String(bid).replace("ing_", ""),
-					]
+					var vname := String(RoomManager.active_pond_rules.get("venue_name", "Kolam"))
+					var ing_name := LocalizationManager.translate_ingredient_name(String(bid), String(bid).replace("ing_", "")) if LocalizationManager != null else String(bid).replace("ing_", "")
+					var msg := LocalizationManager.t("fish_illegal_bait_fmt", [vname, ing_name]) if LocalizationManager != null else ("Pelanggaran Aturan %s: Bahan '%s' dilarang keras digunakan!" % [vname, ing_name])
 					AudioManager.play_rule_violation()
 					rule_violation_received.emit({"violated": true, "violation": "illegal_bait", "penalty": "warning", "message": msg})
 					RoomManager.room_status_message.emit(msg)
@@ -445,7 +449,8 @@ func request_chum_boman(lateral_aim: float = 0.0, power: float = 0.55) -> void:
 	if RoomManager.current_mode == RoomManager.GameMode.SINGLEPLAYER_PRACTICE:
 		var rules_d: Dictionary = RoomManager.active_pond_rules
 		if not bool(rules_d.get("allow_chumming_boman", true)) or int(rules_d.get("max_chum_per_session", 3)) <= 0:
-			var msg := "Aturan %s melarang Ngebom/Boman Umpan!" % String(rules_d.get("venue_name", "Kolam"))
+			var vname := String(rules_d.get("venue_name", "Kolam"))
+			var msg := LocalizationManager.t("fish_chum_banned_fmt", [vname]) if LocalizationManager != null else ("Aturan %s melarang Ngebom/Boman Umpan!" % vname)
 			AudioManager.play_rule_violation()
 			rule_violation_received.emit({"violated": true, "violation": "illegal_bait", "penalty": "warning", "message": msg})
 			return
@@ -505,6 +510,7 @@ func request_cast(power: float, lateral_aim: float = 0.0, release_angle_deg: flo
 		last_cast_distance_m = dist_m
 		last_cast_zone = z_id
 		state_machine.transition_to(FishingStateMachineScript.State.WAITING_BITE)
+		MotionFishingController.calibrate()
 		HapticManager.play_cast_release(clamped_p)
 		if RoomManager._local_player != null:
 			RoomManager._local_player.on_cast_accepted(bpos, f_ms, dist_m, current_rig_type)
@@ -536,7 +542,26 @@ func request_cancel_cast() -> void:
 		NetworkManager.send_message("CAST_CANCEL", {})
 
 
+func _motion_strike(_strength: float, excessive: bool) -> void:
+	if state_machine.current_state != FishingStateMachineScript.State.BITING:
+		return
+	if excessive:
+		state_machine.transition_to(FishingStateMachineScript.State.HOOKING)
+		if RoomManager.current_mode == RoomManager.GameMode.SINGLEPLAYER_PRACTICE:
+			_end_practice_loss("strike_too_strong")
+		else:
+			request_cancel_cast()
+		HapticManager.play_strike(false)
+		RoomManager.room_status_message.emit(LocalizationManager.t("fish_strike_too_strong") if LocalizationManager != null else "Sentakan terlalu kuat. Angkat HP sedikit saja.")
+		return
+	request_hook()
+
+
 func request_hook() -> void:
+	if active_encounter_id.is_empty() or state_machine.current_state == FishingStateMachineScript.State.HOOKING:
+		return
+	if not state_machine.transition_to(FishingStateMachineScript.State.HOOKING):
+		return
 	AudioManager.play_hook_set()
 	if RoomManager._local_player != null:
 		RoomManager._local_player.on_hook_attempt()
@@ -544,6 +569,8 @@ func request_hook() -> void:
 	if RoomManager.current_mode == RoomManager.GameMode.SINGLEPLAYER_PRACTICE:
 		if _offline_phase == "biting":
 			_offline_phase = "fight"
+			_fight.is_fighting = true
+			_hud_elapsed = 1.0
 			_practice_distance = last_cast_distance_m
 			_practice_idle = 0.0
 			_offline_timer = 0.0
@@ -582,11 +609,11 @@ func request_landing() -> void:
 			var babon_th := float(RoomManager.active_pond_rules.get("babon_threshold_kg", 5.5))
 			var is_babon := is_valid and wt >= babon_th
 			var loc_labels := {
-				"mouth": "Mulut Ikan (SAH)",
-				"body": "Badan Ikan (FOUL HOOK - TIDAK SAH)",
-				"gill": "Area Insang (FOUL HOOK - TIDAK SAH)",
-				"fin": "Sirip Ikan (FOUL HOOK - TIDAK SAH)",
-				"tail": "Pangkal Ekor (FOUL HOOK - TIDAK SAH)",
+				"mouth": LocalizationManager.t("hook_loc_mouth") if LocalizationManager != null else "Mulut Ikan (SAH)",
+				"body": LocalizationManager.t("hook_loc_body") if LocalizationManager != null else "Badan Ikan (FOUL HOOK - TIDAK SAH)",
+				"gill": LocalizationManager.t("hook_loc_gill") if LocalizationManager != null else "Area Insang (FOUL HOOK - TIDAK SAH)",
+				"fin": LocalizationManager.t("hook_loc_fin") if LocalizationManager != null else "Sirip Ikan (FOUL HOOK - TIDAK SAH)",
+				"tail": LocalizationManager.t("hook_loc_tail") if LocalizationManager != null else "Pangkal Ekor (FOUL HOOK - TIDAK SAH)",
 			}
 			var notes := "SAH MAKAN DI MULUT — Masuk klasemen latihan & dilepas kembali (Catch & Release)." if is_valid else "DISKUALIFIKASI TANGKAPAN (FOUL HOOK): Kail menancap di luar mulut (%s) — Skor 0 & ikan dilepas kembali!" % h_loc.to_upper()
 
@@ -656,9 +683,6 @@ func request_landing() -> void:
 
 func _end_practice_loss(reason: String, failure_detail: String = "") -> void:
 	_reset_local_state()
-	_practice_overtension_sec = 0.0
-	_practice_rod_stress_sec = 0.0
-	_practice_bawal_chew_sec = 0.0
 	state_machine.transition_to(FishingStateMachineScript.State.SEATED_READY)
 	if reason == "rod_snapped":
 		AudioManager.play_rod_snap()
@@ -679,6 +703,8 @@ func _end_practice_loss(reason: String, failure_detail: String = "") -> void:
 				RoomManager.room_status_message.emit(LocalizationManager.t("ctrl_bawal_cut") if LocalizationManager != null else "PUTUS DIGIGIT BAWAL! Gunakan senar PE / Neklin untuk menahan gigi tajam Bawal.")
 			else:
 				RoomManager.room_status_message.emit(LocalizationManager.t("ctrl_line_snapped") if LocalizationManager != null else "SENAR PUTUS! Jangan paksa gulung saat ikan Babon lari kencang.")
+		"strike_too_strong":
+			return
 		"fish_rejected_bait_empty":
 			RoomManager.room_status_message.emit(LocalizationManager.t("ctrl_zonk") if LocalizationManager != null else "ZONK! Ikan mencium umpan lalu menolak pergi — perbaiki racikan umpanmu!")
 		"fish_escaped":
@@ -722,7 +748,8 @@ func _practice_fight(delta: float) -> void:
 		hint = "siap_serok"
 	var weight_load: float = clampf(fish_w / 6.2, 0.5, 2.0)
 	var pull := (0.5 + 0.5 * sin(_offline_timer * 3.6)) * foul_mult * clampf(0.75 + 0.28 * weight_load, 0.8, 1.55)
-	var tension := clampf(0.24 + pull * (0.34 + 0.30 * drag_v) + (0.20 if reeling else 0.0) + (0.22 if sim_phase == "fish_run" and reeling and drag_v > 0.65 else 0.0), 0.1, 1.15)
+	var rod_load := clampf((rod_ang - 48.0) * 0.0035, -0.075, 0.12)
+	var tension := clampf(0.24 + rod_load + pull * (0.34 + 0.30 * drag_v) + (0.20 if reeling else 0.0) + (0.22 if sim_phase == "fish_run" and reeling and drag_v > 0.65 else 0.0), 0.1, 1.15)
 	var rod_stress_ratio: float = 0.0
 	if weight_load > 1.15 and drag_v > 0.72 and reeling and tension >= 0.84:
 		_practice_rod_stress_sec += delta * (0.65 + (weight_load - 1.0))
@@ -762,7 +789,10 @@ func _practice_fight(delta: float) -> void:
 	_fight.current_fish_pull_dir = pull_dir
 	_fight.current_counter_steer_good = cs_good
 	_fight.current_tackle_hint = hint
-	HapticManager.update_fight_haptics(delta, true, tension, line_out_spd, headshake, tension)
+	_fight.current_headshake = headshake
+	_fight.current_distance_m = _practice_distance
+	_fight.current_rod_load_ratio = tension
+	HapticManager.update_fight(tension, line_out_spd, headshake, tension, fish_w, sim_phase, _fight.current_reel_rate, drag_v)
 	if RoomManager._local_player != null:
 		RoomManager._local_player.on_fight_state(_practice_distance, tension, rod_ang, reeling, _fight.can_land, line_out_spd, pull_dir, headshake)
 		if RoomManager._arena_node != null:
@@ -774,9 +804,14 @@ func _practice_fight(delta: float) -> void:
 				_practice_distance,
 				active_fish_family,
 				bool(_practice_rolled_fish.get("has_jackpot_ribbon", false)))
+	_hud_elapsed += delta
+	if _hud_elapsed < 0.066:
+		return
+	_hud_elapsed = 0.0
 	_fight.fight_state_updated.emit({
 		"distance_m": _practice_distance,
 		"tension": tension,
+		"pull_force": pull,
 		"phase": sim_phase,
 		"line_out_speed_mps": line_out_spd,
 		"fish_pull_dir": pull_dir,
@@ -862,7 +897,7 @@ func _process(delta: float) -> void:
 			if current_rig_type == "glosor":
 				AudioManager.play_glosor_bell()
 			AudioManager.play_bite_alert("normal")
-			HapticManager.play_bite_alert()
+			HapticManager.fish_bite()
 			bite_detected.emit("offline_enc", "normal", 2200)
 		elif _offline_phase == "biting":
 			_end_practice_loss("bite_missed")
@@ -899,6 +934,7 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _env: Dictionary) -> 
 				last_cast_distance_m = dist_m
 				last_cast_zone = z_id
 				current_bait_condition = float(payload.get("bait_condition", 1.0))
+				MotionFishingController.calibrate()
 				HapticManager.play_cast_release(clampf(dist_m / 22.0, 0.2, 1.0))
 				state_machine.transition_to(FishingStateMachineScript.State.WAITING_BITE)
 				cast_tactical_feedback.emit(payload)
@@ -944,7 +980,7 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _env: Dictionary) -> 
 				if current_rig_type == "glosor":
 					AudioManager.play_glosor_bell()
 				AudioManager.play_bite_alert(inten)
-				HapticManager.play_bite_alert()
+				HapticManager.fish_bite(inten in ["strong", "heavy", "aggressive"])
 				bite_detected.emit(
 					active_encounter_id,
 					inten,
@@ -969,7 +1005,7 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _env: Dictionary) -> 
 					state_machine.transition_to(FishingStateMachineScript.State.FIGHTING)
 				else:
 					AudioManager.stop_fight_loops()
-					HapticManager.update_fight_haptics(0.0, false, 0.0, 0.0, 0.0, 0.0)
+					HapticManager.reset_fight()
 					active_encounter_id = ""
 					state_machine.transition_to(FishingStateMachineScript.State.SEATED_READY)
 			if not hooked:
@@ -998,7 +1034,7 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _env: Dictionary) -> 
 				record_fishdex_catch(payload)
 				AudioManager.play_net_land(false)
 				AudioManager.play_weigh_verdict(ok_c, ok_b)
-				HapticManager.update_fight_haptics(0.0, false, 0.0, 0.0, 0.0, 0.0)
+				HapticManager.reset_fight()
 				HapticManager.play_land_verdict(ok_c, ok_b)
 				active_encounter_id = ""
 				hook_baited = false

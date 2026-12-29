@@ -40,7 +40,9 @@ var _fight_tension_cam := 0.0
 var _fight_rod_lift_cam := 0.0
 var _fight_pull_dir_cam := 0.0
 var _is_fighting_cam := false
-var _camera_pivot: Node3D
+var controls_blocked := false
+var reeling := false
+var _camera_pivot := preload("res://scripts/player/FishingOrbit.gd").new()
 var _camera_3d: Camera3D
 
 
@@ -73,6 +75,7 @@ func _on_local_inventory_synced(_inv: Dictionary, prof: Dictionary) -> void:
 func setup_local(p_name: String, pos: Vector3, yaw_rad: float, snap: Dictionary = {}) -> void:
 	display_name = p_name
 	global_position = pos
+	_camera_pivot.center_on(pos, atan2(pos.x, pos.z))
 	if _humanoid != null:
 		_humanoid.rotation.y = yaw_rad
 	if not snap.is_empty():
@@ -162,6 +165,7 @@ func get_bobber_world_position() -> Vector3:
 
 
 func on_cast_accepted(bobber_pos: Vector3, flight_ms: int = 650, dist_m: float = 0.0, rig_type: String = "float") -> void:
+	reeling = false
 	_is_charging_cast = false
 	_is_fighting_cam = false
 	_fight_tension_cam = 0.0
@@ -267,6 +271,10 @@ func on_fish_landed(is_valid_catch: bool = true, species := "lele_master") -> vo
 
 
 func on_line_cleared(reason: String = "") -> void:
+	if _humanoid != null:
+		_humanoid.motion_lift = 0.0
+		_humanoid.motion_steer = 0.0
+	reeling = false
 	_is_charging_cast = false
 	_is_fighting_cam = false
 	_fight_tension_cam = 0.0
@@ -324,6 +332,10 @@ func apply_station_state(station_id: int, pos: Vector3, yaw_rad: float) -> void:
 	if _body_collider != null:
 		_body_collider.disabled = (station_id > 0)
 	global_position = pos if station_id > 0 else _clamp_to_walkway(pos)
+	if prev_station != station_id:
+		mobile_input_vector = Vector2.ZERO
+		if station_id > 0:
+			_camera_pivot.center_on(global_position, yaw_rad + PI)
 	if station_id == 0:
 		_humanoid.set_stance(false)
 		on_line_cleared()
@@ -419,7 +431,7 @@ func trigger_emote(emote_id: String) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if get_viewport().gui_get_focus_owner() is LineEdit:
+	if controls_blocked or get_viewport().gui_get_focus_owner() is LineEdit:
 		return
 	if event.is_action_pressed("interact_station"):
 		if seated_station_id > 0:
@@ -454,11 +466,9 @@ func _physics_process(delta: float) -> void:
 			_emote_label.visible = false
 
 	if _camera_pivot != null and _camera_3d != null:
-		var target_cam_yaw: float = 0.0
 		var target_cam_pos := Vector3(0.38, 1.02, 2.05)
 		var target_look := Vector3(0.0, -0.70, -5.5)
 		if seated_station_id > 0 and _humanoid != null:
-			target_cam_yaw = _humanoid.rotation.y + PI
 			# Cinematic over-the-right-shoulder framing matching reference image:
 			# Angler in black/red jersey & blue chair with towel on left-third; pond, bobber & stadium banners across center-right!
 			target_cam_pos = Vector3(0.61, 0.28, 1.25)
@@ -466,11 +476,6 @@ func _physics_process(delta: float) -> void:
 			if is_standing_cast():
 				target_cam_pos = Vector3(0.74, 0.76, 1.32)
 				target_look.y = -1.16
-		else:
-			# Angle walking camera gently toward the pond center so venue props & pond stay framed naturally
-			var to_center := Vector3.ZERO - global_position
-			if to_center.length_squared() > 4.0:
-				target_cam_yaw = atan2(to_center.x, to_center.z) + PI
 		_breath_time += delta
 		_strike_kick = move_toward(_strike_kick, 0.0, delta * 2.6)
 		_cast_punch = move_toward(_cast_punch, 0.0, delta * 2.8)
@@ -495,31 +500,29 @@ func _physics_process(delta: float) -> void:
 		else:
 			target_fov = 60.0 + _cast_punch * 2.8 + _strike_kick * 2.2
 		_camera_3d.fov = lerpf(_camera_3d.fov, target_fov, minf(1.0, delta * 6.5))
-		_camera_pivot.rotation.y = lerp_angle(_camera_pivot.rotation.y, target_cam_yaw, minf(1.0, delta * 5.5))
-		_camera_3d.position = _camera_3d.position.lerp(target_cam_pos, minf(1.0, delta * 6.8))
-		_camera_3d.look_at(_camera_pivot.to_global(target_look), Vector3.UP)
+		_camera_pivot.follow(_camera_3d, global_position, target_cam_pos, target_look, delta)
 
 	if seated_station_id > 0:
 		return
 
 	var input_dir := Vector2.ZERO
-	if not (get_viewport().gui_get_focus_owner() is LineEdit):
+	if not controls_blocked and not (get_viewport().gui_get_focus_owner() is LineEdit):
 		input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
-	if mobile_input_vector.length_squared() > 0.01:
+	if not controls_blocked and mobile_input_vector.length_squared() > 0.01:
 		input_dir = mobile_input_vector
 
 	var net_anim := "idle"
 	if input_dir.length_squared() > 0.001:
 		var input_mag := clampf(input_dir.length(), 0.25, 1.0)
-		var dir_norm := input_dir.normalized()
+		var direction := camera_relative(input_dir.normalized())
 		var sprint_mult := 1.25 if Input.is_key_pressed(KEY_SHIFT) else 1.0
 		var move_speed := WALK_SPEED_MPS * input_mag * sprint_mult
 		# Physics-driven CharacterBody3D sliding so walking anglers cannot clip through lapak stalls,
 		# pond curb, shelter posts, Warung Kopi, Saung Bambu, motorbikes, trees, or bamboo fences.
-		velocity = Vector3(dir_norm.x, 0.0, dir_norm.y) * move_speed
+		velocity = direction * move_speed
 		move_and_slide()
 		global_position = _clamp_to_walkway(Vector3(global_position.x, 0.0, global_position.z))
-		var target_yaw := atan2(dir_norm.x, dir_norm.y)
+		var target_yaw := atan2(direction.x, direction.z)
 		if _humanoid != null:
 			var yaw_diff := absf(angle_difference(_humanoid.rotation.y, target_yaw))
 			_humanoid.rotation.y = lerp_angle(_humanoid.rotation.y, target_yaw, minf(1.0, delta * 14.0))
@@ -565,6 +568,23 @@ func _physics_process(delta: float) -> void:
 		_send_accum = 0.0
 
 
+func camera_relative(axis: Vector2) -> Vector3:
+	var right := _camera_3d.global_basis.x
+	right.y = 0.0
+	right = right.normalized()
+	return right * axis.x + right.cross(Vector3.UP) * axis.y
+
+
+func aim_sign() -> float:
+	# Casting protocol uses world X, regardless of bank.
+	return -1.0 if _camera_3d.global_basis.x.x < 0.0 else 1.0
+
+
+func steer_sign() -> float:
+	# Fight telemetry is relative to the seated angler.
+	return aim_sign() * (-1.0 if seated_station_id <= 25 else 1.0)
+
+
 func _clamp_to_walkway(pos: Vector3) -> Vector3:
 	var out := Vector3(
 		clampf(pos.x, -OUTER_HALF_X, OUTER_HALF_X),
@@ -585,7 +605,7 @@ func _build_humanoid_and_camera() -> void:
 	# Configure 3D capsule physics body for obstacle-aware XZ sliding
 	motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
 	collision_layer = 2
-	collision_mask = 1
+	collision_mask = 1 | 4
 	safe_margin = 0.02
 	_body_collider = CollisionShape3D.new()
 	_body_collider.name = "AnglerBodyCollider"
@@ -618,11 +638,10 @@ func _build_humanoid_and_camera() -> void:
 	_emote_label.visible = false
 	add_child(_emote_label)
 
-	_camera_pivot = Node3D.new()
-	_camera_pivot.position = Vector3(0.0, 1.25, 0.0)
 	add_child(_camera_pivot)
 
 	_camera_3d = Camera3D.new()
+	_camera_3d.near = 0.045
 	_camera_3d.fov = 60.0
 	_camera_3d.position = Vector3(0.38, 1.02, 2.05)
 	_camera_3d.look_at_from_position(Vector3(0.38, 1.02, 2.05), Vector3(0.0, -0.70, -5.5), Vector3.UP)

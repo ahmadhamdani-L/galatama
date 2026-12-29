@@ -44,6 +44,8 @@ func reset_fight_state() -> void:
 	current_tension = 0.0
 	current_stamina_ratio = 1.0
 	current_reel_rate = 0.0
+	current_rod_angle = 48.0
+	current_rod_steer = 0.0
 	current_line_out_speed = 0.0
 	current_headshake = 0.0
 	current_fish_pull_dir = 0.0
@@ -53,7 +55,7 @@ func reset_fight_state() -> void:
 	_last_sent_angle = -1.0
 	_last_sent_steer = -9.0
 	_last_sent_drag = -1.0
-	HapticManager.update_fight_haptics(0.0, false, 0.0, 0.0, 0.0, 0.0)
+	HapticManager.reset_fight()
 
 
 func set_local_fight_controls(reel_rate: float, rod_angle_deg: float, rod_steer: float = 0.0) -> void:
@@ -84,14 +86,6 @@ func set_drag(new_drag: float) -> void:
 func _process(delta: float) -> void:
 	if not is_fighting or RoomManager.current_mode != RoomManager.GameMode.ONLINE_MULTIPLAYER:
 		return
-	HapticManager.update_fight_haptics(
-		delta,
-		true,
-		current_tension,
-		current_line_out_speed,
-		current_headshake,
-		current_rod_load_ratio
-	)
 	_send_accum += delta
 	if _send_accum >= REEL_SEND_INTERVAL_SEC:
 		_send_accum = 0.0
@@ -138,6 +132,9 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _env: Dictionary) -> 
 			current_tangle_risk = bool(payload.get("tangle_risk", false))
 			current_tackle_hint = String(payload.get("tackle_hint", ""))
 			can_land = bool(payload.get("can_land", false))
+			var weight := float(HapticManager.TIER_KG.get(String(payload.get("size_tier", "medium")), 3.4))
+			HapticManager.update_fight(current_tension, current_line_out_speed, current_headshake,
+					current_rod_load_ratio, weight, current_phase, current_reel_rate, current_drag)
 			fight_state_updated.emit(payload)
 		"FIGHT_EVENT":
 			var ev := String(payload.get("event", ""))
@@ -145,7 +142,7 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _env: Dictionary) -> 
 				is_fighting = false
 				can_land = false
 				current_line_out_speed = 0.0
-				HapticManager.update_fight_haptics(0.0, false, 0.0, 0.0, 0.0, 0.0)
+				HapticManager.reset_fight()
 				if ev == "rod_snapped":
 					InventoryController.fetch_inventory()
 			fight_event_triggered.emit(ev, payload)
@@ -154,4 +151,3 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _env: Dictionary) -> 
 				is_fighting = false
 				can_land = false
 				current_line_out_speed = 0.0
-				HapticManager.update_fight_haptics(0.0, false, 0.0, 0.0, 0.0, 0.0)

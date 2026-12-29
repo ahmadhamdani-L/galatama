@@ -141,6 +141,8 @@ func _ready() -> void:
 	_line_instance.material_override = _line_mat
 	add_child(_line_instance)
 
+	if is_remote_rig:
+		return
 	# 3D Water Aiming Zone Preview Marker (Local Player Only)
 	_aim_marker_root = Node3D.new()
 	_aim_marker_root.visible = false
@@ -335,7 +337,7 @@ func _refresh_rig_accessories() -> void:
 	if _bobber_starlight != null:
 		_bobber_starlight.visible = starlight_enabled and not is_glosor and has_bobber
 	if _bobber_starlight_omni != null:
-		_bobber_starlight_omni.visible = starlight_enabled and not is_glosor and has_bobber
+		_bobber_starlight_omni.visible = not is_remote_rig and starlight_enabled and not is_glosor and has_bobber
 	if _rod_tip_clip_root != null:
 		_rod_tip_clip_root.visible = (has_bobber or is_glosor) and (is_glosor or starlight_enabled)
 		if _rod_tip_starlight != null:
@@ -432,7 +434,8 @@ func retrieve_line() -> void:
 	_retrieve_from = current_bobber_world
 	_retrieve_time = 1.05
 	badge_visible = false
-	_dist_pill_lbl.hide()
+	if _dist_pill_lbl != null:
+		_dist_pill_lbl.hide()
 	is_biting = false
 	is_fighting = false
 	is_in_flight = false
@@ -462,7 +465,7 @@ func _notify_arena_splash(pos: Vector3, strength: float) -> void:
 
 
 func update_frame(delta: float, rod_tip_world: Vector3) -> void:
-	if _aim_marker_root.visible and _retrieve_time <= 0:
+	if _aim_marker_root != null and _aim_marker_root.visible and _retrieve_time <= 0:
 		_draw_aim_arc(rod_tip_world)
 	if _rod_tip_clip_root != null and _rod_tip_clip_root.visible:
 		var bell_jiggle := Vector3.ZERO

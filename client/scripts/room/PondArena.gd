@@ -469,20 +469,15 @@ func _build_50_authentic_lapak_stalls() -> void:
 		lapak_mmi.multimesh = lapak_mm
 		stalls_root.add_child(lapak_mmi)
 
-	var stake_mesh := CylinderMesh.new()
-	stake_mesh.top_radius = 0.016
-	stake_mesh.bottom_radius = 0.016
-	stake_mesh.height = 0.25
-	stake_mesh.radial_segments = 8
-	stake_mesh.rings = 1
-	var stake_mm := MultiMesh.new()
-	stake_mm.transform_format = MultiMesh.TRANSFORM_3D
-	stake_mm.mesh = stake_mesh
-	stake_mm.instance_count = 50
-	var stake_mmi := MultiMeshInstance3D.new()
-	stake_mmi.name = "LapakStakesMultiMesh50"
-	stake_mmi.multimesh = stake_mm
-	stalls_root.add_child(stake_mmi)
+	curb_plate_mesh.material = curb_plate_mat
+	var plates := MultiMesh.new()
+	plates.transform_format = MultiMesh.TRANSFORM_3D
+	plates.mesh = curb_plate_mesh
+	plates.instance_count = 50
+	var plate_group := MultiMeshInstance3D.new()
+	plate_group.multimesh = plates
+	plate_group.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	stalls_root.add_child(plate_group)
 
 	# GPU-instanced soft Ambient Occlusion Contact Shadows under all 50 lapak chairs & tackle buckets!
 	var ao_grad := GradientTexture2D.new()
@@ -535,25 +530,21 @@ func _build_50_authentic_lapak_stalls() -> void:
 
 		# Authentic Flush Concrete Pond-Curb Number Plate + Slim Top Occupancy Strip (eliminating bulky cube signs on sticks!)
 		var plate_local := Vector3(0.28, 0.085, 1.17).rotated(Vector3.UP, st_yaw)
-		var plate_mi := MeshInstance3D.new()
-		plate_mi.mesh = curb_plate_mesh
-		plate_mi.material_override = curb_plate_mat
-		plate_mi.position = st_pos + plate_local
-		plate_mi.rotation.y = st_yaw
-		stalls_root.add_child(plate_mi)
-
+		plates.set_instance_transform(st_id - 1, Transform3D(st_xf.basis, st_pos + plate_local))
 		var badge := MeshInstance3D.new()
 		badge.mesh = badge_mesh
+		badge.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		badge.visibility_range_end = 16.0
 		badge.material_override = _mat_sign_free
 		badge.position = st_pos + Vector3(0.28, 0.165, 1.17).rotated(Vector3.UP, st_yaw)
 		badge.rotation.y = st_yaw
 		stalls_root.add_child(badge)
 		_station_sign_badges[st_id] = badge
-		stake_mm.set_instance_transform(st_id - 1, Transform3D(Basis.from_scale(Vector3(0.01, 0.01, 0.01)), Vector3(0, -5.0, 0)))
 
 		# Crisp dark-navy stenciled lapak number facing the angler & camera (plus water-facing side for opposite bank visibility)
 		for side_dir in [-1.0, 1.0]:
 			var curb_lbl := Label3D.new()
+			curb_lbl.visibility_range_end = 10.0
 			curb_lbl.text = "%d" % st_id
 			curb_lbl.font_size = 28
 			curb_lbl.outline_size = 3
@@ -810,7 +801,17 @@ func _build_arena_solid_colliders() -> void:
 	add_child(body)
 
 	# 1. Pond water basin + curb wall (impossible to walk into water)
-	_add_box_collider(body, Vector3(0.0, 1.0, 0.0), Vector3(56.8, 2.6, 24.8), 0.0)
+	var basin := StaticBody3D.new()
+	basin.collision_layer = 4
+	basin.collision_mask = 0
+	add_child(basin)
+	_add_box_collider(basin, Vector3(0.0, 1.0, 0.0), Vector3(56.8, 2.6, 24.8), 0.0)
+	var roofs := StaticBody3D.new()
+	roofs.collision_layer = 8
+	roofs.collision_mask = 0
+	add_child(roofs)
+	for bank in [-1.0, 1.0]:
+		_add_box_collider(roofs, Vector3(0.0, 3.85, bank * 15.2), Vector3(56.5, 0.95, 4.2), 0.0)
 
 	# 2. Four bamboo perimeter fence walls
 	_add_box_collider(body, Vector3(0.0, 1.2, -21.2), Vector3(76.4, 2.8, 0.45), 0.0)

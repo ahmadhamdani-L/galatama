@@ -6,12 +6,12 @@ const MAIN_SCENE_PATH := "res://scenes/main/Main.tscn"
 const SPLASH_TEX := preload("res://assets/branding/galatama_boot_splash.png")
 const ICON_TEX := preload("res://assets/branding/galatama_app_icon.png")
 
-const LOADING_TIPS := [
-	"Tip Galatama: Hanya ikan yang terkait sah di mulut yang dihitung di papan skor resmi.",
-	"Tip Galatama: Amati gelembung Blukutuk & arah angin untuk menemukan titik makan Babon.",
-	"Tip Galatama: Racik umpan sesuai kesukaan spesies kolam agar sambaran jauh lebih cepat.",
-	"Tip Galatama: Atur drag & tarik ulur dengan tenang saat duel Babon agar senar dan joran aman.",
-	"Tip Galatama: Setiap kolam memiliki aturan kail, umpan terlarang, dan target Babon tersendiri.",
+const LOADING_TIP_KEYS := [
+	"boot_tip_1",
+	"boot_tip_2",
+	"boot_tip_3",
+	"boot_tip_4",
+	"boot_tip_5",
 ]
 
 var _bg_rect: TextureRect
@@ -31,6 +31,8 @@ var _threaded_started: bool = false
 
 
 func _ready() -> void:
+	if not "--autostart-online" in OS.get_cmdline_user_args():
+		PlayerOnboarding.begin_launch()
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_build_ui()
 
@@ -119,7 +121,7 @@ func _build_ui() -> void:
 	dv.add_child(top_row)
 
 	_stage_lbl = Label.new()
-	_stage_lbl.text = "Menyiapkan Kolam & Shader Air Galatama..."
+	_stage_lbl.text = LocalizationManager.t("boot_stage_1") if LocalizationManager != null else "Menyiapkan Kolam & Shader Air Galatama..."
 	_stage_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_stage_lbl.add_theme_font_size_override("font_size", 15)
 	_stage_lbl.add_theme_color_override("font_color", Color(0.92, 0.97, 0.95))
@@ -158,7 +160,8 @@ func _build_ui() -> void:
 	_bar_track.add_child(_bar_shimmer)
 
 	_tip_lbl = Label.new()
-	_tip_lbl.text = "💡 " + LOADING_TIPS[randi() % LOADING_TIPS.size()]
+	var tip_key: String = LOADING_TIP_KEYS[randi() % LOADING_TIP_KEYS.size()]
+	_tip_lbl.text = "💡 " + (LocalizationManager.t(tip_key) if LocalizationManager != null else tip_key)
 	_tip_lbl.add_theme_font_size_override("font_size", 13)
 	_tip_lbl.add_theme_color_override("font_color", Color(0.70, 0.86, 0.82))
 	dv.add_child(_tip_lbl)
@@ -223,14 +226,14 @@ func _update_progress_visuals(p: float) -> void:
 		var sx := fmod(_elapsed * 340.0, track_w + 140.0) - 70.0
 		_bar_shimmer.position.x = sx
 	if _stage_lbl != null:
+		var st_key := "boot_stage_4"
 		if pct < 32:
-			_stage_lbl.text = "Menyiapkan Kolam & Shader Air Galatama..."
+			st_key = "boot_stage_1"
 		elif pct < 68:
-			_stage_lbl.text = "Memuat Aset 3D, Ikan & Animasi Pemancing..."
+			st_key = "boot_stage_2"
 		elif pct < 96:
-			_stage_lbl.text = "Menyiapkan Antarmuka & Lobi Galatama..."
-		else:
-			_stage_lbl.text = "Siap Masuk Lobi!"
+			st_key = "boot_stage_3"
+		_stage_lbl.text = LocalizationManager.t(st_key) if LocalizationManager != null else st_key
 
 
 func _fade_and_switch(packed: PackedScene) -> void:

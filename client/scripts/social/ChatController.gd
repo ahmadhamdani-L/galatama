@@ -176,10 +176,11 @@ func _on_social_action_done(_res: int, code: int, _hdrs: PackedStringArray, body
 	var d: Dictionary = parsed if typeof(parsed) == TYPE_DICTIONARY else {}
 	if code < 200 or code >= 300:
 		var err_obj: Dictionary = d.get("error", {}) if typeof(d.get("error")) == TYPE_DICTIONARY else {}
-		social_feedback.emit("Gagal: " + String(err_obj.get("message", "HTTP %d" % code)))
+		var emsg := String(err_obj.get("message", "HTTP %d" % code))
+		social_feedback.emit(LocalizationManager.t("ctrl_http_fail_fmt", [emsg]) if LocalizationManager != null else ("Gagal: " + emsg))
 		call_deferred("_pump_social_queue")
 		return
-	social_feedback.emit("Aksi sosial berhasil!")
+	social_feedback.emit(LocalizationManager.t("soc_action_ok") if LocalizationManager != null else "Aksi sosial berhasil!")
 	fetch_friends()
 	fetch_clans()
 	call_deferred("_pump_social_queue")

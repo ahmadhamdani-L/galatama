@@ -1,153 +1,178 @@
 extends Node
-## Mobile Tactile Haptic Engine (Android & iOS) for GALATAMA INDONESIA ONLINE.
-## Translates live server-authoritative fishing physics into 5 distinct physical hand sensations:
-## 1) Subtle Bait Nibble (ketukan halus ikan mencicipi umpan)
-## 2) False Line-Rub / Gesrek Senar (gesekan kumis/ekor lele lewat di senar)
-## 3) True Bite & Hook-Set Thud (sentakan joran saat strike menancap)
-## 4) Spinning Reel Drag Clicker (getaran ritmis krek-krek-krek mengikuti kecepatan ulur senar!)
-## 5) Babon Headshake & Critical Line-Snap Warning (jedug kepala babon & peringatan senar kritis)
+class_name HapticFishingManager
+## HapticManager remains the single autoload. Durations carry the pattern even
+## when Android only supports on/off vibration. No timer runs between events.
 
-const SETTINGS_PATH: String = "user://haptics_settings.cfg"
-
+const SETTINGS_PATH := "user://haptics_settings.cfg"
+const TIER_KG := {"small": 1.4, "medium": 3.4, "large": 5.3, "babon": 7.0, "rare_trophy": 9.0}
 signal haptics_toggled(enabled: bool)
+signal pulse_requested(duration_ms: int, amplitude: float)
 
-var haptics_enabled: bool = true
-var total_pulses: int = 0
-var last_pattern: String = ""
-var pattern_counts: Dictionary = {}
-
-var _drag_click_accum: float = 0.0
-var _headshake_cd: float = 0.0
-var _critical_cd: float = 0.0
+var haptics_enabled := true
+var intensity := 0.8
+var total_pulses := 0
+var last_pattern := ""
+var pattern_counts := {}
+var _sequence := 0
+var _free_at := 0
+var _warning_at := 0
+var _pull_at := 0
+var _previous_force := 0.0
+var _previous_shake := 0.0
+var _running := false
+var _mass := 0.0
+var _paused := false
 
 
 func _ready() -> void:
-	_load_settings()
+	var cfg := ConfigFile.new()
+	if cfg.load(SETTINGS_PATH) == OK:
+		haptics_enabled = bool(cfg.get_value("haptics", "enabled", true))
+		intensity = clampf(float(cfg.get_value("haptics", "intensity", 0.8)), 0.0, 1.0)
+
+
+func _notification(what: int) -> void:
+	if what in [NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT]:
+		_paused = true
+		reset_fight()
+	elif what in [NOTIFICATION_APPLICATION_RESUMED, NOTIFICATION_APPLICATION_FOCUS_IN]:
+		_paused = false
 
 
 func set_haptics_enabled(enabled: bool) -> void:
 	haptics_enabled = enabled
+	if not enabled:
+		reset_fight()
 	_save_settings()
-	haptics_toggled.emit(haptics_enabled)
+	haptics_toggled.emit(enabled)
 
 
-func play_nibble() -> void:
-	_record_pattern("nibble")
-	_pulse(14, 0.26)
-	get_tree().create_timer(0.09).timeout.connect(func():
-		_pulse(16, 0.32)
-	)
-
-
-func play_false_rub() -> void:
-	_record_pattern("false_rub")
-	_pulse(26, 0.20)
-
-
-func play_bite_alert() -> void:
-	_record_pattern("bite_alert")
-	_pulse(34, 0.66)
-	get_tree().create_timer(0.11).timeout.connect(func():
-		_pulse(24, 0.54)
-	)
-
-
-func play_strike(hooked: bool, is_mouth: bool = true) -> void:
-	if not hooked:
-		_record_pattern("strike_miss")
-		_pulse(18, 0.28)
-		return
-	if is_mouth:
-		_record_pattern("strike_mouth")
-		_pulse(68, 0.96)
-	else:
-		_record_pattern("strike_foul")
-		_pulse(42, 0.74)
-		get_tree().create_timer(0.08).timeout.connect(func():
-			_pulse(36, 0.62)
-		)
-
-
-func play_cast_release(power_ratio: float) -> void:
-	_record_pattern("cast_release")
-	var dur: int = int(lerpf(14.0, 30.0, clampf(power_ratio, 0.0, 1.0)))
-	_pulse(dur, clampf(0.28 + power_ratio * 0.45, 0.25, 0.78))
-
-
-func play_land_verdict(valid_catch: bool, is_babon: bool = false) -> void:
-	if valid_catch:
-		_record_pattern("land_babon" if is_babon else "land_valid")
-		_pulse(55, 0.88)
-		get_tree().create_timer(0.12).timeout.connect(func():
-			_pulse(75 if is_babon else 45, 1.0 if is_babon else 0.80)
-		)
-	else:
-		_record_pattern("land_foul")
-		_pulse(48, 0.42)
-
-
-func update_fight_haptics(
-	delta: float,
-	is_fighting: bool,
-	tension: float,
-	line_out_speed_mps: float,
-	headshake_pulse: float,
-	rod_load_ratio: float = 0.5
-) -> void:
-	if not is_fighting:
-		_drag_click_accum = 0.0
-		_headshake_cd = 0.0
-		_critical_cd = 0.0
-		return
-
-	_headshake_cd = maxf(0.0, _headshake_cd - delta)
-	_critical_cd = maxf(0.0, _critical_cd - delta)
-
-	# 1. Spinning Reel Drag Clicker ("Krek-krek-krek") proportional to line peeling speed!
-	if line_out_speed_mps > 0.12:
-		var speed_norm: float = clampf((line_out_speed_mps - 0.12) / 3.2, 0.0, 1.0)
-		var click_interval: float = lerpf(0.155, 0.046, speed_norm)
-		_drag_click_accum += delta
-		if _drag_click_accum >= click_interval:
-			_drag_click_accum = 0.0
-			_record_pattern("drag_clicker")
-			_pulse(11, lerpf(0.36, 0.82, speed_norm))
-	else:
-		_drag_click_accum = 0.0
-
-	# 2. Heavy Catfish Headshake Thump ("Jedug kepala babon")
-	if headshake_pulse > 0.64 and _headshake_cd <= 0.0:
-		_headshake_cd = 0.42
-		_record_pattern("headshake")
-		_pulse(40, clampf(0.55 + tension * 0.40, 0.55, 0.95))
-
-	# 3. Critical Line Tension or Rod Bottom-Out Warning Buzz!
-	if (tension > 0.86 or rod_load_ratio > 0.96) and _critical_cd <= 0.0:
-		_critical_cd = 0.15
-		_record_pattern("critical_warning")
-		_pulse(24, 0.94)
-
-
-func _record_pattern(pat: String) -> void:
-	last_pattern = pat
-	pattern_counts[pat] = int(pattern_counts.get(pat, 0)) + 1
-
-
-func _pulse(duration_ms: int, amplitude: float) -> void:
-	if not haptics_enabled:
-		return
-	total_pulses += 1
-	if DisplayServer.get_name() != "headless":
-		Input.vibrate_handheld(maxi(8, duration_ms), clampf(amplitude, 0.05, 1.0))
-
-
-func _load_settings() -> void:
-	var cfg := ConfigFile.new()
-	if cfg.load(SETTINGS_PATH) == OK:
-		haptics_enabled = bool(cfg.get_value("haptics", "enabled", true))
+func set_intensity(value: float) -> void:
+	intensity = clampf(value, 0.0, 1.0)
+	_save_settings()
 
 
 func _save_settings() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("haptics", "enabled", haptics_enabled)
+	cfg.set_value("haptics", "intensity", intensity)
 	cfg.save(SETTINGS_PATH)
+
+
+func reset_fight() -> void:
+	_sequence += 1
+	_warning_at = 0
+	_pull_at = 0
+	_previous_force = 0.0
+	_previous_shake = 0.0
+	_running = false
+	_mass = 0.0
+
+
+func _pattern(kind: String, duration: int, strength: float, second := 0, priority := false) -> void:
+	var now := Time.get_ticks_msec()
+	if _paused or not haptics_enabled or intensity <= 0.0 or (not priority and now < _free_at):
+		return
+	_sequence += 1
+	var ticket := _sequence
+	last_pattern = kind
+	pattern_counts[kind] = int(pattern_counts.get(kind, 0)) + 1
+	var delay := duration + 64
+	_free_at = now + (delay + second if second > 0 else duration) + 72
+	_pulse(duration, strength)
+	if second > 0:
+		await get_tree().create_timer(delay * 0.001, false).timeout
+		if ticket == _sequence and Time.get_ticks_msec() < _free_at:
+			_pulse(second, minf(1.0, strength * 1.16))
+
+
+func _pulse(duration: int, strength: float) -> void:
+	if _paused or not haptics_enabled or intensity <= 0.0:
+		return
+	var ms := maxi(8, roundi(duration * lerpf(0.35, 1.0, intensity)))
+	var amplitude := clampf(strength * intensity, 0.05, 1.0)
+	total_pulses += 1
+	pulse_requested.emit(ms, amplitude)
+	if OS.get_name() in ["Android", "iOS"]:
+		Input.vibrate_handheld(ms, amplitude)
+
+
+func play_nibble() -> void:
+	_pattern("nibble", 14, 0.26)
+
+
+func play_false_rub() -> void:
+	_pattern("false_rub", 19, 0.20)
+
+
+func fish_bite(strong := false) -> void:
+	_pattern("bite_alert", 48 if strong else 34, 0.88 if strong else 0.66, 24, true)
+
+
+func play_strike(hooked: bool, is_mouth := true) -> void:
+	if not hooked:
+		_pattern("strike_miss", 18, 0.28, 0, true)
+	elif is_mouth:
+		_pattern("strike_mouth", 68, 0.96, 0, true)
+	else:
+		_pattern("strike_foul", 42, 0.74, 36, true)
+
+
+func play_cast_release(power_ratio: float) -> void:
+	reset_fight()
+	_pattern("cast_release", roundi(14 + 16 * power_ratio), 0.28 + power_ratio * 0.45)
+
+
+func fish_caught(babon := false) -> void:
+	_pattern("land_babon" if babon else "land_valid", 55, 0.88, 75 if babon else 45, true)
+
+
+func play_land_verdict(valid_catch: bool, is_babon := false) -> void:
+	if valid_catch:
+		fish_caught(is_babon)
+	else:
+		_pattern("land_foul", 48, 0.42, 0, true)
+
+
+func fish_pull(weight: float, force: float) -> void:
+	_mass = clampf(weight / 7.0, 0.0, 1.0)
+	var load := clampf(force, 0.0, 1.0)
+	_pattern("drag_clicker", roundi(10 + 32 * _mass + 11 * load),
+			0.12 + 0.48 * _mass + 0.32 * load, 42 if weight >= 5.0 and load > 0.56 else 0)
+
+
+func fish_fight(fight_intensity: float) -> void:
+	var power := clampf(fight_intensity, 0.0, 1.0)
+	_pattern("headshake", roundi(16 + power * 25 + _mass * 10), 0.26 + power * 0.46 + _mass * 0.28,
+			roundi(18 + _mass * 38))
+
+
+func line_warning(tension: float) -> void:
+	var now := Time.get_ticks_msec()
+	if tension < 0.84 or now < _warning_at or now < _free_at:
+		return
+	var danger := clampf((tension - 0.84) / 0.16, 0.0, 1.0)
+	_warning_at = now + roundi(lerpf(520.0, 165.0, danger))
+	_pattern("critical_warning", 23, 0.80 + 0.20 * danger)
+
+
+func update_fight(tension: float, speed: float, shake: float, rod_load: float,
+		weight: float, phase: String, reel: float, drag: float) -> void:
+	# Only act on fresh samples, never replay a stalled network snapshot.
+	var now := Time.get_ticks_msec()
+	var run := phase in ["fish_run", "recovery_burst"] or speed > 0.4
+	var force := clampf(0.48 * tension + 0.20 * rod_load + 0.18 * speed + 0.12 * reel * drag, 0.0, 1.0)
+	_mass = clampf(weight / 7.0, 0.0, 1.0)
+	var surge := (run and not _running) or (shake >= 0.62 and _previous_shake < 0.62)
+	if tension >= 0.84 or rod_load > 0.96:
+		line_warning(maxf(tension, 0.86 if rod_load > 0.96 else 0.0))
+	elif now >= _free_at and now >= _pull_at:
+		if surge or force - _previous_force > 0.32:
+			fish_fight(maxf(force, shake) + (0.2 if run else 0.0))
+			_pull_at = now + 380
+		elif speed > 0.12 or (force >= 0.27 and force > _previous_force + 0.006):
+			fish_pull(weight, force)
+			_pull_at = now + roundi(240 + 220 * _mass)
+	_previous_force = force
+	_previous_shake = shake
+	_running = run

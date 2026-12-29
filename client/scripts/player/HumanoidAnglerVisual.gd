@@ -131,6 +131,11 @@ var _face_materials: Array[ShaderMaterial] = []
 
 var _rod_grip_attach: BoneAttachment3D
 var _rod_instance: Node3D
+var _grip_rest: Basis
+var motion_lift := 0.0
+var motion_steer := 0.0
+var _lift := 0.0
+var _steer := 0.0
 var _rod_skeleton: Skeleton3D
 var _rod_tip_marker: Marker3D
 
@@ -414,10 +419,7 @@ func apply_character_customization(gender: String, hairstyle: String, hair_color
 			for s in range(hm.mesh.get_surface_count()):
 				var bm := hm.mesh.surface_get_material(s)
 				if bm != null and bm.resource_name == "Mat_Hair":
-					var sh := ShaderMaterial.new()
-					sh.shader = AnglerSurfaceShader
-					sh.set_shader_parameter("surface_kind", 1)
-					sh.set_shader_parameter("pigment", h_col)
+					var sh := _get_cached_angler_shader("hair_" + h_col.to_html(false), 1, h_col)
 					hm.set_surface_override_material(s, sh)
 
 	# Hide cap cleanly if user chooses uncovered hairstyle (or Bob hairstyle where cap clips side layers!)
@@ -435,16 +437,10 @@ func apply_character_customization(gender: String, hairstyle: String, hair_color
 			if bm == null:
 				continue
 			if bm.resource_name.begins_with("Mat_Skin"):
-				var sk := ShaderMaterial.new()
-				sk.shader = AnglerSurfaceShader
-				sk.set_shader_parameter("surface_kind", 0)
-				sk.set_shader_parameter("pigment", s_col)
+				var sk := _get_cached_angler_shader("skin_" + s_col.to_html(false), 0, s_col)
 				bmesh.set_surface_override_material(s, sk)
 			elif bm.resource_name == "Mat_Hair":
-				var hr := ShaderMaterial.new()
-				hr.shader = AnglerSurfaceShader
-				hr.set_shader_parameter("surface_kind", 1)
-				hr.set_shader_parameter("pigment", h_col)
+				var hr := _get_cached_angler_shader("hair_" + h_col.to_html(false), 1, h_col)
 				bmesh.set_surface_override_material(s, hr)
 			elif bm.resource_name == "Mat_Face":
 				var fm := bmesh.get_surface_override_material(s) as ShaderMaterial
@@ -578,6 +574,7 @@ func _attach_equipment_to_hands() -> void:
 
 	_rod_instance = SpinningRodScene.instantiate() as Node3D
 	_rod_instance.rotation_degrees = Vector3(-90.0, 145.0, 0.0)
+	_grip_rest = _rod_instance.basis
 	_rod_instance.visible = false
 	PBRLib.apply_pbr_to_node(_rod_instance)
 	_rod_grip_attach.add_child(_rod_instance)
@@ -1127,6 +1124,15 @@ func _process(delta: float) -> void:
 			_eyelid_mesh.visible = (_blink_dur > 0.02)
 	elif _eyelid_mesh != null and _eyelid_mesh.visible:
 		_eyelid_mesh.visible = false
+
+	if not is_remote_actor and _rod_instance != null and _rod_instance.visible:
+		# Rotate around the hand in angler space, preserving the animated grip.
+		_lift = lerpf(_lift, motion_lift, 1.0 - exp(-delta * 14.0))
+		_steer = lerpf(_steer, motion_steer, 1.0 - exp(-delta * 14.0))
+		var hand := global_basis.inverse() * _rod_grip_attach.global_basis
+		var turn := Basis.from_euler(Vector3(-_lift * 0.39, -_steer * 0.30, 0.0))
+		_rod_instance.basis = hand.inverse() * turn * hand * _grip_rest
+		reel_grip.rod_transform = _rod_instance.transform
 
 	if _rod_skeleton != null and crank_bone >= 0 and (not is_remote_actor or (lod_tier == 0 and not _lod_low_preset)):
 		var is_reeling_anim := _current_anim in ["reeling", "retrieve_line"]

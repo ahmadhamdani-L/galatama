@@ -96,7 +96,7 @@ func setup(p_chat: Node, p_lb: Node, p_tourney: Node, _card_style: StyleBoxFlat,
 	InventoryController.action_feedback.connect(func(msg): _set_feedback(String(msg)))
 	EconomyController.balances_updated.connect(func(_g, _d, _t): _refresh_wallet_chips())
 	AuthenticationManager.account_linked.connect(func(_p):
-		_set_feedback("Akun Guest berhasil ditautkan ke Google!")
+		_set_feedback(LocalizationManager.t("soc_google_linked_ok") if LocalizationManager != null else "Akun Guest berhasil ditautkan ke Google!")
 		_rebuild_social_tab()
 	)
 	_refresh_wallet_chips()
@@ -2112,17 +2112,17 @@ func _rebuild_social_tab() -> void:
 	del_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	del_lbl.add_theme_font_size_override("font_size", 12)
 	del_lbl.modulate = Color(0.96, 0.80, 0.80)
-	del_lbl.text = "Privasi & Data Akun: Hapus akun dan seluruh data profil secara permanen." if (LocalizationManager == null or LocalizationManager.current_lang == "id") else "Account Privacy: Permanently delete your account and all stored game data."
+	del_lbl.text = LocalizationManager.t("soc_privacy_del_desc") if LocalizationManager != null else "Privasi & Data Akun: Hapus akun dan seluruh data profil secara permanen."
 	dv.add_child(del_lbl)
 	var del_btn := Button.new()
 	del_btn.custom_minimum_size = Vector2(168, 48)
-	del_btn.text = "Hapus Akun" if (LocalizationManager == null or LocalizationManager.current_lang == "id") else "Delete Account"
+	del_btn.text = LocalizationManager.t("soc_del_acct_btn") if LocalizationManager != null else "Hapus Akun"
 	del_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.45, 0.12, 0.14, 0.95), 12, Color(0.98, 0.42, 0.42, 0.80), 1))
 	del_btn.set_meta("armed", false)
 	del_btn.pressed.connect(func():
 		if not bool(del_btn.get_meta("armed", false)):
 			del_btn.set_meta("armed", true)
-			del_btn.text = "Konfirmasi Hapus?" if (LocalizationManager == null or LocalizationManager.current_lang == "id") else "Confirm Delete?"
+			del_btn.text = LocalizationManager.t("soc_del_acct_confirm") if LocalizationManager != null else "Konfirmasi Hapus?"
 			return
 		del_btn.disabled = true
 		AuthenticationManager.delete_my_account()
@@ -2225,7 +2225,6 @@ func _rebuild_quests_tab() -> void:
 		{"id": "q_craft_1", "title_id": "Racik 1 Umpan Oplosan Sendiri", "title_en": "Mix 1 Custom Oplosan Bait Recipe", "progress": 0, "target": 1, "reward_gold": 150, "claimed": false},
 		{"id": "q_heavy_4kg", "title_id": "Tangkap 1 Ikan Besar (>= 4.0 kg)", "title_en": "Land 1 Big Fish (>= 4.0 kg)", "progress": 0, "target": 1, "reward_tickets": 1, "claimed": false},
 	])
-	var use_en: bool = (LocalizationManager != null and LocalizationManager.current_lang != "id")
 	for q_item in quests:
 		if typeof(q_item) != TYPE_DICTIONARY:
 			continue
@@ -2250,12 +2249,14 @@ func _rebuild_quests_tab() -> void:
 		qrow.add_child(qv)
 		var qtitle := Label.new()
 		qtitle.add_theme_font_size_override("font_size", 13)
-		var q_localized: String = String(q.get("title_en" if use_en else "title_id", qid))
+		var q_localized: String = String(q.get("title_id", qid))
 		if LocalizationManager != null:
-			var lkey := "quest_" + qid
+			var lkey := "quest_" + qid.trim_prefix("q_")
 			var tr := LocalizationManager.t(lkey)
 			if tr != lkey:
 				q_localized = tr
+			elif LocalizationManager.current_lang != "id":
+				q_localized = String(q.get("title_en", q_localized))
 		qtitle.text = "%s  (%d/%d)  •  %s" % [q_localized, prog, targ, rew_str]
 		qv.add_child(qtitle)
 		var pbar := ProgressBar.new()
@@ -2435,7 +2436,6 @@ func _rebuild_guide_tab() -> void:
 	for ch in _guide_box.get_children():
 		ch.queue_free()
 
-	var use_en: bool = (LocalizationManager != null and LocalizationManager.current_lang != "id")
 	var hdr := Label.new()
 	hdr.add_theme_font_size_override("font_size", 15)
 	hdr.modulate = Color(1.0, 0.88, 0.42)
@@ -2505,7 +2505,7 @@ func _build_character_custom_panel() -> void:
 	var hdr := Label.new()
 	hdr.add_theme_font_size_override("font_size", 16)
 	hdr.modulate = Color(1.0, 0.88, 0.42)
-	hdr.text = "👤 STUDIO KARAKTER PEMANCING — PRIA / WANITA, RAMBUT & WAJAH"
+	hdr.text = LocalizationManager.t("char_studio_hdr") if LocalizationManager != null else "👤 STUDIO KARAKTER PEMANCING — PRIA / WANITA, RAMBUT & WAJAH"
 	v.add_child(hdr)
 
 	var apply_fn := func(next_cfg: Dictionary):
@@ -2555,10 +2555,10 @@ func _build_character_custom_panel() -> void:
 	var h_row := HBoxContainer.new()
 	h_row.add_theme_constant_override("separation", 8)
 	v.add_child(h_row)
-	for hp in [["short", "Cepak Rapi"], ["side_part", "Belah Samping"], ["ponytail", "Kuncir Kuda"], ["bob", "Bob Sebahu"]]:
+	for hp in [["short", "char_hair_short", "Cepak Rapi"], ["side_part", "char_hair_side_part", "Belah Samping"], ["ponytail", "char_hair_ponytail", "Kuncir Kuda"], ["bob", "char_hair_bob", "Bob Sebahu"]]:
 		var hid: String = hp[0]
 		var hb := Button.new()
-		hb.text = hp[1]
+		hb.text = LocalizationManager.t(hp[1]) if LocalizationManager != null else hp[2]
 		hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		hb.custom_minimum_size = Vector2(0, 36)
 		if String(custom["hairstyle"]) == hid:
@@ -2582,10 +2582,10 @@ func _build_character_custom_panel() -> void:
 	var hc_row := HBoxContainer.new()
 	hc_row.add_theme_constant_override("separation", 8)
 	v.add_child(hc_row)
-	for hcp in [["jet_black", "Hitam"], ["dark_brown", "Coklat"], ["chestnut", "Chestnut"], ["burgundy", "Burgundy"], ["ash_silver", "Perak"]]:
+	for hcp in [["jet_black", "char_col_black", "Hitam"], ["dark_brown", "char_col_brown", "Coklat"], ["chestnut", "char_col_chestnut", "Chestnut"], ["burgundy", "char_col_burgundy", "Burgundy"], ["ash_silver", "char_col_silver", "Perak"]]:
 		var cid: String = hcp[0]
 		var cb := Button.new()
-		cb.text = hcp[1]
+		cb.text = LocalizationManager.t(hcp[1]) if LocalizationManager != null else hcp[2]
 		cb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		cb.custom_minimum_size = Vector2(0, 34)
 		if String(custom["hair_color"]) == cid:
@@ -2607,10 +2607,10 @@ func _build_character_custom_panel() -> void:
 	var sk_row := HBoxContainer.new()
 	sk_row.add_theme_constant_override("separation", 8)
 	v.add_child(sk_row)
-	for skp in [["sawo_matang", "Sawo Matang"], ["cerah", "Cerah"], ["kuning_langsat", "Kuning Langsat"], ["eksotis", "Eksotis"]]:
+	for skp in [["sawo_matang", "char_skin_tan", "Sawo Matang"], ["cerah", "char_skin_fair", "Cerah"], ["kuning_langsat", "char_skin_olive", "Kuning Langsat"], ["eksotis", "char_skin_deep", "Eksotis"]]:
 		var sid: String = skp[0]
 		var sb := Button.new()
-		sb.text = skp[1]
+		sb.text = LocalizationManager.t(skp[1]) if LocalizationManager != null else skp[2]
 		sb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		sb.custom_minimum_size = Vector2(0, 34)
 		if String(custom["skin_tone"]) == sid:

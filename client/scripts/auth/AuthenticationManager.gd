@@ -7,6 +7,7 @@ signal auth_failed(error_message: String)
 signal account_linked(profile: Dictionary)
 signal profile_updated(profile: Dictionary)
 signal account_deleted()
+signal guest_prepared(id: String)
 
 var access_token: String = ""
 var refresh_token: String = ""
@@ -46,16 +47,58 @@ func _cfg_pass() -> String:
 
 func _load_auth_cfg() -> ConfigFile:
 	var cfg := ConfigFile.new()
-	if cfg.load_encrypted_pass(_save_path(), _cfg_pass()) == OK:
+	if not has_account_file():
 		return cfg
-	# Transparently read legacy unencrypted config so existing players never lose access; next save encrypts it.
-	if cfg.load(_save_path()) == OK:
-		return cfg
+	# Select the legacy text reader before attempting to decrypt.
+	var file := FileAccess.open(_save_path(), FileAccess.READ)
+	if file != null and file.get_32() == 0x43454447:
+		cfg.load_encrypted_pass(_save_path(), _cfg_pass())
+	else:
+		cfg.load(_save_path())
 	return cfg
 
 
-func _save_auth_cfg(cfg: ConfigFile) -> void:
-	cfg.save_encrypted_pass(_save_path(), _cfg_pass())
+func _save_auth_cfg(cfg: ConfigFile) -> bool:
+	return cfg.save_encrypted_pass(_save_path(), _cfg_pass()) == OK
+
+
+func has_account_file() -> bool:
+	return FileAccess.file_exists(_save_path())
+
+
+func saved_player_id() -> String:
+	return String(_load_auth_cfg().get_value("auth", "player_id", ""))
+
+
+func prepare_guest(preferred_name: String) -> void:
+	# Prepare credentials in the background without opening a multiplayer socket
+	# or replacing a returning player's saved login.
+	if has_account_file() or _http.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
+		return
+	_pending_action = "guest_setup"
+	_http.timeout = 4.0
+	var err := _http.request(NetworkManager.http_base_url + "/api/v1/auth/guest",
+			PackedStringArray(["Content-Type: application/json"]), HTTPClient.METHOD_POST,
+			JSON.stringify({"display_name": preferred_name}))
+	if err != OK:
+		_finish_guest_setup({})
+
+
+func _finish_guest_setup(data: Dictionary) -> void:
+	_pending_action = ""
+	_http.timeout = 10.0
+	var id := String(data.get("user", {}).get("id", ""))
+	var dev := String(data.get("guest_device_id", ""))
+	var secret := String(data.get("guest_secret", ""))
+	if id.is_empty() or dev.is_empty() or secret.is_empty() or has_saved_guest_credentials():
+		guest_prepared.emit(saved_player_id())
+		return
+	var cfg := _load_auth_cfg()
+	cfg.set_value("auth", "guest_device_id", dev)
+	cfg.set_value("auth", "guest_secret", secret)
+	cfg.set_value("auth", "player_id", id)
+	cfg.set_value("auth", "display_name", String(data.get("profile", {}).get("display_name", "")))
+	guest_prepared.emit(id if _save_auth_cfg(cfg) else "")
 
 
 func has_saved_guest_credentials() -> bool:
@@ -69,6 +112,8 @@ func get_saved_display_name() -> String:
 
 
 func login_as_guest(preferred_name: String = "") -> void:
+	if _pending_action == "guest_setup":
+		await guest_prepared
 	if _http.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
 		return
 
@@ -91,10 +136,12 @@ func login_as_guest(preferred_name: String = "") -> void:
 		JSON.stringify(body)
 	)
 	if err != OK:
-		auth_failed.emit("Gagal menghubungi server auth (%d)" % err)
+		auth_failed.emit(LocalizationManager.t("auth_err_connect_fmt", [err]) if LocalizationManager != null else ("Gagal menghubungi server auth (%d)" % err))
 
 
 func login_with_google(google_id_token: String, preferred_name: String = "") -> void:
+	if _pending_action == "guest_setup":
+		await guest_prepared
 	if _http.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
 		return
 	_pending_action = "google_login"
@@ -213,6 +260,9 @@ func _on_http_completed(_result: int, response_code: int, _headers: PackedString
 	var text := body.get_string_from_utf8()
 	var parsed: Variant = JSON.parse_string(text) if not text.strip_edges().is_empty() else null
 	var data: Dictionary = parsed if typeof(parsed) == TYPE_DICTIONARY else {}
+	if _pending_action == "guest_setup":
+		_finish_guest_setup(data if response_code >= 200 and response_code < 300 else {})
+		return
 
 	if response_code < 200 or response_code >= 300:
 		var err_obj: Dictionary = data.get("error", {}) if typeof(data.get("error", {})) == TYPE_DICTIONARY else {}
@@ -262,6 +312,7 @@ func _on_http_completed(_result: int, response_code: int, _headers: PackedString
 	if not g_secret.is_empty():
 		cfg.set_value("auth", "guest_secret", g_secret)
 	cfg.set_value("auth", "refresh_token", refresh_token)
+	cfg.set_value("auth", "player_id", player_id)
 	cfg.set_value("auth", "display_name", display_name)
 	_save_auth_cfg(cfg)
 

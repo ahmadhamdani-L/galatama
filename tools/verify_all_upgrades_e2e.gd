@@ -142,11 +142,16 @@ func _run_all_checks() -> void:
 	hm.set_haptics_enabled(true)
 	var p0: int = hm.total_pulses
 	hm.play_nibble()
+	await _pause(0.13)
 	hm.play_false_rub()
-	hm.play_bite_alert()
+	hm.fish_bite()
 	hm.play_strike(true, true)
-	for _i in range(6):
-		hm.update_fight_haptics(0.06, true, 0.90, 1.85, 0.80, 0.88)
+	await _pause(0.18)
+	hm.fish_pull(2.0, 0.45)
+	await _pause(0.16)
+	hm.fish_fight(0.85)
+	await _pause(0.30)
+	hm.line_warning(0.95)
 	hm.play_land_verdict(true, true)
 	await _pause(0.18)
 	for required_pat in ["nibble", "false_rub", "bite_alert", "strike_mouth", "drag_clicker", "headshake", "critical_warning", "land_babon"]:

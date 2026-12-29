@@ -26,6 +26,8 @@ const ALL_SPECIES_KEYS := ["lele", "carp", "patin", "bawal", "gurame", "nila", "
 
 const POOL_SIZE: int = 10
 
+var _fight_model := ""
+var _fight_size := ""
 var _ambient_fish: Array[Node3D] = []
 var _fish_zones: Array[float] = []
 var _fish_phases: Array[float] = []
@@ -80,6 +82,12 @@ func _ready() -> void:
 	_build_approaching_fish_actor()
 	_build_catch_inspection_actor()
 	_build_splash_pool()
+	# Hidden preloaded variants should not advance skeletons.
+	for player in find_children("*", "AnimationPlayer", true, false):
+		var model := player.get_parent() as Node3D
+		if model != null:
+			player.active = model.is_visible_in_tree()
+			model.visibility_changed.connect(func(): player.active = model.is_visible_in_tree())
 
 
 func _build_approaching_fish_actor() -> void:
@@ -330,14 +338,15 @@ func update_active_fight_fish(world_pos: Vector3, angler_pos: Vector3, size_tier
 	_fight_fish_root.visible = distance_m < 24.5
 
 	var skey := resolve_species_key(fish_family)
-	for k in _fight_fish_models.keys():
-		var m: Node3D = _fight_fish_models[k]
-		if m != null:
-			m.visible = (String(k) == skey)
 	var active_fish: Node3D = _fight_fish_models.get(skey, _fight_fish_lele)
 	var active_anim: AnimationPlayer = _fight_fish_anims.get(skey, _fight_fish_anim)
-	apply_fish_morphology(active_fish, size_tier)
-	set_fish_thrash_shader(active_fish, 0.92)
+	if skey != _fight_model or size_tier != _fight_size:
+		_fight_model = skey
+		_fight_size = size_tier
+		for k in _fight_fish_models:
+			_fight_fish_models[k].visible = k == skey
+		apply_fish_morphology(active_fish, size_tier)
+		set_fish_thrash_shader(active_fish, 0.92)
 	if _fight_ribbon_tag != null:
 		_fight_ribbon_tag.visible = has_ribbon
 		var rib_y := 0.19 if skey == "bawal" else (0.14 if skey == "carp" else (0.11 if skey == "patin" else 0.08))
@@ -861,6 +870,8 @@ func _process(delta: float) -> void:
 			_fight_splash_cd = 0.72
 			trigger_water_splash(_fight_fish_root.global_position, 0.72)
 
+	if GraphicsSettingsManager.current_preset == GraphicsSettingsManager.Preset.LOW:
+		return
 	for i in range(_ambient_fish.size()):
 		_fish_phases[i] += delta * 0.42
 		var ph: float = _fish_phases[i]

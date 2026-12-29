@@ -7,6 +7,7 @@ const Widgets := preload("res://scripts/ui/PremiumWidgets.gd")
 
 signal open_racik_umpan_requested()
 signal open_gear_rules_requested()
+signal weigh_closed()
 
 var fishing_ctrl: Node = null
 var fight_ctrl: Node = null
@@ -114,6 +115,11 @@ var _charge_dir: float = 1.0
 var _holding_reel: bool = false
 var _pumping_rod: bool = false
 var _phase_mode: String = "idle"
+var _last_net_ready := false
+var _last_hint_color := Color.TRANSPARENT
+var _load_label: Label
+var stick := Vector2.ZERO
+var tutorial_active := false
 var _auto_cast_cooldown: float = 0.60
 
 
@@ -168,12 +174,57 @@ func setup(p_fishing: Node, p_fight: Node) -> void:
 
 
 func apply_joystick_aim(joy_x: float, delta: float) -> void:
-	if _phase_mode != "idle" or RoomManager.local_station_id <= 0:
+	if _phase_mode != "idle" or RoomManager.local_station_id <= 0 or RoomManager._local_player == null:
 		return
 	if absf(joy_x) > 0.06:
-		var cam_sign: float = -1.0 if RoomManager.local_station_id <= 25 else 1.0
+		var cam_sign: float = RoomManager._local_player.aim_sign()
 		_aim_Angle_rad = clampf(_aim_Angle_rad + joy_x * cam_sign * delta * 0.68, -0.52, 0.52)
 		_update_live_cast_preview(true)
+
+
+func _place(ctrl: Control, x: float, y: float, w: float, h: float) -> void:
+	ctrl.offset_left = x
+	ctrl.offset_top = y
+	ctrl.offset_right = x + w
+	ctrl.offset_bottom = y + h
+
+
+func adapt_layout(scale_factor: float) -> void:
+	if _btn_cast == null:
+		return
+	var font := roundi(16 * scale_factor)
+	for lbl in [_fight_telemetry_lbl, _drag_pct_lbl, _duel_fish_lbl, _duel_you_lbl, _duel_stam_lbl,
+			_fight_hint_lbl, _wait_bottom_lbl, _coach_lbl, _weigh_notes_lbl, _weigh_verdict_lbl, _weigh_hook_lbl,
+			_steer_left_btn, _steer_right_btn, _pump_rod_btn, _tactics_toggle_btn, _rig_btn, _depth_btn, _chum_btn,
+			_stance_button, _rod_dur_pill, _event_alert_body, _rule_warning_msg, _photo_btn, _release_btn]:
+		lbl.add_theme_font_size_override("font_size", font)
+	for lbl in [_wait_top_lbl, _strike_prompt_lbl, _weigh_species_lbl, _event_alert_title]:
+		lbl.add_theme_font_size_override("font_size", font + 3)
+	_weight_value.add_theme_font_size_override("font_size", font + 26)
+	_place(_fight_telemetry_pill, -302, -98, 604, 86)
+	_place(_fight_hint_pill, -302, -156, 604, 52)
+	_place(_duel_tug_panel, -302, -220, 604, 58)
+	_place(_wait_bottom_pill, -282, -78, 564, 60)
+	_wait_top_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_wait_bottom_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_place(_wait_top_pill, -260, 120, 520, 54)
+	_place(_strike_timing_panel, -266, -164, 532, 78)
+	_place(_coach_pill, -290, 102, 580, 60)
+	_place(_tactics_toggle_btn, -340, -228, 290, 48)
+	_place(_tactics_drawer, -640, -370, 590, 134)
+	_place(_pump_rod_btn, -286, -256, 204, 56)
+	_place(_steer_left_btn, -286, -320, 98, 54)
+	_place(_steer_right_btn, -178, -320, 98, 54)
+	var primary := 136.0 * scale_factor
+	_place(_btn_cast, -primary - 38, -172, primary, primary)
+	_place(_btn_serok, -304, -189, 86, 84)
+	_place(_btn_reel, -304, -98, 86, 84)
+	_place(_btn_umpan, -408, -119, 94, 94)
+	_arc_gauge.position = Vector2(34, size.y - 473)
+	for lbl in [_wait_top_lbl, _wait_bottom_lbl, _fight_hint_lbl, _coach_lbl]:
+		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 
 
 func _build_hud_elements() -> void:
@@ -410,8 +461,8 @@ func _build_hud_elements() -> void:
 	_fight_hint_pill.add_child(_fight_hint_lbl)
 
 	_pump_rod_btn = Button.new()
-	_pump_rod_btn.text = "▲ ANGKAT JORAN"
-	_pump_rod_btn.tooltip_text = "Tahan untuk memompa joran ke atas (68°) & mengangkat lele yang ngebor lumpur! [W / ↑]"
+	_pump_rod_btn.text = LocalizationManager.t("hud_pump_rod") if LocalizationManager != null else "▲ ANGKAT JORAN"
+	_pump_rod_btn.tooltip_text = LocalizationManager.t("hud_tip_pump") if LocalizationManager != null else "Tahan untuk memompa joran ke atas (68°) [W / ↑]"
 	_pump_rod_btn.custom_minimum_size = Vector2(154, 46)
 	_pump_rod_btn.add_theme_font_size_override("font_size", 13)
 	_pump_rod_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.10, 0.24, 0.28, 0.92), 18, Color(0.38, 0.92, 1.0, 0.78), 2))
@@ -434,8 +485,8 @@ func _build_hud_elements() -> void:
 
 	# Counter-Steer Left / Right Buttons (ergonomic mobile thumb reach!)
 	_steer_left_btn = Button.new()
-	_steer_left_btn.text = "◀ KIRI"
-	_steer_left_btn.tooltip_text = "Tahan untuk mengarahkan joran ke KIRI (Counter-Steer saat ikan lari ke kanan) [A / ←]"
+	_steer_left_btn.text = LocalizationManager.t("hud_steer_left") if LocalizationManager != null else "◀ KIRI"
+	_steer_left_btn.tooltip_text = LocalizationManager.t("hud_tip_steer_l") if LocalizationManager != null else "Tahan untuk mengarahkan joran ke KIRI [A / ←]"
 	_steer_left_btn.custom_minimum_size = Vector2(76, 42)
 	_steer_left_btn.add_theme_font_size_override("font_size", 12)
 	_steer_left_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.08, 0.16, 0.22, 0.90), 14, Color(0.45, 0.85, 0.98, 0.55), 1))
@@ -450,8 +501,8 @@ func _build_hud_elements() -> void:
 	add_child(_steer_left_btn)
 
 	_steer_right_btn = Button.new()
-	_steer_right_btn.text = "KANAN ▶"
-	_steer_right_btn.tooltip_text = "Tahan untuk mengarahkan joran ke KANAN (Counter-Steer saat ikan lari ke kiri) [D / →]"
+	_steer_right_btn.text = LocalizationManager.t("hud_steer_right") if LocalizationManager != null else "KANAN ▶"
+	_steer_right_btn.tooltip_text = LocalizationManager.t("hud_tip_steer_r") if LocalizationManager != null else "Tahan untuk mengarahkan joran ke KANAN [D / →]"
 	_steer_right_btn.custom_minimum_size = Vector2(76, 42)
 	_steer_right_btn.add_theme_font_size_override("font_size", 12)
 	_steer_right_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.08, 0.16, 0.22, 0.90), 14, Color(0.45, 0.85, 0.98, 0.55), 1))
@@ -475,10 +526,16 @@ func _build_hud_elements() -> void:
 	_fight_telemetry_pill.visible = false
 	add_child(_fight_telemetry_pill)
 
+	var ft_box := VBoxContainer.new()
+	_fight_telemetry_pill.add_child(ft_box)
+	_load_label = Label.new()
+	_load_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_load_label.add_theme_font_size_override("font_size", 17)
+	ft_box.add_child(_load_label)
 	var ft_row := HBoxContainer.new()
 	ft_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	ft_row.add_theme_constant_override("separation", 10)
-	_fight_telemetry_pill.add_child(ft_row)
+	ft_box.add_child(ft_row)
 
 	_spool_dir_widget = Widgets.SpoolAndFishDirWidget.new()
 	ft_row.add_child(_spool_dir_widget)
@@ -505,13 +562,13 @@ func _build_hud_elements() -> void:
 	_drag_slider.max_value = 0.95
 	_drag_slider.step = 0.01
 	_drag_slider.value = 0.50
-	_drag_slider.custom_minimum_size = Vector2(118, 24)
+	_drag_slider.custom_minimum_size = Vector2(150, 44)
 	_drag_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_drag_slider.tooltip_text = "Geser jempol untuk menyetel Drag Reel [Q / Z]"
+	_drag_slider.tooltip_text = LocalizationManager.t("hud_tip_drag") if LocalizationManager != null else "Geser untuk menyetel Drag Reel [Q / Z]"
 	_drag_slider.value_changed.connect(func(v: float):
 		if _updating_drag_slider:
 			return
-		_drag_pct_lbl.text = "Drag %d%%" % int(round(v * 100.0))
+		_drag_pct_lbl.text = LocalizationManager.t("hud_drag_pct_fmt", [int(round(v * 100.0))]) if LocalizationManager != null else ("Drag %d%%" % int(round(v * 100.0)))
 		if fight_ctrl != null:
 			fight_ctrl.set_drag(v)
 	)
@@ -557,6 +614,7 @@ func _build_hud_elements() -> void:
 	_btn_cast.offset_bottom = -56
 	_btn_cast.hold_started.connect(_on_primary_gold_down)
 	_btn_cast.hold_released.connect(_on_primary_gold_up)
+	_btn_cast.hold_canceled.connect(cancel_controls)
 	add_child(_btn_cast)
 
 	# 5b. High-Visibility TOP-CENTER Rule Violation Warning Banner (Never hidden at the bottom!)
@@ -589,7 +647,7 @@ func _build_hud_elements() -> void:
 	_rule_warning_hdr = Label.new()
 	_rule_warning_hdr.add_theme_font_size_override("font_size", 12)
 	_rule_warning_hdr.modulate = Color(1.0, 0.80, 0.32)
-	_rule_warning_hdr.text = "⚠️ PERINGATAN PELANGGARAN ATURAN KOLAM"
+	_rule_warning_hdr.text = LocalizationManager.t("hud_rule_warn_hdr") if LocalizationManager != null else "⚠️ PERINGATAN PELANGGARAN ATURAN KOLAM"
 	rw_col.add_child(_rule_warning_hdr)
 	_rule_warning_msg = Label.new()
 	_rule_warning_msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -835,6 +893,9 @@ func _show_event_alert(title: String, body: String, accent: Color, duration_sec:
 	else:
 		_event_alert_btn.visible = false
 	_event_alert_card.visible = true
+	_coach_pill.hide()
+	_wait_top_pill.hide()
+	_place(_event_alert_card, -265, 190 if tutorial_active else 122, 530, 94)
 	_event_alert_card.modulate.a = 0.0
 	var tw := create_tween()
 	tw.tween_property(_event_alert_card, "modulate:a", 1.0, 0.16)
@@ -994,10 +1055,17 @@ func _apply_hud_localization() -> void:
 		_preset_zone_btns[2].text = LocalizationManager.t("hud_far")
 	if _pump_rod_btn != null:
 		_pump_rod_btn.text = LocalizationManager.t("hud_pump_rod")
+		_pump_rod_btn.tooltip_text = LocalizationManager.t("hud_tip_pump")
 	if _steer_left_btn != null:
 		_steer_left_btn.text = LocalizationManager.t("hud_steer_left")
+		_steer_left_btn.tooltip_text = LocalizationManager.t("hud_tip_steer_l")
 	if _steer_right_btn != null:
 		_steer_right_btn.text = LocalizationManager.t("hud_steer_right")
+		_steer_right_btn.tooltip_text = LocalizationManager.t("hud_tip_steer_r")
+	if _drag_slider != null:
+		_drag_slider.tooltip_text = LocalizationManager.t("hud_tip_drag")
+	if _rule_warning_hdr != null:
+		_rule_warning_hdr.text = LocalizationManager.t("hud_rule_warn_hdr")
 	if _wait_top_lbl != null and _phase_mode == "waiting":
 		_wait_top_lbl.text = LocalizationManager.t("hud_waiting_top")
 	if _wait_bottom_lbl != null and _phase_mode == "waiting":
@@ -1089,10 +1157,14 @@ func _input(event: InputEvent) -> void:
 
 
 func _dismiss_weigh_card() -> void:
+	var was_visible := _weigh_card != null and _weigh_card.visible
 	_weigh_card.visible = false
+	_apply_phase_ui()
 	_weigh_timer = 0.0
 	if RoomManager._arena_node != null and RoomManager._arena_node.get("fish_visuals") != null:
 		RoomManager._arena_node.fish_visuals.hide_landed_fish_inspection()
+	if was_visible:
+		weigh_closed.emit()
 
 
 func _refresh_visibility() -> void:
@@ -1144,6 +1216,18 @@ func _on_primary_gold_up() -> void:
 	if _charging_cast:
 		_release_cast_charge()
 	_holding_reel = false
+
+
+func cancel_controls() -> void:
+	stick = Vector2.ZERO
+	_pumping_rod = false
+	_steering_dir = 0.0
+	_holding_reel = false
+	if _charging_cast:
+		_charging_cast = false
+		_arc_gauge.visible = force_show_power_arc
+		if RoomManager._local_player != null:
+			RoomManager._local_player.cancel_cast_windup()
 
 
 func _fire_preset_cast(power_val: float) -> void:
@@ -1200,7 +1284,7 @@ func _update_live_cast_preview(show_3d_ring: bool) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not visible or (get_viewport().gui_get_focus_owner() is LineEdit):
+	if not visible or RoomManager._local_player == null or RoomManager._local_player.controls_blocked or (get_viewport().gui_get_focus_owner() is LineEdit):
 		return
 	if event is InputEventKey:
 		if event.keycode == KEY_SPACE:
@@ -1232,6 +1316,7 @@ func _process(delta: float) -> void:
 		_event_alert_timer -= delta
 		if _event_alert_timer <= 0.0 and _event_alert_card != null:
 			_event_alert_card.visible = false
+			_apply_phase_ui()
 
 	if _rule_warning_timer > 0.0:
 		_rule_warning_timer -= delta
@@ -1257,13 +1342,32 @@ func _process(delta: float) -> void:
 		return
 
 	_update_projected_distance_capsule()
+	var player := RoomManager._local_player
+	if player == null:
+		return
+	var motion := MotionFishingController
+	var use_motion: bool = motion.enabled and not auto_fish_demo and not player.controls_blocked and _phase_mode in ["waiting", "biting", "fighting"]
+	if use_motion:
+		motion.sample(Input.get_accelerometer(), Input.get_gyroscope(), delta, _phase_mode == "biting")
+	var lift := motion.lift if use_motion and motion.calibrated else 0.0
+	player._humanoid.motion_lift = lift
+	player._humanoid.motion_steer = 0.0
+	player.reeling = false
+	if player.controls_blocked:
+		if _phase_mode == "fighting":
+			fight_ctrl.set_local_fight_controls(0.0, 40.0)
+		return
 
 	if fishing_ctrl != null:
-		_btn_umpan.badge_ratio = 1.0 if fishing_ctrl.hook_baited else (fishing_ctrl.current_bait_condition if _phase_mode == "waiting" else -1.0)
-		_btn_umpan.queue_redraw()
+		var badge := 1.0 if fishing_ctrl.hook_baited else (snappedf(fishing_ctrl.current_bait_condition, 0.01) if _phase_mode == "waiting" else -1.0)
+		if _btn_umpan.badge_ratio != badge:
+			_btn_umpan.badge_ratio = badge
+			if _phase_mode == "waiting":
+				_btn_umpan.caption = "%d%%" % roundi(badge * 100)
+			_btn_umpan.queue_redraw()
 
 	if _phase_mode == "idle" and not (get_viewport().gui_get_focus_owner() is LineEdit):
-		var aim_axis := Input.get_axis("move_left", "move_right")
+		var aim_axis := stick.x if absf(stick.x) > 0.06 else Input.get_axis("move_left", "move_right")
 		if absf(aim_axis) > 0.05:
 			apply_joystick_aim(aim_axis, delta)
 
@@ -1283,10 +1387,15 @@ func _process(delta: float) -> void:
 		var focus_line := get_viewport().gui_get_focus_owner() is LineEdit
 		var key_pump: bool = not focus_line and Input.is_action_pressed("move_forward")
 		var key_steer: float = 0.0 if focus_line else Input.get_axis("move_left", "move_right")
-		var steer_val: float = _steering_dir if absf(_steering_dir) > 0.1 else key_steer
-		var pump_active: bool = _pumping_rod or key_pump
+		var screen_steer := _steering_dir if absf(_steering_dir) > 0.1 else (stick.x if absf(stick.x) > 0.08 else key_steer)
+		var steer_val: float = screen_steer * player.steer_sign()
+		var pump_active: bool = _pumping_rod or key_pump or stick.y < -0.62
 		var reel_val: float = 0.86 if _holding_reel else 0.0
 		var angle_val: float = 68.0 if pump_active else (53.0 if _holding_reel else 40.0)
+		if not pump_active and use_motion and motion.calibrated:
+			angle_val = clampf(angle_val + lift * (20.0 if _holding_reel else 29.0), 22.0, 75.0)
+			if lift < -0.22 and fight_ctrl.current_tension < 0.76 and fight_ctrl.current_phase != "fish_run" and not fight_ctrl.can_land:
+				reel_val = maxf(reel_val, 0.62)
 		if auto_fish_demo:
 			if fight_ctrl.current_phase == "fish_run" or fight_ctrl.current_tension > 0.78:
 				reel_val = 0.0 # Smart Tarik-Ulur: Ulur senar when fish surges!
@@ -1301,9 +1410,11 @@ func _process(delta: float) -> void:
 				steer_val = -signf(fight_ctrl.current_fish_pull_dir) * 0.85
 			if fight_ctrl.can_land and fishing_ctrl != null:
 				fishing_ctrl.request_landing()
+		player._humanoid.motion_steer = steer_val
+		player.reeling = reel_val > 0.35
 		fight_ctrl.set_local_fight_controls(reel_val, angle_val, steer_val)
 		if _steer_left_btn != null and _steer_right_btn != null:
-			var pull_a: float = fight_ctrl.current_fish_pull_dir
+			var pull_a: float = fight_ctrl.current_fish_pull_dir * player.steer_sign()
 			_steer_left_btn.modulate = Color(0.45, 1.0, 0.72) if pull_a > 0.30 else Color.WHITE
 			_steer_right_btn.modulate = Color(0.45, 1.0, 0.72) if pull_a < -0.30 else Color.WHITE
 		if _spool_dir_widget != null:
@@ -1313,7 +1424,6 @@ func _process(delta: float) -> void:
 	else:
 		_pumping_rod = false
 		_steering_dir = 0.0
-		AudioManager.stop_fight_loops()
 
 	# Do not auto-cast a new round while the Official Panitia Weigh-In Card & 3D Hanging Scale are on screen!
 	if auto_fish_demo and fishing_ctrl != null and not _weigh_card.visible:
@@ -1357,8 +1467,11 @@ func _update_projected_distance_capsule() -> void:
 	if cam == null or cam.is_position_behind(rig.badge_world_anchor):
 		_distance_capsule.visible = false
 		return
-	var water_2d := cam.unproject_position(rig.badge_world_anchor)
-	var vp_sz := get_viewport_rect().size
+	var water_2d := cam.unproject_position(rig.badge_world_anchor) - global_position
+	var vp_sz := size
+	if not Rect2(Vector2.ZERO, vp_sz).has_point(water_2d):
+		_distance_capsule.visible = false
+		return
 	var pill_offset := Vector2(36.0, -44.0) if water_2d.x < vp_sz.x * 0.76 else Vector2(-42.0, -44.0)
 	var pill_center := (water_2d + pill_offset).clamp(Vector2(64.0, 96.0), vp_sz - Vector2(64.0, 120.0))
 	_distance_capsule.label_text = String(rig.badge_text)
@@ -1422,11 +1535,13 @@ func _refresh_rig_stoper_buttons() -> void:
 
 
 func _apply_phase_ui() -> void:
-	var is_idle := (_phase_mode == "idle")
+	var weighing := _weigh_card.visible
+	var is_idle := _phase_mode == "idle" and not weighing
 	var is_wait := (_phase_mode == "waiting")
 	var is_bite := (_phase_mode == "biting")
 	var is_fight := (_phase_mode == "fighting")
 	var net_ready: bool = is_fight and fight_ctrl != null and fight_ctrl.can_land
+	_last_net_ready = net_ready
 
 	if _tactics_toggle_btn != null:
 		_tactics_toggle_btn.visible = is_idle
@@ -1449,10 +1564,14 @@ func _apply_phase_ui() -> void:
 		_duel_tug_panel.visible = is_fight
 	if _strike_timing_panel != null:
 		_strike_timing_panel.visible = is_bite
-	_btn_umpan.visible = not is_fight
-	_btn_serok.visible = true
-	_btn_reel.visible = true
-	_btn_umpan.modulate.a = 1.0 if is_idle else 0.44
+	_btn_umpan.visible = is_idle or is_wait
+	_btn_serok.visible = is_fight
+	_btn_cast.visible = not weighing
+	_btn_reel.visible = not weighing
+	_place(_btn_reel, -304, -98 if is_fight else -119, 86, 84)
+	_btn_umpan.modulate.a = 1.0
+	_btn_umpan.mouse_filter = Control.MOUSE_FILTER_IGNORE if is_wait else Control.MOUSE_FILTER_STOP
+	_btn_umpan.caption = "%d%%" % roundi(fishing_ctrl.current_bait_condition * 100) if is_wait else LocalizationManager.t("hud_bait_upper")
 	_btn_serok.modulate.a = 1.0 if net_ready else 0.46
 	_btn_reel.modulate.a = 1.0 if (is_wait or is_fight) else 0.54
 	var lbl_pull := LocalizationManager.t("hud_reel_pull") if LocalizationManager != null else "Tarik"
@@ -1460,7 +1579,9 @@ func _apply_phase_ui() -> void:
 	var lbl_reel := LocalizationManager.t("hud_reel") if LocalizationManager != null else "Reel"
 	_btn_reel.caption = lbl_pull if is_wait else (lbl_drag if is_fight else lbl_reel)
 	_btn_reel.queue_redraw()
-	_wait_top_pill.visible = is_wait or is_bite or force_show_power_arc
+	_wait_top_pill.visible = (is_wait or is_bite or force_show_power_arc) and not _event_alert_card.visible
+	_wait_top_pill.offset_top = 192 if tutorial_active else 120
+	_wait_top_pill.offset_bottom = _wait_top_pill.offset_top + 54
 	_wait_bottom_pill.visible = is_wait or is_bite or force_show_power_arc
 	_fight_telemetry_pill.visible = is_fight
 	_arc_gauge.visible = _charging_cast or is_fight or force_show_power_arc
@@ -1468,7 +1589,7 @@ func _apply_phase_ui() -> void:
 	var baited: bool = (fishing_ctrl != null and fishing_ctrl.hook_baited)
 	if _coach_pill != null:
 		var cli_auto := "--autostart-online" in OS.get_cmdline_user_args()
-		var show_coach := visible and not _onboarding_dismissed and not auto_fish_demo and not force_show_power_arc and not cli_auto
+		var show_coach := is_idle and not tutorial_active and not _event_alert_card.visible and visible and not _onboarding_dismissed and not auto_fish_demo and not force_show_power_arc and not cli_auto
 		_coach_pill.visible = show_coach
 		if show_coach and _coach_lbl != null:
 			if is_fight:
@@ -1515,6 +1636,7 @@ func _on_cast_accepted(pid: String, _bpos: Vector3, _enc_id: String, dist_m: flo
 	if pid != AuthenticationManager.player_id and pid != "offline_local":
 		return
 	_phase_mode = "waiting"
+	_event_alert_card.hide()
 	_wait_elapsed_sec = 0.0
 	_wait_30s_alert_shown = false
 	_wait_top_lbl.text = LocalizationManager.t("hud_waiting_top") if LocalizationManager != null else "Menunggu ikan makan..."
@@ -1590,12 +1712,15 @@ func _on_feeding_cue(cue: String, _ai_st: String, bait_cond: float) -> void:
 
 func _on_bite_detected(_enc_id: String, intensity: String, win_ms: int) -> void:
 	_phase_mode = "biting"
+	_event_alert_card.hide()
 	_bite_window_sec = clampf(float(win_ms) / 1000.0, 1.1, 3.5)
 	_bite_elapsed_sec = 0.0
 	if _strike_cursor != null:
 		_strike_cursor.position.x = 0.0
 	_wait_top_lbl.text = LocalizationManager.t("hud_bite_top") if LocalizationManager != null else "Umpan disambar!"
 	_wait_bottom_lbl.text = LocalizationManager.t("hud_bite_bottom") if LocalizationManager != null else "Sentak sekarang agar kail terkait di mulut!"
+	if MotionFishingController.enabled and MotionFishingController.calibrated:
+		_wait_bottom_lbl.text = LocalizationManager.t("hud_bite_motion_hint") if LocalizationManager != null else "Angkat HP sedikit atau tekan SENTAK!"
 	_apply_phase_ui()
 
 
@@ -1645,6 +1770,7 @@ func _on_hook_resolved(pid: String, hooked: bool, reason: String, h_loc: String,
 
 
 func _on_fight_state_updated(st: Dictionary) -> void:
+	var entering := _phase_mode != "fighting"
 	_phase_mode = "fighting"
 	var tens: float = float(st.get("tension", 0.0))
 	var stam: float = float(st.get("stamina_ratio", 1.0))
@@ -1694,14 +1820,23 @@ func _on_fight_state_updated(st: Dictionary) -> void:
 			hint_txt = LocalizationManager.t("hint_pompa_gulung") if LocalizationManager != null else "TARIK-ULUR: Pompa Angkat Joran lalu Gulung saat ikan kendor!"
 		_fight_hint_lbl.text = hint_txt
 		_fight_hint_lbl.modulate = h_col.lightened(0.25)
-		_fight_hint_pill.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.06, 0.10, 0.15, 0.93), 16, h_col, 2))
+		if h_col != _last_hint_color:
+			_last_hint_color = h_col
+			_fight_hint_pill.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.06, 0.10, 0.15, 0.93), 16, h_col, 2))
 
+	var load_pct := roundi(100 * clampf(float(st.get("pull_force", st.get("rod_load_ratio", tens))), 0, 1))
+	var line_key := "hud_load_line_crit" if tens >= 0.84 else ("hud_load_line_slack" if tens < 0.2 else "hud_load_line_safe")
+	var reel_key := "hud_load_reel_out" if out_spd > 0.12 else ("hud_load_reel_in" if fight_ctrl.current_reel_rate > 0.35 else "hud_load_reel_idle")
+	var line_state := LocalizationManager.t(line_key) if LocalizationManager != null else ("KRITIS" if tens >= 0.84 else ("Kendur" if tens < 0.2 else "Aman"))
+	var reel_state := LocalizationManager.t(reel_key) if LocalizationManager != null else ("Ulur" if out_spd > 0.12 else ("Gulung" if fight_ctrl.current_reel_rate > 0.35 else "Siaga"))
+	_load_label.text = LocalizationManager.t("hud_load_fmt", [line_state, roundi(tens * 100), load_pct, reel_state]) if LocalizationManager != null else ("Senar %s %d%%   ·   Tarikan %d%%   ·   Reel %s" % [line_state, roundi(tens * 100), load_pct, reel_state])
+	_load_label.modulate = Color("#ff907a") if tens >= 0.84 else Color("#9bf4da")
 	var ready_tag := LocalizationManager.t("hud_ready_net_tag") if LocalizationManager != null else " · SIAP SEROK!"
 	var spool_str: String = (" · FOUL" if is_foul else "") + (ready_tag if net_ok else "")
 	_fight_telemetry_lbl.text = LocalizationManager.t("hud_rod_angle_fmt", [dist, int(round(rod_ang)), spool_str]) if LocalizationManager != null else ("%.1f m · Joran %d°%s" % [dist, int(round(rod_ang)), spool_str])
 	if _spool_dir_widget != null:
 		_spool_dir_widget.line_out_speed = out_spd
-		_spool_dir_widget.fish_pull_dir = float(st.get("fish_pull_dir", 0.0))
+		_spool_dir_widget.fish_pull_dir = fight_ctrl.current_fish_pull_dir * RoomManager._local_player.steer_sign() if RoomManager._local_player != null else 0.0
 		_spool_dir_widget.fight_phase = f_phase
 		_spool_dir_widget.queue_redraw()
 	if _duel_tug_panel != null and _duel_track != null:
@@ -1727,7 +1862,8 @@ func _on_fight_state_updated(st: Dictionary) -> void:
 		_drag_slider.value = drag_v
 		_drag_pct_lbl.text = LocalizationManager.t("hud_drag_pct_fmt", [int(round(drag_v * 100.0))]) if LocalizationManager != null else ("Drag %d%%" % int(round(drag_v * 100.0)))
 		_updating_drag_slider = false
-	_apply_phase_ui()
+	if entering or _last_net_ready != net_ok:
+		_apply_phase_ui()
 
 
 func _on_fight_event(ev: String, payload: Dictionary) -> void:
@@ -1787,6 +1923,13 @@ func _on_fight_event(ev: String, payload: Dictionary) -> void:
 func _on_line_cleared(pid: String, reason: String) -> void:
 	if pid != AuthenticationManager.player_id and pid != "offline_local":
 		return
+	if reason == "strike_too_strong":
+		_show_event_alert(
+			LocalizationManager.t("hud_strike_strong_t") if LocalizationManager != null else "Sentakan terlalu kuat",
+			LocalizationManager.t("hud_strike_strong_b") if LocalizationManager != null else "Cukup angkat HP sedikit saat ikan menyambar.",
+			Color("#ff9873"),
+			3.0
+		)
 	if reason == "bite_missed":
 		_show_event_alert(
 			LocalizationManager.t("alert_late_strike_title") if LocalizationManager != null else "⏱ Sambaran Terlewat!",
@@ -1794,7 +1937,7 @@ func _on_line_cleared(pid: String, reason: String) -> void:
 			Color(1.0, 0.44, 0.28, 0.95),
 			5.5
 		)
-	if reason in ["bite_missed", "line_retrieved", "line_snapped", "rod_snapped", "fish_escaped"]:
+	if reason in ["bite_missed", "line_retrieved", "line_snapped", "rod_snapped", "fish_escaped", "bait_dissolved", "fish_rejected_bait_empty", "strike_too_strong"]:
 		_holding_reel = false
 		_phase_mode = "idle"
 		_apply_phase_ui()
@@ -1877,7 +2020,6 @@ func _on_landing_completed(payload: Dictionary) -> void:
 		return
 	_phase_mode = "idle"
 	_holding_reel = false
-	_apply_phase_ui()
 
 	# Populate Official Judge Weigh-In & Hook-Location Validation Card!
 	var is_valid := bool(payload.get("is_valid_catch", true))
@@ -1924,9 +2066,10 @@ func _on_landing_completed(payload: Dictionary) -> void:
 		old.queue_free()
 	var chips_to_show: Array[String] = []
 	if is_valid and bool(payload.get("has_jackpot_ribbon", false)):
-		chips_to_show.append("🎀 IKAN PITA +%dG" % maxi(250, int(payload.get("ribbon_bonus_gold", 250))))
+		var rib_g := maxi(250, int(payload.get("ribbon_bonus_gold", 250)))
+		chips_to_show.append(LocalizationManager.t("weigh_ribbon_chip_fmt", [rib_g]) if LocalizationManager != null else ("🎀 IKAN PITA +%dG" % rib_g))
 	if is_valid and bool(payload.get("is_new_pond_record", false)):
-		chips_to_show.append("🏅 REKOR KOLAM BARU!")
+		chips_to_show.append(LocalizationManager.t("weigh_record_chip") if LocalizationManager != null else "🏅 REKOR KOLAM BARU!")
 	if is_valid and pid != "offline_local":
 		chips_to_show.append("◉ +%d Gold" % gold_a)
 		chips_to_show.append("✦ +%d XP" % xp_a)
@@ -1955,10 +2098,16 @@ func _on_landing_completed(payload: Dictionary) -> void:
 		_weigh_verdict_lbl.text = LocalizationManager.t("weigh_official_out") if LocalizationManager != null else "TIDAK DIHITUNG DI KLASEMEN (0 POIN)"
 		_weigh_verdict_lbl.modulate = Color(1.0, 0.50, 0.45)
 
-	_weigh_notes_lbl.text = notes
+	if LocalizationManager != null:
+		_weigh_notes_lbl.text = LocalizationManager.t("weigh_note_valid") if is_valid else LocalizationManager.t("weigh_note_foul_fmt", [h_lbl])
+	else:
+		_weigh_notes_lbl.text = notes
 	if _photo_btn != null and LocalizationManager != null:
 		_photo_btn.text = LocalizationManager.t("weigh_photo_btn")
 	_weigh_card.visible = true
+	_event_alert_card.hide()
+	_event_alert_timer = 0.0
+	_apply_phase_ui()
 	_weigh_card.pivot_offset = _weigh_card.size * 0.5
 	if _weigh_tween != null:
 		_weigh_tween.kill()
@@ -1966,4 +2115,4 @@ func _on_landing_completed(payload: Dictionary) -> void:
 	_weigh_tween = create_tween().set_parallel(true).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	_weigh_tween.tween_property(_weigh_card, "modulate:a", 1.0, 0.18)
 	_weigh_tween.tween_property(_weigh_card, "scale", Vector2.ONE, 0.22).from(Vector2(0.92, 0.92))
-	_weigh_timer = 5.8
+	_weigh_timer = 14.0 if tutorial_active else 5.8

@@ -23,7 +23,8 @@ var _ingame_hud_root: Control
 var _racik_overlay: Control
 var _fishing_panel: Control
 var _drawer_modal: PanelContainer
-var _tutorial_overlay: PanelContainer
+var _tutorial_overlay: Control
+var _auth_id_lbl: Label
 var _lang_btn_auth: Button
 var _lang_btn_lobby: Button
 var _auth_guest_btn: Button
@@ -72,6 +73,12 @@ var _settings_close_btn: Button
 var _rules_backdrop: ColorRect
 var _rules_modal: PanelContainer
 var _rules_modal_lbl: Label
+var _lapak_map_north_lbl: Label
+var _lapak_map_south_lbl: Label
+var _ctrl_slider_rows: Array = []
+var _motion_strike_btn: CheckButton
+var _motion_cal_btn: Button
+var _motion_hint_lbl: Label
 
 var _trophy_banner: PanelContainer
 var _trophy_lbl: Label
@@ -108,6 +115,8 @@ var _live_lb_rows: VBoxContainer
 
 # Bottom-Left Virtual Joystick & Location Pill
 var _joystick: Control
+var _input_station := 0
+var _location_pill: PanelContainer
 var _loc_pond_lbl: Label
 var _sit_tap: Button
 var _loc_lapak_lbl: Label
@@ -225,20 +234,29 @@ func _apply_mobile_safe_area() -> void:
 	var pad_r: float = 0.0
 	var pad_t: float = 0.0
 	var pad_b: float = 0.0
-	if win_sz.x > 0 and win_sz.y > 0 and safe.size.x > 0 and safe.size.y > 0 and get_viewport() != null:
+	if OS.get_name() in ["Android", "iOS"] and win_sz.x > 0 and win_sz.y > 0 and safe.size.x > 0 and safe.size.y > 0 and get_viewport() != null:
 		var vp_sz: Vector2 = get_viewport().get_visible_rect().size
 		var sx: float = vp_sz.x / float(win_sz.x)
 		var sy: float = vp_sz.y / float(win_sz.y)
-		pad_l = clampf(float(safe.position.x) * sx, 0.0, 64.0)
-		pad_t = clampf(float(safe.position.y) * sy, 0.0, 40.0)
-		pad_r = clampf(float(win_sz.x - (safe.position.x + safe.size.x)) * sx, 0.0, 64.0)
-		pad_b = clampf(float(win_sz.y - (safe.position.y + safe.size.y)) * sy, 0.0, 32.0)
-	for ctrl in [_ingame_hud_root, _fishing_panel]:
+		pad_l = clampf(float(safe.position.x) * sx, 0.0, vp_sz.x * 0.15)
+		pad_t = clampf(float(safe.position.y) * sy, 0.0, vp_sz.y * 0.15)
+		pad_r = clampf(float(win_sz.x - (safe.position.x + safe.size.x)) * sx, 0.0, vp_sz.x * 0.15)
+		pad_b = clampf(float(win_sz.y - (safe.position.y + safe.size.y)) * sy, 0.0, vp_sz.y * 0.15)
+	for ctrl in [_ingame_hud_root, _fishing_panel, _racik_overlay]:
 		if ctrl != null:
 			ctrl.offset_left = pad_l
 			ctrl.offset_top = pad_t
 			ctrl.offset_right = -pad_r
 			ctrl.offset_bottom = -pad_b
+	var area := get_viewport().get_visible_rect().size - Vector2(pad_l + pad_r, pad_t + pad_b)
+	var density := float(DisplayServer.screen_get_dpi()) / 160.0
+	var units_per_dp := density * area.y / maxf(1, win_sz.y)
+	var scale_factor := clampf(maxf(area.y / 800.0, units_per_dp * 0.62), 1.0, 1.15)
+	_fishing_panel.adapt_layout(scale_factor)
+	_rules_modal.offset_left = (pad_l - pad_r) * 0.5 - minf(585, area.x * 0.48)
+	_rules_modal.offset_right = (pad_l - pad_r) * 0.5 + minf(585, area.x * 0.48)
+	_rules_modal.offset_top = (pad_t - pad_b) * 0.5 - minf(298, area.y * 0.48)
+	_rules_modal.offset_bottom = (pad_t - pad_b) * 0.5 + minf(298, area.y * 0.48)
 
 
 func _wire_scene_controllers() -> void:
@@ -253,6 +271,7 @@ func _wire_scene_controllers() -> void:
 
 	var style := Widgets.make_glass_pill(Color(0.06, 0.10, 0.14, 0.94), 16, Color(0.75, 0.85, 0.95, 0.25), 1)
 	_fishing_panel.setup(_fishing_ctrl_ref, fight_ctrl)
+	_apply_mobile_safe_area()
 	_fishing_panel.auto_fish_demo = _auto_fish
 	_fishing_panel.demo_cast_power = _auto_cast_power
 	_fishing_panel.open_racik_umpan_requested.connect(_open_racik_umpan_scene)
@@ -265,9 +284,21 @@ func _wire_scene_controllers() -> void:
 			_fishing_panel._update_live_cast_preview(true)
 	)
 
+	PlayerOnboarding.load_profile()
+	_refresh_identity_labels()
+
 	_drawer_modal.setup(chat_ctrl, _lb_ctrl_ref, _tourney_ctrl_ref, style, _fishing_ctrl_ref)
 	if _tutorial_overlay != null:
-		_tutorial_overlay.bind_controllers(_fishing_ctrl_ref)
+		_tutorial_overlay.bind_controllers(_fishing_ctrl_ref, fight_ctrl, _fishing_panel, _racik_overlay, _sit_tap)
+		_tutorial_overlay.visibility_changed.connect(func():
+			_fishing_panel.tutorial_active = _tutorial_overlay.visible
+			_fishing_panel._apply_phase_ui()
+			if _tutorial_overlay.visible and _trophy_banner != null:
+				_trophy_banner.visible = false
+		)
+	if PlayerOnboarding.auto_start and not _auto_online:
+		PlayerOnboarding.auto_start = false
+		call_deferred("_on_offline_practice_pressed")
 
 	if _fishing_ctrl_ref != null:
 		if not _auto_rig_type.is_empty():
@@ -349,7 +380,39 @@ func _parse_demo_cli_args() -> void:
 		call_deferred("_on_guest_login_pressed")
 
 
+func _notification(what: int) -> void:
+	if what in [NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT]:
+		_cancel_mobile_input()
+
+
+func _cancel_mobile_input() -> void:
+	if is_instance_valid(_joystick):
+		_joystick.reset()
+	if is_instance_valid(_fishing_panel):
+		_fishing_panel.cancel_controls()
+		if is_instance_valid(_fishing_panel._btn_cast):
+			_fishing_panel._btn_cast.cancel_press()
+	if is_instance_valid(RoomManager._local_player):
+		RoomManager._local_player._camera_pivot.cancel_drag()
+	MotionFishingController.calibrate()
+
+
 func _process(delta: float) -> void:
+	if RoomManager._local_player != null:
+		var blocked: bool = (
+			not _ingame_hud_root.visible or _rules_modal.visible or _drawer_modal.visible
+			or _lapak_map_modal.visible or not _spectate_target_pid.is_empty()
+			or (_fishing_panel._weigh_card != null and _fishing_panel._weigh_card.visible)
+			or (_tutorial_overlay != null and _tutorial_overlay.blocks_gameplay())
+		)
+		if (blocked and not RoomManager._local_player.controls_blocked) or _input_station != RoomManager.local_station_id:
+			_input_station = RoomManager.local_station_id
+			_cancel_mobile_input()
+		RoomManager._local_player.controls_blocked = blocked
+		var show_location: bool = (_fishing_panel._phase_mode == "idle" and not blocked) or RoomManager.local_station_id == 0
+		_joystick.visible = not blocked
+		if _location_pill.visible != show_location:
+			_location_pill.visible = show_location
 	if _trophy_timer > 0.0:
 		_trophy_timer -= delta
 		if _trophy_timer <= 0.0 and _trophy_banner != null:
@@ -361,8 +424,10 @@ func _process(delta: float) -> void:
 		and (_tourney_ctrl_ref.remaining_seconds > 0 or _tourney_ctrl_ref.state == "ENDING")
 	)
 	if _ingame_hud_root.visible and not tourney_clock_owned:
+		var previous := int(_session_clock_sec)
 		_session_clock_sec = maxf(0.0, _session_clock_sec - delta)
-		_round_clock_lbl.text = _format_hms(int(_session_clock_sec))
+		if previous != int(_session_clock_sec):
+			_round_clock_lbl.text = _format_hms(int(_session_clock_sec))
 
 	if _lobby_panel != null and _lobby_panel.visible and _event_countdown_sec > 0.0:
 		var prev_sec := int(_event_countdown_sec)
@@ -481,8 +546,9 @@ func _connect_signals() -> void:
 		_fishing_panel.visible = false
 		_lobby_panel.visible = false
 		_auth_panel.visible = true
-		_auth_status_lbl.text = "Akun berhasil dihapus permanen." if (LocalizationManager == null or LocalizationManager.current_lang == "id") else "Account permanently deleted."
+		_auth_status_lbl.text = LocalizationManager.t("auth_account_deleted") if LocalizationManager != null else "Akun berhasil dihapus permanen."
 	)
+	PlayerOnboarding.identity_changed.connect(_refresh_identity_labels)
 	NetworkManager.socket_authenticated.connect(_on_ws_authenticated)
 	NetworkManager.socket_disconnected.connect(_on_ws_disconnected)
 	NetworkManager.protocol_error.connect(_on_protocol_error)
@@ -549,7 +615,7 @@ func _build_ui() -> void:
 	_trophy_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_trophy_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_trophy_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_trophy_lbl.add_theme_font_size_override("font_size", 12)
+	_trophy_lbl.add_theme_font_size_override("font_size", 16)
 	_trophy_lbl.modulate = Color(1.0, 0.92, 0.42)
 	_trophy_banner.add_child(_trophy_lbl)
 
@@ -699,21 +765,21 @@ func _build_ui() -> void:
 	lm_inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lm_inner.add_theme_constant_override("separation", 8)
 	lm_scroll.add_child(lm_inner)
-	var wa_lbl := Label.new()
-	wa_lbl.add_theme_font_size_override("font_size", 12)
-	wa_lbl.modulate = Color(0.54, 0.96, 0.76)
-	wa_lbl.text = "DERET UTARA — WILAYAH A (#1–#25)"
-	lm_inner.add_child(wa_lbl)
+	_lapak_map_north_lbl = Label.new()
+	_lapak_map_north_lbl.add_theme_font_size_override("font_size", 12)
+	_lapak_map_north_lbl.modulate = Color(0.54, 0.96, 0.76)
+	_lapak_map_north_lbl.text = LocalizationManager.t("lapak_map_north") if LocalizationManager != null else "DERET UTARA — WILAYAH A (#1–#25)"
+	lm_inner.add_child(_lapak_map_north_lbl)
 	_lapak_map_grid_a = GridContainer.new()
 	_lapak_map_grid_a.columns = 5
 	_lapak_map_grid_a.add_theme_constant_override("h_separation", 6)
 	_lapak_map_grid_a.add_theme_constant_override("v_separation", 6)
 	lm_inner.add_child(_lapak_map_grid_a)
-	var wb_lbl := Label.new()
-	wb_lbl.add_theme_font_size_override("font_size", 12)
-	wb_lbl.modulate = Color(0.54, 0.84, 1.0)
-	wb_lbl.text = "DERET SELATAN — WILAYAH B (#26–#50)"
-	lm_inner.add_child(wb_lbl)
+	_lapak_map_south_lbl = Label.new()
+	_lapak_map_south_lbl.add_theme_font_size_override("font_size", 12)
+	_lapak_map_south_lbl.modulate = Color(0.54, 0.84, 1.0)
+	_lapak_map_south_lbl.text = LocalizationManager.t("lapak_map_south") if LocalizationManager != null else "DERET SELATAN — WILAYAH B (#26–#50)"
+	lm_inner.add_child(_lapak_map_south_lbl)
 	_lapak_map_grid_b = GridContainer.new()
 	_lapak_map_grid_b.columns = 5
 	_lapak_map_grid_b.add_theme_constant_override("h_separation", 6)
@@ -736,7 +802,7 @@ func _build_ui() -> void:
 	add_child(_drawer_modal)
 
 	_tutorial_overlay = TutorialOverlayScript.new()
-	_ingame_hud_root.add_child(_tutorial_overlay)
+	add_child(_tutorial_overlay)
 
 	_build_pond_rules_settings_modal()
 	_build_auth_and_lobby_panels()
@@ -1029,14 +1095,15 @@ func _build_bottom_left_joystick_and_location() -> void:
 	_joystick = Widgets.GalatamaJoystick.new()
 	_joystick.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	_joystick.offset_left = 76
-	_joystick.offset_top = -236
-	_joystick.offset_right = 204
+	_joystick.offset_top = -250
+	_joystick.offset_right = 222
 	_joystick.offset_bottom = -108
 	_joystick.vector_changed.connect(_on_virtual_joystick_changed)
 	_ingame_hud_root.add_child(_joystick)
 
 	# Sleek Location & Lapak Action Pill ("Kolam Utama / Lapak 23")
 	var loc_pill := PanelContainer.new()
+	_location_pill = loc_pill
 	var sb := Widgets.make_glass_pill(Color(0.06, 0.09, 0.13, 0.86), 20)
 	sb.content_margin_top = 5
 	sb.content_margin_bottom = 5
@@ -1044,7 +1111,7 @@ func _build_bottom_left_joystick_and_location() -> void:
 	loc_pill.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	loc_pill.offset_left = 42
 	loc_pill.offset_top = -84
-	loc_pill.offset_right = 454
+	loc_pill.offset_right = 502
 	loc_pill.offset_bottom = -34
 	_ingame_hud_root.add_child(loc_pill)
 
@@ -1061,29 +1128,29 @@ func _build_bottom_left_joystick_and_location() -> void:
 	l_row.add_child(lv)
 
 	_loc_pond_lbl = Label.new()
-	_loc_pond_lbl.add_theme_font_size_override("font_size", 11)
+	_loc_pond_lbl.add_theme_font_size_override("font_size", 16)
 	_loc_pond_lbl.modulate = Color(0.78, 0.86, 0.94)
 	_loc_pond_lbl.text = "Kolam Utama"
 	lv.add_child(_loc_pond_lbl)
 
 	_loc_lapak_lbl = Label.new()
-	_loc_lapak_lbl.add_theme_font_size_override("font_size", 13)
+	_loc_lapak_lbl.add_theme_font_size_override("font_size", 16)
 	_loc_lapak_lbl.text = "Selasar [Duduk]"
 	lv.add_child(_loc_lapak_lbl)
 
 	_kocok_btn = Button.new()
 	_kocok_btn.text = "🎲 Kocok"
 	_kocok_btn.tooltip_text = "Undian Nomor Lapak Resmi Panitia Galatama (#1–#50)"
-	_kocok_btn.custom_minimum_size = Vector2(78, 38)
-	_kocok_btn.add_theme_font_size_override("font_size", 12)
+	_kocok_btn.custom_minimum_size = Vector2(86, 46)
+	_kocok_btn.add_theme_font_size_override("font_size", 16)
 	_kocok_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.16, 0.24, 0.14, 0.90), 14, Color(0.98, 0.82, 0.28, 0.65), 1))
 	_kocok_btn.pressed.connect(func(): RoomManager.request_draw_lapak())
 	l_row.add_child(_kocok_btn)
 
 	_lapak_pick_btn = Button.new()
-	_lapak_pick_btn.text = "🗺"
+	_lapak_pick_btn.text = "Peta"
 	_lapak_pick_btn.tooltip_text = "Peta Lapak (#1–#50) & Rekomendasi Pemain"
-	_lapak_pick_btn.custom_minimum_size = Vector2(40, 38)
+	_lapak_pick_btn.custom_minimum_size = Vector2(60, 46)
 	_lapak_pick_btn.add_theme_font_size_override("font_size", 15)
 	_lapak_pick_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.10, 0.22, 0.30, 0.90), 14, Color(0.45, 0.86, 1.0, 0.65), 1))
 	_lapak_pick_btn.pressed.connect(_open_lapak_map_modal)
@@ -1092,18 +1159,17 @@ func _build_bottom_left_joystick_and_location() -> void:
 	_sit_tap = Button.new()
 	_sit_tap.text = "Duduk"
 	_sit_tap.tooltip_text = "Duduk / Berdiri dari Lapak [E]"
-	_sit_tap.custom_minimum_size = Vector2(96, 38)
-	_sit_tap.add_theme_font_size_override("font_size", 12)
+	_sit_tap.custom_minimum_size = Vector2(104, 46)
+	_sit_tap.add_theme_font_size_override("font_size", 16)
 	_sit_tap.pressed.connect(_on_station_btn_pressed)
 	l_row.add_child(_sit_tap)
 
 
 func _on_virtual_joystick_changed(vec: Vector2) -> void:
-	if RoomManager.local_station_id > 0:
-		if _fishing_panel != null:
-			_fishing_panel.apply_joystick_aim(vec.x, 0.035)
-	elif RoomManager._local_player != null:
-		RoomManager._local_player.mobile_input_vector = vec
+	if _fishing_panel != null:
+		_fishing_panel.stick = vec if RoomManager.local_station_id > 0 else Vector2.ZERO
+	if RoomManager._local_player != null:
+		RoomManager._local_player.mobile_input_vector = vec if RoomManager.local_station_id == 0 else Vector2.ZERO
 
 
 func _build_right_edge_social_buttons() -> void:
@@ -1146,7 +1212,7 @@ func _build_right_edge_social_buttons() -> void:
 	_ingame_hud_root.add_child(emo_b)
 
 	var spec_b := Button.new()
-	spec_b.text = "👁"
+	spec_b.text = "◎"
 	spec_b.add_theme_font_size_override("font_size", 20)
 	spec_b.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.08, 0.14, 0.20, 0.90), 26, Color(0.45, 0.88, 1.0, 0.65), 2))
 	spec_b.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
@@ -1187,6 +1253,74 @@ func _build_right_edge_social_buttons() -> void:
 		_emote_buttons[ekey] = eb
 
 
+func _add_control_slider(box: VBoxContainer, title_key: String, fallback: String, low: float, high: float, value: float, change: Callable) -> void:
+	var label := Label.new()
+	label.add_theme_font_size_override("font_size", 17)
+	var title := LocalizationManager.t(title_key) if LocalizationManager != null else fallback
+	label.text = "%s   %d%%" % [title, roundi(value * 100)]
+	box.add_child(label)
+	var slider := HSlider.new()
+	slider.custom_minimum_size = Vector2(240, 44)
+	slider.min_value = low
+	slider.max_value = high
+	slider.step = 0.05
+	slider.value = value
+	slider.drag_started.connect(func(): slider.set_meta("dragging", true))
+	slider.value_changed.connect(func(v: float):
+		var cur_t := LocalizationManager.t(title_key) if LocalizationManager != null else fallback
+		label.text = "%s   %d%%" % [cur_t, roundi(v * 100)]
+		if not slider.get_meta("dragging", false):
+			change.call(v)
+	)
+	slider.drag_ended.connect(func(changed: bool):
+		slider.set_meta("dragging", false)
+		if changed:
+			change.call(slider.value)
+	)
+	box.add_child(slider)
+	_ctrl_slider_rows.append({"label": label, "slider": slider, "key": title_key, "fallback": fallback})
+
+
+func _build_mobile_controls(cols: HBoxContainer) -> void:
+	var card := PanelContainer.new()
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color("#112933"), 16, Color("#37655e"), 1))
+	cols.add_child(card)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 8)
+	card.add_child(box)
+	var motion := MotionFishingController
+	_add_control_slider(box, "set_cam_sens", "Sensitivitas kamera", 0.35, 2.0, GraphicsSettingsManager.camera_sensitivity, GraphicsSettingsManager.set_camera_sensitivity)
+	_add_control_slider(box, "set_haptic_str", "Kekuatan getar", 0.0, 1.0, HapticManager.intensity, func(v):
+		HapticManager.set_intensity(v)
+		HapticManager.play_nibble()
+	)
+	_motion_strike_btn = CheckButton.new()
+	_motion_strike_btn.text = LocalizationManager.t("set_motion_strike") if LocalizationManager != null else "Sentak dengan HP"
+	_motion_strike_btn.custom_minimum_size.y = 52
+	_motion_strike_btn.add_theme_font_size_override("font_size", 18)
+	_motion_strike_btn.button_pressed = motion.enabled
+	_motion_strike_btn.toggled.connect(func(active): motion.configure(active, motion.sensitivity))
+	box.add_child(_motion_strike_btn)
+	_add_control_slider(box, "set_motion_sens", "Sensitivitas gerak", 0.55, 1.8, motion.sensitivity, func(v): motion.configure(motion.enabled, v))
+	_motion_cal_btn = Button.new()
+	_motion_cal_btn.text = LocalizationManager.t("set_motion_cal") if LocalizationManager != null else "Kalibrasi ulang"
+	_motion_cal_btn.custom_minimum_size.y = 50
+	_motion_cal_btn.pressed.connect(func():
+		motion.calibrate()
+		_close_rules_modal()
+		_show_trophy_toast(LocalizationManager.t("set_motion_toast") if LocalizationManager != null else "Tahan HP stabil sebentar setelah melempar.")
+	)
+	box.add_child(_motion_cal_btn)
+	_motion_hint_lbl = Label.new()
+	_motion_hint_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_motion_hint_lbl.add_theme_font_size_override("font_size", 16)
+	_motion_hint_lbl.modulate = Color("#abedda")
+	var no_sensor := Input.get_accelerometer().is_zero_approx()
+	_motion_hint_lbl.text = (LocalizationManager.t("set_motion_hint_nosensor") if no_sensor else LocalizationManager.t("set_motion_hint_ok")) if LocalizationManager != null else ("Sensor belum terbaca. Gunakan tombol Sentak, Angkat Joran dan Gulung." if no_sensor else "Tahan HP stabil setelah melempar. Saat disambar, angkat sedikit. Turunkan untuk menggulung saat tali aman. Tombol tetap aktif.")
+	box.add_child(_motion_hint_lbl)
+
+
 func _build_pond_rules_settings_modal() -> void:
 	_rules_backdrop = ColorRect.new()
 	_rules_backdrop.z_index = 130
@@ -1208,10 +1342,6 @@ func _build_pond_rules_settings_modal() -> void:
 	modal_sb.content_margin_bottom = 16
 	_rules_modal.add_theme_stylebox_override("panel", modal_sb)
 	_rules_modal.set_anchors_preset(Control.PRESET_CENTER)
-	_rules_modal.offset_left = -395
-	_rules_modal.offset_top = -248
-	_rules_modal.offset_right = 395
-	_rules_modal.offset_bottom = 248
 	_rules_modal.visible = false
 	add_child(_rules_modal)
 
@@ -1249,7 +1379,7 @@ func _build_pond_rules_settings_modal() -> void:
 
 	var cls_x := Button.new()
 	cls_x.text = "✕"
-	cls_x.custom_minimum_size = Vector2(36, 36)
+	cls_x.custom_minimum_size = Vector2(54, 50)
 	cls_x.add_theme_font_size_override("font_size", 15)
 	cls_x.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.18, 0.12, 0.14, 0.92), 18, Color(0.95, 0.45, 0.45, 0.55), 1))
 	cls_x.pressed.connect(func():
@@ -1282,7 +1412,7 @@ func _build_pond_rules_settings_modal() -> void:
 	av.add_child(ah)
 	var a_sec := Label.new()
 	a_sec.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	a_sec.add_theme_font_size_override("font_size", 12)
+	a_sec.add_theme_font_size_override("font_size", 15)
 	a_sec.modulate = Color(0.98, 0.84, 0.36)
 	a_sec.text = "🔊 MIXER AUDIO"
 	ah.add_child(a_sec)
@@ -1311,7 +1441,7 @@ func _build_pond_rules_settings_modal() -> void:
 		av.add_child(vr)
 		var vl := Label.new()
 		vl.custom_minimum_size = Vector2(110, 0)
-		vl.add_theme_font_size_override("font_size", 12)
+		vl.add_theme_font_size_override("font_size", 15)
 		vl.modulate = Color(0.88, 0.94, 0.99)
 		vl.text = LocalizationManager.t(String(vspec[0])) if LocalizationManager != null else String(vspec[0])
 		vr.add_child(vl)
@@ -1344,7 +1474,7 @@ func _build_pond_rules_settings_modal() -> void:
 	dv.add_theme_constant_override("separation", 8)
 	disp_card.add_child(dv)
 	var d_sec := Label.new()
-	d_sec.add_theme_font_size_override("font_size", 12)
+	d_sec.add_theme_font_size_override("font_size", 15)
 	d_sec.modulate = Color(0.98, 0.84, 0.36)
 	d_sec.text = "🎨 GRAFIS, GETAR & BAHASA"
 	dv.add_child(d_sec)
@@ -1359,7 +1489,7 @@ func _build_pond_rules_settings_modal() -> void:
 	var gfx_b := Button.new()
 	gfx_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	gfx_b.custom_minimum_size = Vector2(0, 48)
-	gfx_b.add_theme_font_size_override("font_size", 12)
+	gfx_b.add_theme_font_size_override("font_size", 15)
 	gfx_b.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.11, 0.18, 0.25, 0.94), 12, Color(0.55, 0.80, 0.95, 0.35), 1))
 	gfx_b.pressed.connect(func():
 		AudioManager.play_ui_tap()
@@ -1373,7 +1503,7 @@ func _build_pond_rules_settings_modal() -> void:
 	var vib_b := Button.new()
 	vib_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vib_b.custom_minimum_size = Vector2(0, 48)
-	vib_b.add_theme_font_size_override("font_size", 12)
+	vib_b.add_theme_font_size_override("font_size", 15)
 	vib_b.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.11, 0.18, 0.25, 0.94), 12, Color(0.55, 0.80, 0.95, 0.35), 1))
 	vib_b.pressed.connect(func():
 		var next_h := not HapticManager.haptics_enabled
@@ -1387,7 +1517,7 @@ func _build_pond_rules_settings_modal() -> void:
 
 	_settings_lang_btn = Button.new()
 	_settings_lang_btn.custom_minimum_size = Vector2(0, 48)
-	_settings_lang_btn.add_theme_font_size_override("font_size", 12)
+	_settings_lang_btn.add_theme_font_size_override("font_size", 15)
 	_settings_lang_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.12, 0.22, 0.28, 0.95), 12, Color(0.98, 0.80, 0.26, 0.55), 1))
 	_settings_lang_btn.text = LocalizationManager.get_current_badge() if LocalizationManager != null else "ID"
 	_settings_lang_btn.pressed.connect(func():
@@ -1396,6 +1526,7 @@ func _build_pond_rules_settings_modal() -> void:
 			LocalizationManager.cycle_language()
 	)
 	dv.add_child(_settings_lang_btn)
+	_build_mobile_controls(cols)
 
 	# RIGHT COLUMN: Active Pond Rules Card + Quick Action Shortcuts
 	var right_col := VBoxContainer.new()
@@ -1412,7 +1543,7 @@ func _build_pond_rules_settings_modal() -> void:
 	rcv.add_theme_constant_override("separation", 6)
 	rules_card.add_child(rcv)
 	var r_sec := Label.new()
-	r_sec.add_theme_font_size_override("font_size", 12)
+	r_sec.add_theme_font_size_override("font_size", 15)
 	r_sec.modulate = Color(0.98, 0.84, 0.36)
 	r_sec.text = "📜 ATURAN RESMI KOLAM AKTIF"
 	rcv.add_child(r_sec)
@@ -1425,7 +1556,7 @@ func _build_pond_rules_settings_modal() -> void:
 	_rules_modal_lbl = Label.new()
 	_rules_modal_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_rules_modal_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_rules_modal_lbl.add_theme_font_size_override("font_size", 12)
+	_rules_modal_lbl.add_theme_font_size_override("font_size", 15)
 	_rules_modal_lbl.modulate = Color(0.90, 0.95, 1.0)
 	r_scroll.add_child(_rules_modal_lbl)
 
@@ -1436,7 +1567,7 @@ func _build_pond_rules_settings_modal() -> void:
 	acv.add_theme_constant_override("separation", 8)
 	act_card.add_child(acv)
 	var ac_sec := Label.new()
-	ac_sec.add_theme_font_size_override("font_size", 12)
+	ac_sec.add_theme_font_size_override("font_size", 15)
 	ac_sec.modulate = Color(0.98, 0.84, 0.36)
 	ac_sec.text = "⚡ PINTASAN CEPAT"
 	acv.add_child(ac_sec)
@@ -1451,7 +1582,7 @@ func _build_pond_rules_settings_modal() -> void:
 	var shop_b := Button.new()
 	shop_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	shop_b.custom_minimum_size = Vector2(0, 48)
-	shop_b.add_theme_font_size_override("font_size", 12)
+	shop_b.add_theme_font_size_override("font_size", 15)
 	shop_b.text = "Toko Peralatan"
 	Art.primary(shop_b)
 	shop_b.pressed.connect(func(): AudioManager.play_ui_tap(); _close_rules_modal(); _drawer_modal.open_tab(2))
@@ -1461,7 +1592,7 @@ func _build_pond_rules_settings_modal() -> void:
 	var rec_b := Button.new()
 	rec_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rec_b.custom_minimum_size = Vector2(0, 48)
-	rec_b.add_theme_font_size_override("font_size", 12)
+	rec_b.add_theme_font_size_override("font_size", 15)
 	rec_b.text = "🏆 Rekor & Misi"
 	rec_b.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.11, 0.22, 0.28, 0.94), 12, Color(0.50, 0.85, 0.95, 0.42), 1))
 	rec_b.pressed.connect(func(): AudioManager.play_ui_tap(); _close_rules_modal(); _drawer_modal.open_tab(4))
@@ -1470,8 +1601,8 @@ func _build_pond_rules_settings_modal() -> void:
 
 	var fg_b := Button.new()
 	fg_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	fg_b.custom_minimum_size = Vector2(0, 36)
-	fg_b.add_theme_font_size_override("font_size", 12)
+	fg_b.custom_minimum_size = Vector2(0, 48)
+	fg_b.add_theme_font_size_override("font_size", 15)
 	fg_b.text = "📖 Panduan Ikan"
 	fg_b.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.11, 0.22, 0.28, 0.94), 12, Color(0.50, 0.85, 0.95, 0.42), 1))
 	fg_b.pressed.connect(func(): AudioManager.play_ui_tap(); _close_rules_modal(); _drawer_modal.open_tab(5))
@@ -1480,8 +1611,8 @@ func _build_pond_rules_settings_modal() -> void:
 
 	var soc_b := Button.new()
 	soc_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	soc_b.custom_minimum_size = Vector2(0, 36)
-	soc_b.add_theme_font_size_override("font_size", 12)
+	soc_b.custom_minimum_size = Vector2(0, 48)
+	soc_b.add_theme_font_size_override("font_size", 15)
 	soc_b.text = "Teman & Klan"
 	soc_b.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.11, 0.18, 0.25, 0.94), 12, Color(0.55, 0.78, 0.92, 0.35), 1))
 	soc_b.pressed.connect(func(): AudioManager.play_ui_tap(); _close_rules_modal(); _drawer_modal.open_tab(3))
@@ -1490,8 +1621,8 @@ func _build_pond_rules_settings_modal() -> void:
 
 	var guide_b := Button.new()
 	guide_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	guide_b.custom_minimum_size = Vector2(0, 36)
-	guide_b.add_theme_font_size_override("font_size", 12)
+	guide_b.custom_minimum_size = Vector2(0, 48)
+	guide_b.add_theme_font_size_override("font_size", 15)
 	guide_b.text = "Ulangi Tutorial"
 	guide_b.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.11, 0.18, 0.25, 0.94), 12, Color(0.55, 0.78, 0.92, 0.35), 1))
 	guide_b.pressed.connect(func():
@@ -1507,8 +1638,8 @@ func _build_pond_rules_settings_modal() -> void:
 
 	var leave_b := Button.new()
 	leave_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	leave_b.custom_minimum_size = Vector2(0, 36)
-	leave_b.add_theme_font_size_override("font_size", 12)
+	leave_b.custom_minimum_size = Vector2(0, 48)
+	leave_b.add_theme_font_size_override("font_size", 15)
 	leave_b.text = "Keluar Kolam"
 	leave_b.modulate = Color(1.0, 0.72, 0.72)
 	leave_b.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.26, 0.09, 0.11, 0.94), 12, Color(0.95, 0.35, 0.38, 0.65), 1))
@@ -1660,13 +1791,21 @@ func _build_auth_and_lobby_panels() -> void:
 	brand.add_child(logo_tr)
 	_auth_subtitle_lbl = Art.heading(auth_vbox, "Pilih lapakmu. Buru babon!", 17, Color("#cde3d9"))
 
+	_auth_id_lbl = Label.new()
+	_auth_id_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_auth_id_lbl.add_theme_font_size_override("font_size", 13)
+	_auth_id_lbl.modulate = Color("#ffd165")
+	auth_vbox.add_child(_auth_id_lbl)
+
 	_server_input = LineEdit.new()
 	_server_input.text = NetworkManager.http_base_url
 	_server_input.placeholder_text = "Server URL (http://127.0.0.1:8080)"
 	_server_input.visible = false
 
 	_name_input = LineEdit.new()
-	_name_input.text = AuthenticationManager.get_saved_display_name()
+	var saved_nm := AuthenticationManager.get_saved_display_name()
+	PlayerOnboarding.load_profile()
+	_name_input.text = saved_nm if not saved_nm.is_empty() else PlayerOnboarding.default_name()
 	_name_input.placeholder_text = "Nama Pemancing (3-24 karakter)"
 	auth_vbox.add_child(_name_input)
 
@@ -1984,9 +2123,7 @@ func _build_venue_browser() -> void:
 		AudioManager.play_ui_tap()
 		if not _event_is_live:
 			var wait_hms := _format_hms(int(_event_countdown_sec))
-			var msg_wait := "⏰ %s belum dimulai — tunggu %s lagi (tiket aman)." % [_event_title_str, wait_hms]
-			if LocalizationManager != null and LocalizationManager.current_lang != "id":
-				msg_wait = "⏰ %s hasn't started yet — %s remaining (ticket safe)." % [_event_title_str, wait_hms]
+			var msg_wait := LocalizationManager.t("event_not_started_fmt", [_event_title_str, wait_hms]) if LocalizationManager != null else ("⏰ %s belum dimulai — tunggu %s lagi (tiket aman)." % [_event_title_str, wait_hms])
 			_show_trophy_toast(msg_wait)
 			return
 		_auto_draw_on_join = true
@@ -2020,7 +2157,7 @@ func _build_venue_browser() -> void:
 
 	var qp_kocok_btn := Button.new()
 	qp_kocok_btn.custom_minimum_size = Vector2(158, 40)
-	qp_kocok_btn.add_theme_font_size_override("font_size", 12)
+	qp_kocok_btn.add_theme_font_size_override("font_size", 16)
 	qp_kocok_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.14, 0.28, 0.20, 0.94), 14, Color(0.98, 0.82, 0.28, 0.78), 1))
 	qp_kocok_btn.text = "🎲 Masuk + Kocok Lapak"
 	qp_kocok_btn.pressed.connect(func():
@@ -2277,6 +2414,14 @@ func _apply_localized_ui_texts() -> void:
 		_live_lb_hdr_btn.text = LocalizationManager.t("hud_standings_hdr")
 	if _kocok_btn != null:
 		_kocok_btn.text = LocalizationManager.t("hud_draw_short")
+		_kocok_btn.tooltip_text = LocalizationManager.t("hud_tip_draw")
+	if _lapak_pick_btn != null:
+		_lapak_pick_btn.text = LocalizationManager.t("hud_map_btn")
+		_lapak_pick_btn.tooltip_text = LocalizationManager.t("hud_tip_map")
+	if _sit_tap != null:
+		_sit_tap.tooltip_text = LocalizationManager.t("hud_tip_sit")
+	if _time_btn != null:
+		_time_btn.tooltip_text = LocalizationManager.t("hud_tip_time")
 	if _event_join_btn != null:
 		_event_join_btn.text = LocalizationManager.t("event_join_btn")
 	if _acc_inv_btn != null:
@@ -2287,13 +2432,28 @@ func _apply_localized_ui_texts() -> void:
 		_reconnect_lbl.text = LocalizationManager.t("ui_reconnecting_banner")
 	if _spectate_back_btn != null:
 		_spectate_back_btn.text = LocalizationManager.t("spec_back_btn")
+	if _lapak_map_north_lbl != null:
+		_lapak_map_north_lbl.text = LocalizationManager.t("lapak_map_north")
+	if _lapak_map_south_lbl != null:
+		_lapak_map_south_lbl.text = LocalizationManager.t("lapak_map_south")
+	for row in _ctrl_slider_rows:
+		var lbl: Label = row["label"]
+		var sl: HSlider = row["slider"]
+		if is_instance_valid(lbl) and is_instance_valid(sl):
+			lbl.text = "%s   %d%%" % [LocalizationManager.t(String(row["key"])), roundi(sl.value * 100)]
+	if _motion_strike_btn != null:
+		_motion_strike_btn.text = LocalizationManager.t("set_motion_strike")
+	if _motion_cal_btn != null:
+		_motion_cal_btn.text = LocalizationManager.t("set_motion_cal")
+	if _motion_hint_lbl != null:
+		_motion_hint_lbl.text = LocalizationManager.t("set_motion_hint_nosensor") if Input.get_accelerometer().is_zero_approx() else LocalizationManager.t("set_motion_hint_ok")
 	for ek in _emote_buttons.keys():
 		var ebtn: Button = _emote_buttons[ek]
 		if is_instance_valid(ebtn):
 			ebtn.text = LocalizationManager.t(String(ek))
 	_render_event_banner_text()
 	_refresh_lobby_pond_rules_preview()
-	_refresh_telemetry_bar()
+	_refresh_identity_labels()
 	_on_pond_atmosphere_updated(RoomManager.pond_conditions, RoomManager.pond_surface_clues, RoomManager.room_aroma_saturation)
 	if _lb_ctrl_ref != null:
 		_populate_live_lb_rows(_lb_ctrl_ref.entries)
@@ -2598,7 +2758,9 @@ func _on_live_leaderboard_updated(_mode: String, entries: Array) -> void:
 
 
 func _on_tourney_timer_updated(st: String, rem_sec: int) -> void:
-	_round_title_lbl.text = {"ENDING":"Selesai", "ACTIVE":"Turnamen", "WAITING":"Menunggu"}.get(st, "Turnamen")
+	var st_keys := {"ENDING": "tourney_st_ending", "ACTIVE": "tourney_st_active", "WAITING": "tourney_st_waiting"}
+	var st_key: String = String(st_keys.get(st, "tourney_st_active"))
+	_round_title_lbl.text = LocalizationManager.t(st_key) if LocalizationManager != null else {"ENDING": "Selesai", "ACTIVE": "Turnamen", "WAITING": "Menunggu"}.get(st, "Turnamen")
 	_round_clock_lbl.text = _format_hms(maxi(0, rem_sec))
 
 
@@ -2672,9 +2834,8 @@ func _refresh_quest_badge() -> void:
 
 
 func _on_lapak_lottery_drawn(st_id: int) -> void:
-	var wil: String = "ZONE A" if (LocalizationManager != null and LocalizationManager.current_lang != "id") else "WILAYAH A"
-	if st_id > 25:
-		wil = "ZONE B" if (LocalizationManager != null and LocalizationManager.current_lang != "id") else "WILAYAH B"
+	var zkey := "zone_b_label" if st_id > 25 else "zone_a_label"
+	var wil: String = LocalizationManager.t(zkey) if LocalizationManager != null else ("WILAYAH B" if st_id > 25 else "WILAYAH A")
 	_show_trophy_toast(LocalizationManager.t("ui_lottery_toast_fmt", [st_id, wil]) if LocalizationManager != null else ("🎲 UNDIAN PANITIA GALATAMA: ANDA MENDAPAT LAPAK #%02d (%s)!" % [st_id, wil]))
 
 
@@ -3206,8 +3367,26 @@ func _on_leave_pressed() -> void:
 		RoomManager.leave_online_room()
 
 
+func _refresh_identity_labels() -> void:
+	PlayerOnboarding.load_profile()
+	if _auth_id_lbl != null:
+		var id_txt := LocalizationManager.t("auth_id_fmt", [PlayerOnboarding.local_id]) if LocalizationManager != null else ("ID Pemain: %s" % PlayerOnboarding.local_id)
+		if not PlayerOnboarding.online_id.is_empty():
+			id_txt += LocalizationManager.t("auth_id_online_fmt", [PlayerOnboarding.online_id.left(8)]) if LocalizationManager != null else ("  •  Akun Online Siap (%s)" % PlayerOnboarding.online_id.left(8))
+		elif not PlayerOnboarding.saved:
+			id_txt += LocalizationManager.t("auth_id_storage_warn") if LocalizationManager != null else "  (Penyimpanan lokal terbatas)"
+		_auth_id_lbl.text = id_txt
+	if _name_input != null and _name_input.text.strip_edges().is_empty():
+		var saved_nm := AuthenticationManager.get_saved_display_name()
+		_name_input.text = saved_nm if not saved_nm.is_empty() else PlayerOnboarding.default_name()
+	_refresh_telemetry_bar()
+
+
 func _refresh_telemetry_bar() -> void:
-	var disp_name := AuthenticationManager.display_name if not AuthenticationManager.display_name.is_empty() else "Pemancing"
+	PlayerOnboarding.load_profile()
+	var disp_name := AuthenticationManager.display_name
+	if disp_name.is_empty():
+		disp_name = PlayerOnboarding.default_name() if not PlayerOnboarding.local_id.is_empty() else "Pemancing"
 	var lvl: int = maxi(1, int(AuthenticationManager.profile_data.get("level", 1)))
 	var xp: int = maxi(0, int(AuthenticationManager.profile_data.get("xp", 0)))
 	var xp_in_lvl: int = xp % 350

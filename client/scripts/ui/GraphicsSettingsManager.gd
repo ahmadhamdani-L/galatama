@@ -14,6 +14,7 @@ const SAVE_PATH := "user://galatama_graphics.cfg"
 
 signal preset_changed(new_preset: int)
 
+var camera_sensitivity := 1.0
 var current_preset: int = Preset.MEDIUM
 var _sun_light: DirectionalLight3D = null
 var _world_env: WorldEnvironment = null
@@ -28,6 +29,7 @@ func _ready() -> void:
 func _load_saved_preset() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(SAVE_PATH) == OK:
+		camera_sensitivity = clampf(float(cfg.get_value("camera", "sensitivity", 1.0)), 0.35, 2.0)
 		current_preset = clampi(int(cfg.get_value("graphics", "preset", Preset.MEDIUM)), Preset.LOW, Preset.HIGH)
 		return
 	# Safe conservative default for Android mobile devices when no saved preference exists
@@ -35,8 +37,14 @@ func _load_saved_preset() -> void:
 		current_preset = Preset.MEDIUM
 
 
+func set_camera_sensitivity(gain: float) -> void:
+	camera_sensitivity = clampf(gain, 0.35, 2.0)
+	_save_preset()
+
+
 func _save_preset() -> void:
 	var cfg := ConfigFile.new()
+	cfg.set_value("camera", "sensitivity", camera_sensitivity)
 	cfg.set_value("graphics", "preset", current_preset)
 	cfg.save(SAVE_PATH)
 
@@ -71,11 +79,12 @@ func apply_preset(preset_idx: int, persist: bool = true) -> void:
 
 		Preset.MEDIUM:
 			if vp != null:
-				vp.msaa_3d = Viewport.MSAA_2X
+				vp.msaa_3d = Viewport.MSAA_DISABLED
 				vp.scaling_3d_scale = 0.90
 			if _sun_light != null:
 				_sun_light.shadow_enabled = true
-				_sun_light.directional_shadow_max_distance = 45.0
+				_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+				_sun_light.directional_shadow_max_distance = 18.0
 			if _world_env != null and _world_env.environment != null:
 				_world_env.environment.glow_enabled = false
 			if _water_mat != null:
@@ -91,7 +100,8 @@ func apply_preset(preset_idx: int, persist: bool = true) -> void:
 				vp.scaling_3d_scale = 1.0
 			if _sun_light != null:
 				_sun_light.shadow_enabled = true
-				_sun_light.directional_shadow_max_distance = 72.0
+				_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+				_sun_light.directional_shadow_max_distance = 48.0
 			if _world_env != null and _world_env.environment != null:
 				_world_env.environment.glow_enabled = true
 				_world_env.environment.glow_intensity = 0.35
@@ -102,6 +112,8 @@ func apply_preset(preset_idx: int, persist: bool = true) -> void:
 			_configure_point_lights(32, 1.0)
 			_set_arena_low_mode(false)
 
+	if _detail_props_group != null:
+		_detail_props_group.get_parent()._apply_blended_atmosphere_lighting()
 	if persist:
 		_save_preset()
 	preset_changed.emit(current_preset)

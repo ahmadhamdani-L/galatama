@@ -217,23 +217,32 @@ class GalatamaJoystick extends Control:
 	signal vector_changed(vec: Vector2)
 
 	var output_vector: Vector2 = Vector2.ZERO
-	var _dragging: bool = false
+	var _pointer := -2
 
 	func _init() -> void:
-		custom_minimum_size = Vector2(126, 126)
+		custom_minimum_size = Vector2(146, 146)
+		visibility_changed.connect(reset)
+
+	func reset() -> void:
+		_pointer = -2
+		output_vector = Vector2.ZERO
+		vector_changed.emit(output_vector)
+		queue_redraw()
 
 	func _gui_input(event: InputEvent) -> void:
-		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-			if event.pressed:
-				_dragging = true
+		if event.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if event is InputEventScreenTouch or (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT):
+			var id: int = event.index if event is InputEventScreenTouch else -1
+			if event.pressed and _pointer == -2:
+				_pointer = id
 				_update_knob(event.position)
-			else:
-				_dragging = false
-				output_vector = Vector2.ZERO
-				vector_changed.emit(output_vector)
-				queue_redraw()
-		elif event is InputEventMouseMotion and _dragging:
+			elif not event.pressed and _pointer == id:
+				reset()
+			accept_event()
+		elif (event is InputEventScreenDrag and event.index == _pointer) or (event is InputEventMouseMotion and _pointer == -1):
 			_update_knob(event.position)
+			accept_event()
 
 	func _update_knob(local_pos: Vector2) -> void:
 		var center := size * 0.5
@@ -274,6 +283,7 @@ class CircularActionButton extends Control:
 	signal pressed()
 	signal hold_started()
 	signal hold_released()
+	signal hold_canceled()
 
 	var kind: String = "cast" # umpan | serok | reel | cast | chat | emote | gear
 	var caption: String = "CAST"
@@ -292,24 +302,45 @@ class CircularActionButton extends Control:
 		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		mouse_entered.connect(func(): _hover = true; queue_redraw())
 		mouse_exited.connect(func(): _hover = false; queue_redraw())
+		visibility_changed.connect(cancel_press)
+
+	var _pointer := -2
+
+	func cancel_press() -> void:
+		if _is_down:
+			_is_down = false
+			_pointer = -2
+			hold_canceled.emit()
+			queue_redraw()
+
+	func _notification(what: int) -> void:
+		if what in [NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_APPLICATION_PAUSED]:
+			cancel_press()
 
 	func _process(delta: float) -> void:
-		if is_primary_gold or highlight_active:
+		if is_visible_in_tree() and (is_primary_gold or highlight_active):
 			_pulse_t += delta * 3.4
 			queue_redraw()
 
 	func _gui_input(event: InputEvent) -> void:
-		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-			if event.pressed:
+		if event.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if event is InputEventScreenTouch or (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT):
+			var id: int = event.index if event is InputEventScreenTouch else -1
+			if event.pressed and not _is_down:
+				_pointer = id
 				_is_down = true
 				hold_started.emit()
-				queue_redraw()
-			else:
-				if _is_down:
+			elif not event.pressed and _is_down and _pointer == id:
+				if event.canceled:
+					cancel_press()
+				else:
 					_is_down = false
+					_pointer = -2
 					hold_released.emit()
 					pressed.emit()
-					queue_redraw()
+			queue_redraw()
+			accept_event()
 
 	func _draw() -> void:
 		var c := size * 0.5
@@ -370,7 +401,7 @@ class CircularActionButton extends Control:
 
 		if not caption.is_empty():
 			var font := ThemeDB.fallback_font
-			var fsize := 17 if is_primary_gold else 13
+			var fsize := 20 if is_primary_gold else 15
 			var text_pos := Vector2(0.0, c.y + (r * 0.58 if is_primary_gold else r * 0.66))
 			draw_string(font, text_pos, caption, HORIZONTAL_ALIGNMENT_CENTER, size.x, fsize, Color(0.98, 0.98, 0.98))
 
@@ -428,8 +459,8 @@ class CurvedPowerArcGauge extends Control:
 
 		var font := ThemeDB.fallback_font
 		var pct_str := "%d%%" % int(round(clampf(power_ratio, 0.0, 1.0) * 100.0))
-		draw_string(font, Vector2(68, 165), title_text, HORIZONTAL_ALIGNMENT_CENTER, 92, 15, Color(0.92, 0.96, 1.0))
-		draw_string(font, Vector2(68, 188), pct_str, HORIZONTAL_ALIGNMENT_CENTER, 92, 22, Color(1.0, 0.95, 0.75))
+		draw_string(font, Vector2(68, 158), title_text, HORIZONTAL_ALIGNMENT_CENTER, 112, 18, Color(0.92, 0.96, 1.0))
+		draw_string(font, Vector2(68, 191), pct_str, HORIZONTAL_ALIGNMENT_CENTER, 112, 29, Color(1.0, 0.95, 0.75))
 
 
 # ==============================================================================
@@ -645,18 +676,25 @@ class SpoolAndFishDirWidget extends Control:
 		draw_circle(sc, 3.6, Color(0.96, 0.82, 0.28))
 
 		var font := ThemeDB.fallback_font
-		var dir_str := "▲ POMPA TARIK"
+		var loc := get_tree().root.get_node_or_null("LocalizationManager") if get_tree() != null and get_tree().root != null else null
+		var dir_str: String = loc.t("duel_pump") if loc != null else "▲ POMPA TARIK"
 		var dir_col := Color(0.56, 0.96, 0.74)
 		if fight_phase == "mud_dive":
-			dir_str = "▼ NGEBOR LUMPUR"
+			dir_str = loc.t("tut_lift_t") if loc != null else "▼ NGEBOR LUMPUR"
 			dir_col = Color(1.0, 0.82, 0.24)
 		elif peeling:
-			dir_str = ("◀ LARI KIRI" if fish_pull_dir < 0.0 else "▶ LARI KANAN")
+			dir_str = (loc.t("duel_run_l") if fish_pull_dir < 0.0 else loc.t("duel_run_r")) if loc != null else ("◀ LARI KIRI" if fish_pull_dir < 0.0 else "▶ LARI KANAN")
 			dir_col = Color(1.0, 0.46, 0.24)
 		elif absf(fish_pull_dir) > 0.36:
-			dir_str = "◀ TARIK KIRI" if fish_pull_dir < 0.0 else "▶ TARIK KANAN"
+			dir_str = (loc.t("duel_pull_l") if fish_pull_dir < 0.0 else loc.t("duel_pull_r")) if loc != null else ("◀ TARIK KIRI" if fish_pull_dir < 0.0 else "▶ TARIK KANAN")
 			dir_col = Color(0.86, 0.94, 1.0)
-		var sub_str := ("Ulur %.1f m/s" % line_out_speed) if peeling else ("Gulung Aktif" if reel_in_rate > 0.15 else "Tahan Senar")
+		var sub_str: String = ""
+		if peeling:
+			sub_str = loc.t("duel_out_fmt", [line_out_speed]) if loc != null else ("Ulur %.1f m/s" % line_out_speed)
+		elif reel_in_rate > 0.15:
+			sub_str = loc.t("duel_reel_active") if loc != null else "Gulung Aktif"
+		else:
+			sub_str = loc.t("duel_ready") if loc != null else "Siaga"
 		draw_string(font, Vector2(42, 15), dir_str, HORIZONTAL_ALIGNMENT_LEFT, 126, 11, dir_col)
 		draw_string(font, Vector2(42, 30), sub_str, HORIZONTAL_ALIGNMENT_LEFT, 126, 10, Color(0.76, 0.86, 0.94))
 

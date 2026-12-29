@@ -95,7 +95,8 @@ func start_singleplayer_practice() -> void:
 	pond_rules_updated.emit(active_pond_rules, all_pond_rules)
 	local_station_id = 0
 	station_owners.clear()
-	_spawn_local_player(Vector3(0.0, 0.0, -15.5), 0.0, "Pemancing (Latihan Offline)")
+	var prac_name := LocalizationManager.t("practice_angler_name") if LocalizationManager != null else "Pemancing (Latihan Offline)"
+	_spawn_local_player(Vector3(0.0, 0.0, -15.5), 0.0, prac_name)
 	request_sit_station(13)
 	room_status_message.emit(LocalizationManager.t("ctrl_practice_ready") if LocalizationManager != null else "Latihan • Racik umpan sesuai aturan kolam untuk mulai memancing")
 
@@ -418,10 +419,10 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _envelope: Dictionary
 					dist_m,
 					float(payload.get("tension", 0.3)),
 					float(payload.get("rod_angle", 48.0)),
-					true,
+					_local_player.reeling,
 					bool(payload.get("can_land", false)),
 					float(payload.get("line_out_speed_mps", payload.get("line_out_speed", 0.0))),
-					float(payload.get("fish_pull_dir", 0.0)),
+					float(payload.get("fish_pull_axis", 0.0)),
 					float(payload.get("headshake_pulse", 0.0))
 				)
 				if _arena_node != null and _arena_node.get("fish_visuals") != null:
