@@ -42,13 +42,25 @@ func _ready() -> void:
 	if DisplayServer.get_name() == "headless":
 		_min_showcase_sec = 0.05
 		_shaders_ready = true
+		_begin_main_scene_load()
 	else:
 		_prewarmer = ShaderPrewarmerScript.new()
 		add_child(_prewarmer)
-		_prewarmer.prewarm_completed.connect(func(): _shaders_ready = true)
+		_prewarmer.prewarm_completed.connect(_on_shaders_prewarmed)
 		_prewarmer.start_prewarm()
 
-	var err := ResourceLoader.load_threaded_request(MAIN_SCENE_PATH, "PackedScene")
+
+func _on_shaders_prewarmed() -> void:
+	_shaders_ready = true
+	if not _threaded_started and not _transitioning:
+		_begin_main_scene_load()
+
+
+func _begin_main_scene_load() -> void:
+	if _threaded_started:
+		return
+	# use_sub_threads=false avoids Godot 4.5 concurrent GDScript preload() parse races on Windows/Android.
+	var err := ResourceLoader.load_threaded_request(MAIN_SCENE_PATH, "PackedScene", false)
 	_threaded_started = (err == OK)
 	if not _threaded_started:
 		call_deferred("_finish_to_main_fallback")
@@ -208,7 +220,7 @@ func _process(delta: float) -> void:
 
 	var paced_progress := clampf(_elapsed / maxf(0.05, _min_showcase_sec), 0.0, 1.0)
 	if not _shaders_ready and _elapsed >= 3.5:
-		_shaders_ready = true
+		_on_shaders_prewarmed()
 	var target_progress := minf(real_progress, paced_progress) if status != ResourceLoader.THREAD_LOAD_LOADED else paced_progress
 	_display_progress = lerpf(_display_progress, maxf(_display_progress, target_progress), minf(1.0, delta * 9.0))
 	if paced_progress >= 0.99 and status == ResourceLoader.THREAD_LOAD_LOADED:
@@ -260,4 +272,8 @@ func _finish_to_main_fallback() -> void:
 	if _transitioning:
 		return
 	_transitioning = true
-	get_tree().change_scene_to_file(MAIN_SCENE_PATH)
+	var packed := ResourceLoader.load(MAIN_SCENE_PATH, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE_DEEP) as PackedScene
+	if packed != null:
+		get_tree().change_scene_to_packed(packed)
+	else:
+		get_tree().change_scene_to_file(MAIN_SCENE_PATH)
