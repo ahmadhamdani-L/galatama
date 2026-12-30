@@ -4,9 +4,9 @@ services:
     container_name: galatama-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: galatama
-      POSTGRES_PASSWORD: galatama_dev_password
-      POSTGRES_DB: galatama
+      POSTGRES_USER: ${POSTGRES_USER:-galatama}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-galatama_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-galatama}
     ports:
       - "127.0.0.1:${GALATAMA_PG_PORT:-5432}:5432"
     volumes:
@@ -21,6 +21,8 @@ services:
       - ./backend/migrations/000008_season_pass_and_clan_war.up.sql:/docker-entrypoint-initdb.d/000008_season_pass_and_clan_war.up.sql:ro
       - ./backend/migrations/000009_audit_integrity_fixes.up.sql:/docker-entrypoint-initdb.d/000009_audit_integrity_fixes.up.sql:ro
       - ./backend/migrations/000010_outbox_and_catalog_sync.up.sql:/docker-entrypoint-initdb.d/000010_outbox_and_catalog_sync.up.sql:ro
+      - ./backend/migrations/000011_character_appearance.up.sql:/docker-entrypoint-initdb.d/000011_character_appearance.up.sql:ro
+      - ./backend/migrations/000012_social_competition_advanced.up.sql:/docker-entrypoint-initdb.d/000012_social_competition_advanced.up.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U galatama -d galatama"]
       interval: 5s
@@ -54,15 +56,19 @@ services:
     environment:
       APP_ENV: "${APP_ENV:-development}"
       SERVER_ADDR: ":8080"
-      DATABASE_URL: "postgres://galatama:galatama_dev_password@postgres:5432/galatama?sslmode=disable"
-      REDIS_URL: "redis://redis:6379/0"
+      DATABASE_URL: "${DATABASE_URL:-postgres://galatama:galatama_dev_password@postgres:5432/galatama?sslmode=disable}"
+      REDIS_URL: "${REDIS_URL:-redis://redis:6379/0}"
       JWT_SECRET: "${JWT_SECRET:-change-this-256bit-production-secret}"
       ADMIN_API_KEY: "${ADMIN_API_KEY:-}"
       ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-}"
       GOOGLE_OAUTH_CLIENT_ID: "${GOOGLE_OAUTH_CLIENT_ID:-}"
+      GOOGLE_PLAY_PACKAGE_NAME: "${GOOGLE_PLAY_PACKAGE_NAME:-id.galatama.online}"
+      GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: "${GOOGLE_PLAY_SERVICE_ACCOUNT_JSON:-}"
+      ADMOB_REWARDED_UNIT_ID: "${ADMOB_REWARDED_UNIT_ID:-ca-app-pub-6953774620667597/8029475623,ca-app-pub-6953774620667597/1063083340,ca-app-pub-6953774620667597/8404039826,ca-app-pub-6953774620667597/2522614023,ca-app-pub-6953774620667597/6270287343}"
+      ADMOB_SSV_PUBLIC_KEY_PEM: "${ADMOB_SSV_PUBLIC_KEY_PEM:-}"
       ADMOB_SSV_SECRET: "${ADMOB_SSV_SECRET:-}"
     ports:
-      - "${GALATAMA_HTTP_PORT:-8080}:8080"
+      - "${GALATAMA_BIND_ADDR:-127.0.0.1}:${GALATAMA_HTTP_PORT:-8080}:8080"
 
 volumes:
   postgres_data:
