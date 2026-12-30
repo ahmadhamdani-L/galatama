@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="id">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Privasi dan penghapusan akun · Galatama Indonesia Online</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f7f4;color:#143330;font:17px/1.55 system-ui,sans-serif}
+main{max-width:760px;margin:auto;padding:2rem 5% 4rem}h1,h2{line-height:1.18;letter-spacing:-.03em}
+h2{margin-top:1.7em}header{color:#00685b;font-weight:700}a{color:#00685b}form{background:white;border:1px solid #cee1d9;border-radius:16px;padding:1.4rem}
+label,button{display:block;font-weight:600;margin-top:16px}input,select,textarea,button{font:inherit;padding:.65em;border:1px solid #92aca3;border-radius:8px;width:100%;background:white;color:inherit}
+button{background:#00584e;color:white;cursor:pointer;font-weight:bold}small{display:block;margin-top:1em}section:target{scroll-margin-top:1em}
+</style>
+<main>
+<header>Galatama Indonesia Online</header>
+<h1>Kebijakan privasi</h1>
+<a href="#hapus">Ajukan penghapusan akun tanpa membuka game</a> · <a href="#komunitas">Aturan komunitas</a>
+<p>Tim Galatama Indonesia Online mengelola data agar pemain bisa masuk, menyimpan progres, mengikuti turnamen, dan melaporkan gangguan. Hubungi kami lewat <a href="#hapus">formulir privasi</a>.</p>
+<h2>Data yang kami gunakan</h2>
+<ul>
+<li>Saat pertama dibuka, game membuat ID lokal dan mencoba mendaftarkan akun tamu. Server menyimpan ID acak, informasi autentikasi dan profil. Login Google bersifat opsional dan menggunakan ID Google dan email.</li>
+<li>Server menyimpan progres, saldo, peralatan, resep, hasil tangkapan, klan, pertemanan, dan laporan chat. Pemain lain dapat melihat nama, tampilan karakter, statistik, klan, peringkat, dan pesan yang dikirim kepada mereka.</li>
+<li>Game mengirim peristiwa permainan, platform, versi aplikasi dan informasi galat untuk perbaikan layanan. Server memproses alamat jaringan untuk membatasi penyalahgunaan. Data sensor gerak diproses di perangkat untuk mengendalikan pancing.</li>
+<li>Bila fitur diaktifkan, Google Play menangani pembayaran. Server memeriksa bukti transaksi, menyimpan nomor pesanan dan hash token. Google AdMob dapat memproses pengenal perangkat, alamat IP, interaksi iklan dan diagnostik. Kami memakai ID pemain dan transaksi untuk memberi hadiah. Pilihan privasi iklan tersedia di menu Sosial bila diwajibkan. Lihat <a href="https://policies.google.com/privacy">kebijakan Google</a>.</li>
+</ul>
+<h2 id="komunitas">Aturan komunitas</h2>
+<p>Dilarang mengirim hinaan, ancaman, ujaran kebencian, konten seksual, spam, penipuan, atau data pribadi. Gunakan Lapor atau Blokir pada pesan. Moderator dapat meninjau laporan dan membatasi akun yang melanggar.</p>
+<section id="hapus">
+<h2>Penghapusan akun dan data</h2>
+<p>Di game, buka Sosial &amp; Profil, pilih Hapus Akun lalu konfirmasi. Tanpa aplikasi, kirim formulir di bawah. Tim kami akan menghubungi Anda untuk memeriksa kepemilikan. Mengirim permintaan tidak langsung menghapus akun.</p>
+<p>Data akun disimpan selama akun aktif. Penghapusan bersifat permanen dan mencakup profil, progres, saldo, inventaris, riwayat tangkapan, dan transaksi game di database utama. Salinan cadangan lokal kedaluwarsa mengikuti rotasi 14 hari. Google mengelola riwayat pembelian di akun Google secara terpisah. Data kontak formulir hanya digunakan untuk menindaklanjuti permintaan dan dihapus saat tiket ditutup.</p>
+<form method="post" action="/privacy/request">
+<strong>Hubungi tim Galatama</strong>
+<label for="kind">Permintaan</label>
+<select name="kind" id="kind"><option value="delete">Hapus akun dan data</option><option value="privacy">Pertanyaan atau koreksi data</option></select>
+<label for="contact">Email yang dapat dihubungi</label>
+<input type="email" name="contact" id="contact" required maxlength="254" autocomplete="email">
+<label for="player">ID atau nama pemain</label>
+<input name="player" id="player" maxlength="128" placeholder="Jika masih ingat">
+<label for="message">Keterangan tambahan</label>
+<textarea id="message" name="message" rows="3" maxlength="600"></textarea>
+<small>Jangan kirim kata sandi, kode verifikasi, atau token pembelian.</small>
+<button>Kirim permintaan</button>
+</form>
+</section>
+</main>
+</html>

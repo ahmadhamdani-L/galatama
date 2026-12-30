@@ -31,6 +31,11 @@ import (
 )
 
 type Options struct {
+	TrustProxy        bool
+	Production        bool
+	GoogleClientID    string
+	BillingEnabled    bool
+	AdsEnabled        bool
 	RootCtx           context.Context
 	Store             database.Store
 	Coordinator       redis.Coordinator
@@ -49,6 +54,10 @@ type Options struct {
 }
 
 type Instance struct {
+	trustProxy     bool
+	production     bool
+	adsEnabled     bool
+	billingEnabled bool
 	Store          database.Store
 	Coordinator    redis.Coordinator
 	Auth           *auth.Service
@@ -99,7 +108,9 @@ func NewInstance(opts Options) *Instance {
 	invSvc := inventory.NewService(opts.Store)
 	shopSvc := shop.NewService(opts.Store, econSvc)
 	monSvc := shop.NewMonetizationService(opts.Store, opts.ReceiptVerifier, opts.AdMobSecret)
-	if opts.AdMobPublicKeyPEM != "" {
+	if opts.Production {
+		monSvc.UseGoogleAdMobKeys()
+	} else if opts.AdMobPublicKeyPEM != "" {
 		_ = monSvc.SetAdMobECDSAPublicKeyPEM(opts.AdMobPublicKeyPEM)
 	}
 	friendsSvc := friends.NewService(opts.Store)
@@ -131,6 +142,7 @@ func NewInstance(opts Options) *Instance {
 	}
 
 	inst := &Instance{
+		trustProxy: opts.TrustProxy, production: opts.Production, adsEnabled: opts.AdsEnabled, billingEnabled: opts.BillingEnabled,
 		Store:          opts.Store,
 		Coordinator:    opts.Coordinator,
 		Auth:           authSvc,
@@ -152,7 +164,7 @@ func NewInstance(opts Options) *Instance {
 		AllowedOrigins: opts.AllowedOrigins,
 		StartedAt:      time.Now().UTC(),
 	}
-	inst.Handler = inst.buildMux()
+	inst.Handler = inst.buildMux(opts)
 
 	// Drain any undelivered tournament payouts from durable outbox on startup & periodically (B13 crash recovery).
 	if outbox, ok := opts.Store.(database.TournamentPayoutOutbox); ok {
@@ -182,8 +194,14 @@ func NewInstance(opts Options) *Instance {
 	return inst
 }
 
-func (inst *Instance) buildMux() http.Handler {
+func (inst *Instance) buildMux(opts Options) http.Handler {
 	mux := http.NewServeMux()
+	inst.privacyRoutes(mux)
+	mobileConfig := map[string]any{"google_web_client_id": opts.GoogleClientID, "billing": opts.BillingEnabled, "ads": opts.AdsEnabled}
+	mux.HandleFunc("GET /api/v1/mobile/config", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, mobileConfig)
+	})
 
 	mux.HandleFunc("GET /healthz", inst.handleHealthz)
 	mux.HandleFunc("GET /metrics", inst.handleMetrics)
@@ -330,33 +348,33 @@ func (inst *Instance) handleMetrics(w http.ResponseWriter, _ *http.Request) {
 	m := inst.Gateway.Metrics()
 	rmm := inst.Matchmaking.AggregateRoomMetrics()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"uptime_sec":              time.Since(inst.StartedAt).Seconds(),
-		"active_rooms":            inst.Matchmaking.ActiveRoomCount(),
-		"active_players":          inst.Matchmaking.ActivePlayerCount(),
-		"active_encounters":       rmm.ActiveEncounters,
-		"valid_catches_total":     rmm.ValidCatches,
-		"foul_hooks_total":        rmm.FoulHooks,
-		"escapes_or_snaps_total":  rmm.EscapesOrSnaps,
-		"room_tick_delay_avg_ms":  rmm.TickDelayAvgMs,
-		"room_tick_delay_max_ms":  rmm.TickDelayMaxMs,
-		"room_max_queue_depth":    rmm.MaxCmdQueueDepth,
-		"room_dropped_cmds":       rmm.DroppedCmds,
-		"connected_sockets":       m.ConnectedSockets.Load(),
-		"messages_in":             m.MessagesIn.Load(),
-		"messages_out":            m.MessagesOut.Load(),
-		"bytes_in":                m.BytesIn.Load(),
-		"bytes_out":               m.BytesOut.Load(),
-		"errors_out":              m.ErrorsOut.Load(),
-		"ws_dropped_frames":       m.DroppedFrames.Load(),
-		"ws_queue_high_water":     m.QueueHighWater.Load(),
-		"goroutines":              runtime.NumGoroutine(),
-		"heap_alloc_bytes":        mem.HeapAlloc,
-		"heap_inuse_bytes":        mem.HeapInuse,
-		"sys_memory_bytes":        mem.Sys,
-		"num_gc":                  mem.NumGC,
-		"cpu_user_ms":             cpuUserMs,
-		"cpu_sys_ms":              cpuSysMs,
-		"security_events":         len(inst.Auditor.RecentEvents()),
+		"uptime_sec":             time.Since(inst.StartedAt).Seconds(),
+		"active_rooms":           inst.Matchmaking.ActiveRoomCount(),
+		"active_players":         inst.Matchmaking.ActivePlayerCount(),
+		"active_encounters":      rmm.ActiveEncounters,
+		"valid_catches_total":    rmm.ValidCatches,
+		"foul_hooks_total":       rmm.FoulHooks,
+		"escapes_or_snaps_total": rmm.EscapesOrSnaps,
+		"room_tick_delay_avg_ms": rmm.TickDelayAvgMs,
+		"room_tick_delay_max_ms": rmm.TickDelayMaxMs,
+		"room_max_queue_depth":   rmm.MaxCmdQueueDepth,
+		"room_dropped_cmds":      rmm.DroppedCmds,
+		"connected_sockets":      m.ConnectedSockets.Load(),
+		"messages_in":            m.MessagesIn.Load(),
+		"messages_out":           m.MessagesOut.Load(),
+		"bytes_in":               m.BytesIn.Load(),
+		"bytes_out":              m.BytesOut.Load(),
+		"errors_out":             m.ErrorsOut.Load(),
+		"ws_dropped_frames":      m.DroppedFrames.Load(),
+		"ws_queue_high_water":    m.QueueHighWater.Load(),
+		"goroutines":             runtime.NumGoroutine(),
+		"heap_alloc_bytes":       mem.HeapAlloc,
+		"heap_inuse_bytes":       mem.HeapInuse,
+		"sys_memory_bytes":       mem.Sys,
+		"num_gc":                 mem.NumGC,
+		"cpu_user_ms":            cpuUserMs,
+		"cpu_sys_ms":             cpuSysMs,
+		"security_events":        len(inst.Auditor.RecentEvents()),
 	})
 }
 
@@ -584,8 +602,13 @@ func (inst *Instance) rateLimitHTTP(limit int, window time.Duration, next http.H
 		if err != nil || ip == "" {
 			ip = r.RemoteAddr
 		}
+		if inst.trustProxy {
+			if real := net.ParseIP(r.Header.Get("X-Real-IP")); real != nil {
+				ip = real.String()
+			}
+		}
 		// Bypass tight IP limits for loopback during local 50-player load testing
-		if ip != "127.0.0.1" && ip != "::1" && ip != "localhost" {
+		if inst.production || ip != "127.0.0.1" && ip != "::1" && ip != "localhost" {
 			allowed, err := inst.Coordinator.AllowRateLimit(r.Context(), "http:"+r.URL.Path+":"+ip, limit, window)
 			if err == nil && !allowed {
 				writeError(w, http.StatusTooManyRequests, "ERR_RATE_LIMITED", "too many requests")
@@ -622,7 +645,7 @@ func (inst *Instance) withSecurityAndRecover(next http.Handler) http.Handler {
 			}
 		}
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Admin-Key")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return

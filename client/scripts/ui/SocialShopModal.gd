@@ -95,6 +95,12 @@ func setup(p_chat: Node, p_lb: Node, p_tourney: Node, _card_style: StyleBoxFlat,
 		chat_ctrl.clan_war_matches_updated.connect(func(_m): _rebuild_social_tab())
 		chat_ctrl.social_feedback.connect(func(msg): _set_feedback(String(msg)))
 
+	InventoryController.mobile_changed.connect(func():
+		if visible:
+			_rebuild_shop_tab()
+			_rebuild_social_tab()
+			_rebuild_quests_tab()
+	)
 	InventoryController.shop_catalog_loaded.connect(func(_c): _rebuild_shop_tab())
 	InventoryController.inventory_loaded.connect(func(_i, _p): _rebuild_shop_tab())
 	InventoryController.action_feedback.connect(func(msg): _set_feedback(String(msg)))
@@ -1351,6 +1357,13 @@ func _rebuild_shop_tab() -> void:
 
 	# 1. Top Featured Tournament Passes, 2x Ad Free Ticket & Fast Craft Banner Cards
 	if _shop_filter == "all":
+		for sku in InventoryController.play_products:
+			var item: Dictionary = InventoryController.play_products[sku]
+			var purchase_button := Button.new()
+			purchase_button.text = "%s  ·  %s" % [item.title, item.price]
+			purchase_button.custom_minimum_size.y = 48
+			purchase_button.pressed.connect(InventoryController.purchase_google_play_sku.bind(sku))
+			_shop_box.add_child(purchase_button)
 		var ad_st: Dictionary = InventoryController.ad_ticket_status
 		var watched: int = int(ad_st.get("ads_watched_toward_next", 0))
 		var req_ads: int = maxi(1, int(ad_st.get("ads_required_per_ticket", 2)))
@@ -1358,6 +1371,7 @@ func _rebuild_shop_tab() -> void:
 		var cap_tix: int = int(ad_st.get("daily_ticket_cap", 6))
 
 		var ad_card := PanelContainer.new()
+		ad_card.visible = InventoryController.ad_ui_available()
 		ad_card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.11, 0.24, 0.20, 0.96), 14, Color(0.36, 0.94, 0.64, 0.78), 2))
 		_shop_box.add_child(ad_card)
 		var ad_row := HBoxContainer.new()
@@ -2321,20 +2335,20 @@ func _rebuild_social_tab() -> void:
 	var lv := HBoxContainer.new()
 	lv.add_theme_constant_override("separation", 8)
 	link_card.add_child(lv)
-	var g_in := LineEdit.new()
-	g_in.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	g_in.secret = true
-	g_in.placeholder_text = LocalizationManager.t("soc_google_ph") if LocalizationManager != null else "Token Google Sign-In untuk cadangkan progres akun Guest..."
-	lv.add_child(g_in)
 	var g_btn := Button.new()
-	g_btn.text = LocalizationManager.t("soc_link_google") if LocalizationManager != null else "Tautkan Google"
-	g_btn.custom_minimum_size = Vector2(0, 44)
-	g_btn.pressed.connect(func():
-		if not g_in.text.strip_edges().is_empty():
-			AuthenticationManager.link_guest_to_google(g_in.text.strip_edges())
-			g_in.text = ""
-	)
+	g_btn.text = LocalizationManager.t("soc_link_google")
+	g_btn.visible = not InventoryController.google_client.is_empty()
+	g_btn.pressed.connect(func(): InventoryController.google_sign_in(true))
 	lv.add_child(g_btn)
+	var privacy := Button.new()
+	privacy.text = LocalizationManager.t("privacy_rules")
+	privacy.pressed.connect(func(): OS.shell_open(NetworkManager.PRODUCTION_HTTP_URL + "/privacy"))
+	lv.add_child(privacy)
+	if InventoryController.privacy_options_required:
+		var options := Button.new()
+		options.text = LocalizationManager.t("privacy_ads")
+		options.pressed.connect(InventoryController.show_ad_privacy_options)
+		lv.add_child(options)
 
 	# 5. Privacy & Permanent Account Deletion (Google Play Data Safety S07)
 	var del_card := PanelContainer.new()
@@ -2456,6 +2470,7 @@ func _rebuild_quests_tab() -> void:
 	var rem_daily_ad: int = InventoryController.get_ad_remaining("double_daily_reward")
 	var cap_daily_ad: int = int(InventoryController.ad_ticket_status.get("double_daily_cap", 4))
 	var daily_ad_card := PanelContainer.new()
+	daily_ad_card.visible = InventoryController.ad_ui_available()
 	daily_ad_card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.24, 0.17, 0.04, 0.95), 14, Color(1.0, 0.84, 0.28, 0.78), 1))
 	_quests_box.add_child(daily_ad_card)
 	var da_row := HBoxContainer.new()

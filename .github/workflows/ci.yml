@@ -1,4 +1,4 @@
-name: Galatama CI — Go Race + Live Postgres 16 & Redis 7
+name: Galatama CI — backend, Godot and Android
 
 on:
   push:
@@ -44,11 +44,12 @@ jobs:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
 
-      - name: Apply & verify SQL migrations 000001..000010 (up -> down -> up)
+      - name: Apply & verify all SQL migrations (up -> down -> up)
         env:
           PGPASSWORD: galatama_dev_password
         run: |
           sudo apt-get update && sudo apt-get install -y postgresql-client
+          createdb -h 127.0.0.1 -U galatama gala_upgrade_qa
           for f in backend/migrations/0000*.up.sql; do
             echo "Applying UP $f ..."
             psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U galatama -d galatama -f "$f"
@@ -72,6 +73,7 @@ jobs:
         working-directory: backend
         env:
           TEST_DATABASE_URL: postgres://galatama:galatama_dev_password@127.0.0.1:5432/galatama?sslmode=disable
+          TEST_UPGRADE_URL: postgres://galatama:galatama_dev_password@127.0.0.1:5432/gala_upgrade_qa?sslmode=disable
           TEST_REDIS_URL: redis://127.0.0.1:6379/0
         run: go test -count=1 -race ./...
 
@@ -82,15 +84,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Verify 3D GLB, 26 Audio WAV & 5-Language Keys
+      - name: Verify 3D GLB, WAV/OGG & 5-Language Keys
         run: |
           python3 - <<'EOF'
-          import glob, json, os, sys
+          import glob, json, os, re
+          from pathlib import Path
           glbs = glob.glob("client/assets/models/**/*.glb", recursive=True)
-          wavs = glob.glob("client/assets/audio/*.wav")
-          print(f"Found {len(glbs)} GLB models and {len(wavs)} WAV audio assets")
+          manager = Path("client/scripts/audio/AudioManager.gd").read_text()
+          audio = set(re.findall(r'"res://(assets/audio/[^"]+\.(?:wav|ogg))"', manager))
           assert len(glbs) >= 24, f"Expected >=24 GLB models, got {len(glbs)}"
-          assert len(wavs) >= 26, f"Expected >=26 WAV audio files, got {len(wavs)}"
+          assert len(audio) >= 32, f"Only {len(audio)} audio references found"
+          for name in sorted(audio):
+              with (Path("client") / name).open("rb") as sound:
+                  assert sound.read(4) == (b"RIFF" if name.endswith(".wav") else b"OggS"), name
+          print(f"Verified {len(glbs)} models and {len(audio)} audio references")
           assert os.path.exists("docs/PRIVACY_POLICY.md"), "Missing docs/PRIVACY_POLICY.md"
           locales = {}
           for lang in ("id", "en", "th", "vi", "pt"):
@@ -103,3 +110,54 @@ jobs:
               assert set(locales[lang].keys()) == base_keys, f"Locale key mismatch in {lang}.json"
           print(f"CLIENT_INTEGRITY_OK ({len(base_keys)} keys x 5 languages)")
           EOF
+
+  android:
+    name: Godot 4.5.2 gameplay and Android export
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Godot and Android templates
+        working-directory: ${{ runner.temp }}
+        run: |
+          release=https://github.com/godotengine/godot-builds/releases/download/4.5.2-stable
+          editor=Godot_v4.5.2-stable_linux.x86_64
+          templates=Godot_v4.5.2-stable_export_templates.tpz
+          for file in "$editor.zip" "$templates" SHA512-SUMS.txt; do
+            curl --retry 3 -fsSL "$release/$file" -o "$file"
+          done
+          for file in "$editor.zip" "$templates"; do
+            grep -F " $file" SHA512-SUMS.txt | sha512sum --check -
+          done
+          unzip -q "$editor.zip"
+          install -m 755 "$editor" godot
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          dest="$HOME/.local/share/godot/export_templates/4.5.2.stable"
+          mkdir -p "$dest"
+          unzip -qj "$templates" 'templates/android*' 'templates/version.txt' -d "$dest"
+      - name: Verify gameplay, purchases, chat and first launch
+        run: bash tools/check_release_client.sh
+      - name: Export and inspect the unsigned AAB
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;35.0.1'
+          mkdir -p "$HOME/.config/godot" build/android
+          cat > "$HOME/.config/godot/editor_settings-4.5.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/java_sdk_path = "$JAVA_HOME"
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          EOF
+          cp client/android_export_preset.example.cfg client/export_presets.cfg
+          python3 tools/prepare_android.py
+          godot --headless --path client --import
+          godot --headless --path client --export-release "Android Release Unsigned" "$PWD/build/android/ci.aab"
+          python3 tools/check_android_bundle.py build/android/ci.aab

@@ -21,6 +21,46 @@ var _http_cw_matches: HTTPRequest
 var _http_action: HTTPRequest
 var _social_queue: Array[Dictionary] = []
 var _social_inflight: bool = false
+var _terms_dialog: ConfirmationDialog
+var _accepted_by := ""
+
+const CHAT_POLICY := "2026-12-30"
+
+func _may_send(send_after_accept: Callable) -> bool:
+	var uid := AuthenticationManager.player_id
+	if uid.is_empty():
+		return false
+	var key := (uid + CHAT_POLICY).sha256_text()
+	if _accepted_by == key:
+		return true
+	var settings := ConfigFile.new()
+	var path := "user://community_rules.cfg"
+	if settings.load(path) == OK and settings.get_value("accepted", key, false):
+		_accepted_by = key
+		return true
+	if is_instance_valid(_terms_dialog):
+		return false
+	var popup := ConfirmationDialog.new()
+	_terms_dialog = popup
+	add_child(popup)
+	popup.title = LocalizationManager.t("community_title")
+	popup.dialog_text = LocalizationManager.t("community_text")
+	popup.dialog_autowrap = true
+	popup.ok_button_text = LocalizationManager.t("community_accept")
+	popup.add_button(LocalizationManager.t("privacy_rules"), true, "policy")
+	popup.custom_action.connect(func(_action): OS.shell_open(NetworkManager.PRODUCTION_HTTP_URL + "/privacy"))
+	popup.canceled.connect(popup.queue_free)
+	popup.confirmed.connect(func():
+		popup.queue_free()
+		if AuthenticationManager.player_id != uid:
+			return
+		settings.set_value("accepted", key, true)
+		settings.save(path)
+		_accepted_by = key
+		send_after_accept.call()
+	)
+	popup.popup_centered(Vector2i(490, 264))
+	return false
 
 
 func _ready() -> void:
@@ -53,6 +93,8 @@ func send_room_chat(message_text: String) -> void:
 	var clean := message_text.strip_edges()
 	if clean.is_empty() or clean.length() > 160:
 		return
+	if not _may_send(send_room_chat.bind(clean)):
+		return
 	NetworkManager.send_message("CHAT_MESSAGE", {
 		"channel": "room",
 		"message": clean,
@@ -62,6 +104,8 @@ func send_room_chat(message_text: String) -> void:
 func send_whisper_chat(target_player_id: String, message_text: String) -> void:
 	var clean := message_text.strip_edges()
 	if clean.is_empty() or target_player_id.is_empty():
+		return
+	if not _may_send(send_whisper_chat.bind(target_player_id, clean)):
 		return
 	NetworkManager.send_message("CHAT_MESSAGE", {
 		"channel": "whisper",

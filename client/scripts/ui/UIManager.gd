@@ -34,7 +34,7 @@ var _lang_btn_lobby: Button
 var _auth_guest_btn: Button
 var _auth_practice_btn: Button
 var _auth_subtitle_lbl: Label
-var _auth_more_btn: Button
+
 var _lobby_heading_lbl: Label
 var _lobby_venue_title_lbl: Label
 var _lobby_bag_btn: Button
@@ -163,7 +163,7 @@ var _pond_event_banner: PanelContainer # PondEventBanner
 # Auth & Lobby inputs
 var _server_input: LineEdit
 var _name_input: LineEdit
-var _google_token_input: LineEdit
+
 var _auth_status_lbl: Label
 var _venue_index := 0
 var _lobby_venue_cards: Array[Button] = []
@@ -1914,16 +1914,12 @@ func _build_auth_and_lobby_panels() -> void:
 	auth_vbox.add_child(guest_btn)
 	_auth_guest_btn = guest_btn
 
-	var g_hbox := HBoxContainer.new()
-	g_hbox.visible = false
-	_google_token_input = LineEdit.new()
-	_google_token_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_google_token_input.placeholder_text = "Google ID Token (OAuth2)"
-	g_hbox.add_child(_google_token_input)
 	var g_btn := Button.new()
-	g_btn.text = "Google Sign-In"
+	g_btn.text = LocalizationManager.t("auth_google_btn")
 	g_btn.pressed.connect(_on_google_login_pressed)
-	g_hbox.add_child(g_btn)
+	g_btn.visible = not InventoryController.google_client.is_empty()
+	InventoryController.mobile_changed.connect(func(): g_btn.visible = not InventoryController.google_client.is_empty())
+	auth_vbox.add_child(g_btn)
 
 	var practice_btn := Button.new()
 	practice_btn.text = "Latihan tanpa internet"
@@ -1939,19 +1935,21 @@ func _build_auth_and_lobby_panels() -> void:
 			LocalizationManager.cycle_language()
 	)
 	auth_vbox.add_child(_lang_btn_auth)
-	var more := Button.new()
-	more.text = "Google dan pengaturan server"
-	more.flat = true
-	more.toggle_mode = true
-	more.toggled.connect(func(open):
-		g_hbox.visible = open
-		_server_input.visible = open
-	)
-	auth_vbox.add_child(more)
-	_auth_more_btn = more
+	var links := HBoxContainer.new()
+	links.alignment = BoxContainer.ALIGNMENT_CENTER
+	auth_vbox.add_child(links)
+	var policy := Button.new()
+	policy.flat = true
+	policy.text = LocalizationManager.t("privacy_delete")
+	policy.pressed.connect(func(): OS.shell_open(NetworkManager.PRODUCTION_HTTP_URL + "/privacy"))
+	links.add_child(policy)
+	if OS.is_debug_build() and OS.get_name() != "Android":
+		var more := Button.new()
+		more.text = "Server QA"
+		more.flat = true
+		more.pressed.connect(func(): _server_input.visible = not _server_input.visible)
+		links.add_child(more)
 	auth_vbox.add_child(_server_input)
-	auth_vbox.add_child(g_hbox)
-	_google_token_input.secret = true
 
 	_auth_status_lbl = Label.new()
 	_auth_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -2445,11 +2443,7 @@ func _on_guest_login_pressed() -> void:
 
 
 func _on_google_login_pressed() -> void:
-	NetworkManager.configure_server_url(_server_input.text)
-	if _google_token_input.text.strip_edges().is_empty():
-		_auth_status_lbl.text = LocalizationManager.t("ui_enter_gtoken") if LocalizationManager != null else "Masukkan Google ID Token dari SDK Google Sign-In."
-		return
-	AuthenticationManager.login_with_google(_google_token_input.text.strip_edges(), _name_input.text)
+	InventoryController.google_sign_in(false, _name_input.text)
 
 
 func _on_offline_practice_pressed() -> void:
@@ -2483,8 +2477,6 @@ func _apply_localized_ui_texts() -> void:
 		_auth_guest_btn.text = LocalizationManager.t("auth_guest_btn")
 	if _auth_practice_btn != null:
 		_auth_practice_btn.text = LocalizationManager.t("auth_offline_btn")
-	if _auth_more_btn != null:
-		_auth_more_btn.text = LocalizationManager.t("auth_more_btn")
 	if _lobby_heading_lbl != null:
 		_lobby_heading_lbl.text = LocalizationManager.t("lobby_heading")
 	if _lobby_venue_title_lbl != null and _venue_index >= 0 and _venue_index < PONDS.size():
@@ -2731,6 +2723,9 @@ func _refresh_zero_ticket_modal() -> void:
 	if _zero_ticket_body_lbl != null:
 		_zero_ticket_body_lbl.text = LocalizationManager.t("ad_zero_tix_body_fmt", [watched, req_ads, rem_tix, cap_tix]) if LocalizationManager != null else ("Kamu butuh 1 Tiket untuk masuk Turnamen Resmi. Tonton 2 iklan singkat untuk dapat 1 Tiket GRATIS (Progres: %d/%d · Sisa jatah: %d/%d hari ini), atau beli satuan di Toko!" % [watched, req_ads, rem_tix, cap_tix])
 	if _zero_ticket_ad_btn != null:
+		_zero_ticket_ad_btn.visible = InventoryController.ad_ui_available()
+		if not _zero_ticket_ad_btn.visible:
+			_zero_ticket_body_lbl.text = LocalizationManager.t("ad_zero_tix_shop_btn")
 		_zero_ticket_ad_btn.disabled = (rem_tix <= 0)
 		_zero_ticket_ad_btn.text = (LocalizationManager.t("ad_ticket_cap") if rem_tix <= 0 else LocalizationManager.t("ad_ticket_btn_fmt", [watched, req_ads])) if LocalizationManager != null else ("Tonton Iklan (%d/%d → +1 Tiket)" % [watched, req_ads])
 	if _zero_ticket_shop_btn != null:

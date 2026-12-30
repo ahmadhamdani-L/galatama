@@ -147,6 +147,11 @@ func _run() -> void:
 	npc.close_dialog()
 
 	main.queue_free()
+	await process_frame
+	var audio = root.get_node("AudioManager")
+	audio.set_process(false)
+	for player in audio.find_children("*", "AudioStreamPlayer", true, false):
+		player.stop()
 	await create_timer(0.15).timeout
 	print("P1_P2_AUDIT_SUMMARY: checks=%d failed=%d" % [_checks, _failed])
 	quit(0 if _failed == 0 else 1)

@@ -203,6 +203,9 @@ func _cleanup_and_quit() -> void:
 	if am != null:
 		am.set_pond_ambience_active(false)
 		am.set_lobby_bgm_active(false)
+		am.set_process(false)
+		for player in am.find_children("*", "AudioStreamPlayer", true, false):
+			player.stop()
 	var net = root.get_node_or_null("NetworkManager")
 	if net != null:
 		net.disconnect_cleanly()

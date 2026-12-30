@@ -47,32 +47,32 @@ type User struct {
 }
 
 type PlayerProfile struct {
-	UserID          string    `json:"user_id"`
-	DisplayName     string    `json:"display_name"`
-	AvatarID        string    `json:"avatar_id"`
-	CharacterSkin     string    `json:"character_skin"`
-	HatCosmetic       string    `json:"hat_cosmetic"`
-	StarlightCosmetic string    `json:"starlight_cosmetic,omitempty"`
-	Gender            string    `json:"gender"`
-	Hairstyle         string    `json:"hairstyle"`
-	HairColor         string    `json:"hair_color"`
-	SkinTone          string    `json:"skin_tone"`
-	WearCap           bool      `json:"wear_cap"`
-	Level             int       `json:"level"`
-	XP              int64     `json:"xp"`
-	VIPTier         int        `json:"vip_tier"`
-	VIPExpiresAt    *time.Time `json:"vip_expires_at,omitempty"`
-	TotalCatches    int        `json:"total_catches"`
-	HeaviestCatchKg float64    `json:"heaviest_catch_kg"`
-	TournamentsWon  int        `json:"tournaments_won"`
-	EquippedRodID   string     `json:"equipped_rod_id"`
-	EquippedReelID  string     `json:"equipped_reel_id"`
-	EquippedLineID  string     `json:"equipped_line_id"`
-	EquippedHookID  string     `json:"equipped_hook_id"`
-	EquippedBaitID  string     `json:"equipped_bait_id"`
-	ClanTag         string     `json:"clan_tag,omitempty"`
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	UserID            string     `json:"user_id"`
+	DisplayName       string     `json:"display_name"`
+	AvatarID          string     `json:"avatar_id"`
+	CharacterSkin     string     `json:"character_skin"`
+	HatCosmetic       string     `json:"hat_cosmetic"`
+	StarlightCosmetic string     `json:"starlight_cosmetic,omitempty"`
+	Gender            string     `json:"gender"`
+	Hairstyle         string     `json:"hairstyle"`
+	HairColor         string     `json:"hair_color"`
+	SkinTone          string     `json:"skin_tone"`
+	WearCap           bool       `json:"wear_cap"`
+	Level             int        `json:"level"`
+	XP                int64      `json:"xp"`
+	VIPTier           int        `json:"vip_tier"`
+	VIPExpiresAt      *time.Time `json:"vip_expires_at,omitempty"`
+	TotalCatches      int        `json:"total_catches"`
+	HeaviestCatchKg   float64    `json:"heaviest_catch_kg"`
+	TournamentsWon    int        `json:"tournaments_won"`
+	EquippedRodID     string     `json:"equipped_rod_id"`
+	EquippedReelID    string     `json:"equipped_reel_id"`
+	EquippedLineID    string     `json:"equipped_line_id"`
+	EquippedHookID    string     `json:"equipped_hook_id"`
+	EquippedBaitID    string     `json:"equipped_bait_id"`
+	ClanTag           string     `json:"clan_tag,omitempty"`
+	CreatedAt         time.Time  `json:"created_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
 }
 
 // IsVIPActive returns true only when the player has a VIP tier and their expiry timestamp is still in the future.
@@ -144,10 +144,11 @@ type RetentionStateRecord struct {
 }
 
 type AdTicketStateRecord struct {
-	UserID             string `json:"user_id"`
-	UTCDate            string `json:"utc_date"`
-	WatchedTowardNext  int    `json:"watched_toward_next"`
-	TicketsEarnedToday int    `json:"tickets_earned_today"`
+	DoubleCatch, FreeRepair, DoubleDaily, EmergencyBait int
+	UserID                                              string `json:"user_id"`
+	UTCDate                                             string `json:"utc_date"`
+	WatchedTowardNext                                   int    `json:"watched_toward_next"`
+	TicketsEarnedToday                                  int    `json:"tickets_earned_today"`
 }
 
 type GlobalRankEntry struct {
@@ -197,6 +198,8 @@ func ComputeSeasonRankTier(heaviestKg float64, totalCatches int, xp int64) strin
 
 // Store abstracts authoritative persistence so gameplay services remain transport- and DB-driver agnostic.
 type Store interface {
+	WithPurchase(ctx context.Context, userID string, apply func(context.Context) error) error
+	ClaimAdCatch(ctx context.Context, userID, catch string) (bool, error)
 	Mode() string
 	Ping(ctx context.Context) error
 	Close() error

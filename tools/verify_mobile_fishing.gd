@@ -235,7 +235,9 @@ func _run() -> void:
 		check(viewport.encloses(control.get_global_rect()), "fight control in viewport " + control.name)
 	Input.set_accelerometer(rest * 0.70)
 	await frames(10)
-	check(fight.current_rod_angle < 40 and fight.current_reel_rate > 0.4, "lower to reel")
+	check(fight.current_rod_angle < 40, "lower rod with motion")
+	var reel_allowed: bool = fight.current_phase != "fish_run" and fight.current_tension < 0.76 and not fight.can_land
+	check((fight.current_reel_rate > 0.4) == reel_allowed, "reel only when safe during " + fight.current_phase)
 	fish.request_cancel_cast()
 	Input.set_accelerometer(rest)
 	fish.request_attach_bait()

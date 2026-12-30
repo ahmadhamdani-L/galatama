@@ -14,6 +14,7 @@ signal season_info_updated(season_info: Dictionary, pending_rewards: Array)
 signal pond_presets_updated()
 signal clan_war_updated(entries: Array)
 signal ad_reward_requested(placement: String, custom_data: String)
+signal reward_incomplete(custom_data: String)
 signal interstitial_shown(reason: String)
 
 const PRESET_SAVE_PATH := "user://pond_loadout_presets.cfg"
@@ -76,6 +77,18 @@ var _pending_inv_refresh: bool = false
 var _pending_test_bait_body: String = ""
 var _billing_plugin: Object = null
 var _admob_plugin: Object = null
+var _native: Object
+var google_client := ""
+var _login_name := ""
+var _google_link_uid := ""
+var _allow_billing := false
+var _allow_ads := false
+var _consent_requested := false
+var _config_pending := false
+var _config_loaded := false
+var privacy_options_required := false
+var play_products := {}
+signal mobile_changed
 
 
 func _ready() -> void:
@@ -101,31 +114,136 @@ func _ready() -> void:
 	_load_pond_loadout_presets()
 	_load_last_crafted_recipe()
 	_load_ad_pacing_state()
+	AuthenticationManager.auth_succeeded.connect(func(_p): call_deferred("_pump_mut_queue"))
 	_init_native_mobile_plugins()
 
 
 func _init_native_mobile_plugins() -> void:
-	if Engine.has_singleton("GodotGooglePlayBilling"):
-		_billing_plugin = Engine.get_singleton("GodotGooglePlayBilling")
-		if _billing_plugin != null and _billing_plugin.has_signal("purchases_updated"):
-			_billing_plugin.connect("purchases_updated", _on_native_purchases_updated)
-		if _billing_plugin != null and _billing_plugin.has_method("startConnection"):
-			_billing_plugin.call("startConnection")
-	if Engine.has_singleton("PoingGodotAdMob"):
-		_admob_plugin = Engine.get_singleton("PoingGodotAdMob")
-	elif Engine.has_singleton("AdmobPlugin"):
-		_admob_plugin = Engine.get_singleton("AdmobPlugin")
-	if _admob_plugin != null:
-		if _admob_plugin.has_method("initialize"):
-			_admob_plugin.call("initialize")
-		if _admob_plugin.has_signal("on_user_earned_reward"):
-			_admob_plugin.connect("on_user_earned_reward", _on_admob_reward_earned)
-		if _admob_plugin.has_signal("on_rewarded_ad_closed"):
-			_admob_plugin.connect("on_rewarded_ad_closed", _on_admob_ad_closed)
-		if _admob_plugin.has_signal("on_interstitial_ad_closed"):
-			_admob_plugin.connect("on_interstitial_ad_closed", _on_admob_interstitial_closed)
-		call_deferred("_preload_rewarded_ad")
-		call_deferred("_preload_interstitial_ad")
+	if not Engine.has_singleton("Galatama"):
+		return
+	_native = Engine.get_singleton("Galatama")
+	_native.connect("mobile_event", _on_mobile_event)
+	AuthenticationManager.auth_succeeded.connect(func(_p):
+		if _config_loaded:
+			_activate_mobile()
+		else:
+			_fetch_mobile_config()
+	)
+	AuthenticationManager.account_deleted.connect(func():
+		_native.call("connect_play", "")
+		_consent_requested = false
+		play_products.clear()
+		_billing_plugin = null
+		_admob_plugin = null
+		mobile_changed.emit()
+	)
+	_fetch_mobile_config()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_RESUMED and _native != null and not _config_loaded:
+		_fetch_mobile_config()
+
+
+func _fetch_mobile_config() -> void:
+	if _config_pending:
+		return
+	_config_pending = true
+	var request := HTTPRequest.new()
+	request.timeout = 8
+	add_child(request)
+	request.request_completed.connect(func(_r, code, _h, body):
+		request.queue_free()
+		_config_pending = false
+		if code != 200:
+			return
+		var config: Variant = JSON.parse_string(body.get_string_from_utf8())
+		if config is Dictionary:
+			_config_loaded = true
+			google_client = String(config.get("google_web_client_id", ""))
+			_allow_billing = bool(config.get("billing", false))
+			_allow_ads = bool(config.get("ads", false))
+			_activate_mobile()
+			mobile_changed.emit()
+	)
+	if request.request(NetworkManager.http_base_url + "/api/v1/mobile/config") != OK:
+		_config_pending = false
+		request.queue_free()
+
+
+func _activate_mobile() -> void:
+	var uid := AuthenticationManager.player_id
+	if uid.is_empty() or AuthenticationManager.access_token.is_empty():
+		return
+	if _allow_billing:
+		_billing_plugin = _native
+		_native.call("connect_play", uid.sha256_text())
+	if _allow_ads and not _consent_requested:
+		_consent_requested = true
+		_native.call("request_ads")
+
+
+func google_sign_in(link: bool, preferred_name := "") -> void:
+	if _native == null or google_client.is_empty():
+		return
+	_login_name = preferred_name
+	_google_link_uid = AuthenticationManager.player_id if link else ""
+	_native.call("google", google_client, "link" if link else "login")
+
+
+func show_ad_privacy_options() -> void:
+	if _native != null and privacy_options_required:
+		_native.call("privacy_options")
+
+
+func _on_mobile_event(kind: String, a: String, b: String, c: String) -> void:
+	var uid := AuthenticationManager.player_id
+	match kind:
+		"google":
+			if a == "link" and uid == _google_link_uid and not uid.is_empty():
+				AuthenticationManager.link_guest_to_google(b)
+			elif a == "login":
+				AuthenticationManager.login_with_google(b, _login_name)
+		"error":
+			action_feedback.emit(a)
+			if AuthenticationManager.access_token.is_empty():
+				AuthenticationManager.auth_failed.emit(a)
+		"product":
+			play_products[a] = {"title": b, "price": c}
+			mobile_changed.emit()
+		"purchase":
+			if not uid.is_empty() and uid.sha256_text() == c and _billing_plugin != null:
+				verify_google_play_purchase(a, b)
+		"ads":
+			privacy_options_required = b == "yes"
+			_admob_plugin = _native if a == "yes" and _allow_ads else null
+			_preload_interstitial_ad()
+			mobile_changed.emit()
+		"earned":
+			_refresh_ad_credit(a)
+		"reward_closed":
+			if a != uid or uid.is_empty():
+				return
+			if c != "earned":
+				reward_incomplete.emit(b)
+			fetch_retention_status()
+			fetch_inventory()
+		"interstitial_closed":
+			_preload_interstitial_ad()
+
+
+func _refresh_ad_credit(uid: String) -> void:
+	# Google may deliver SSV after the native reward callback. Never credit locally.
+	for delay in [0.5, 2.0, 6.0, 15.0]:
+		await get_tree().create_timer(delay).timeout
+		if AuthenticationManager.player_id != uid or AuthenticationManager.access_token.is_empty():
+			return
+		fetch_retention_status()
+		fetch_inventory()
+
+
+func ad_ui_available() -> bool:
+	return (_admob_plugin != null and not AuthenticationManager.access_token.is_empty()) or (OS.is_debug_build() and OS.get_name() != "Android")
 
 
 func _load_ad_pacing_state() -> void:
@@ -175,6 +293,8 @@ func is_vip_ad_free() -> bool:
 
 
 func get_ad_remaining(placement: String) -> int:
+	if not ad_ui_available():
+		return 0
 	match placement:
 		AdMobCfg.PLACEMENT_TICKET:
 			return maxi(0, int(ad_ticket_status.get("remaining_tickets_today", 6)))
@@ -189,16 +309,6 @@ func get_ad_remaining(placement: String) -> int:
 	return 1
 
 
-func _preload_rewarded_ad(placement: String = "ticket_progress") -> void:
-	if _admob_plugin == null:
-		return
-	var unit_id := AdMobCfg.get_active_rewarded_unit_id(false, placement)
-	if _admob_plugin.has_method("load_rewarded_ad"):
-		_admob_plugin.call("load_rewarded_ad", unit_id)
-	elif _admob_plugin.has_method("load_rewarded"):
-		_admob_plugin.call("load_rewarded", unit_id)
-
-
 func _preload_interstitial_ad() -> void:
 	if _admob_plugin == null or is_vip_ad_free() or not AdMobCfg.is_interstitial_configured():
 		return
@@ -207,22 +317,6 @@ func _preload_interstitial_ad() -> void:
 		_admob_plugin.call("load_interstitial_ad", unit_id)
 	elif _admob_plugin.has_method("load_interstitial"):
 		_admob_plugin.call("load_interstitial", unit_id)
-
-
-func _on_admob_reward_earned(_reward_type = "", _reward_amount = 1) -> void:
-	# Authoritative reward is credited by Google AdMob SSV -> /api/v1/ads/admob/ssv; refresh client status.
-	fetch_retention_status()
-	fetch_inventory()
-
-
-func _on_admob_ad_closed() -> void:
-	fetch_retention_status()
-	fetch_inventory()
-	call_deferred("_preload_rewarded_ad")
-
-
-func _on_admob_interstitial_closed() -> void:
-	call_deferred("_preload_interstitial_ad")
 
 
 func watch_rewarded_ad_for_ticket() -> bool:
@@ -237,17 +331,10 @@ func watch_rewarded_ad(placement: String, param: String = "") -> bool:
 	var unit_id := AdMobCfg.get_active_rewarded_unit_id(false, placement)
 	var uid := AuthenticationManager.player_id if AuthenticationManager != null else ""
 	ad_reward_requested.emit(placement, custom_data)
-	if _admob_plugin != null:
-		if _admob_plugin.has_method("set_server_side_verification_options"):
-			_admob_plugin.call("set_server_side_verification_options", uid, custom_data)
-		if _admob_plugin.has_method("show_rewarded_ad"):
-			_admob_plugin.call("show_rewarded_ad", unit_id)
-			action_feedback.emit(LocalizationManager.t("ad_reward_playing") if LocalizationManager != null else "🎬 Memutar iklan Rewarded AdMob... Tonton sampai selesai untuk klaim hadiah!")
-			return true
-		elif _admob_plugin.has_method("show_rewarded"):
-			_admob_plugin.call("show_rewarded")
-			action_feedback.emit(LocalizationManager.t("ad_reward_playing") if LocalizationManager != null else "🎬 Memutar iklan Rewarded AdMob... Tonton sampai selesai untuk klaim hadiah!")
-			return true
+	if _admob_plugin != null and not uid.is_empty():
+		_admob_plugin.call("reward", unit_id, uid, custom_data)
+		action_feedback.emit(LocalizationManager.t("ad_reward_playing"))
+		return true
 	action_feedback.emit(LocalizationManager.t("ad_reward_android_only") if LocalizationManager != null else "Iklan AdMob aktif pada build Android dengan plugin Google Mobile Ads terpasang.")
 	return false
 
@@ -538,18 +625,6 @@ func purchase_google_play_sku(product_sku: String) -> void:
 		action_feedback.emit(LocalizationManager.t("ctrl_billing_android") if LocalizationManager != null else "Google Play Billing hanya aktif pada perangkat Android resmi.")
 
 
-func _on_native_purchases_updated(purchases: Array) -> void:
-	for item in purchases:
-		if typeof(item) == TYPE_DICTIONARY:
-			var p: Dictionary = item
-			var sku := String(p.get("sku", ""))
-			if sku.is_empty() and typeof(p.get("skus")) == TYPE_ARRAY and not (p["skus"] as Array).is_empty():
-				sku = String((p["skus"] as Array)[0])
-			var tok := String(p.get("purchase_token", ""))
-			if not sku.is_empty() and not tok.is_empty():
-				verify_google_play_purchase(sku, tok)
-
-
 func _auth_headers() -> PackedStringArray:
 	return PackedStringArray([
 		"Content-Type: application/json",
@@ -704,7 +779,7 @@ func is_mutation_idle() -> bool:
 func _post_mutation(path: String, body: Dictionary) -> void:
 	if AuthenticationManager.access_token.is_empty():
 		return
-	_mut_queue.append({"path": path, "body": body})
+	_mut_queue.append({"path": path, "body": body, "uid": AuthenticationManager.player_id})
 	_pump_mut_queue()
 
 
@@ -714,6 +789,9 @@ func _pump_mut_queue() -> void:
 	if _http_mut.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
 		return
 	var next_req: Dictionary = _mut_queue.pop_front()
+	if next_req.get("uid") != AuthenticationManager.player_id:
+		call_deferred("_pump_mut_queue")
+		return
 	_active_mut_req = next_req
 	_mut_inflight = true
 	var err := _http_mut.request(
@@ -766,6 +844,9 @@ func _on_mut_completed(_res: int, code: int, _hdrs: PackedStringArray, body: Pac
 	_mut_inflight = false
 	var last_req: Dictionary = _active_mut_req
 	_active_mut_req = {}
+	if last_req.get("uid") != AuthenticationManager.player_id:
+		call_deferred("_pump_mut_queue")
+		return
 	if code == 401:
 		if not last_req.is_empty() and not bool(last_req.get("_retried_401", false)):
 			last_req["_retried_401"] = true
@@ -787,6 +868,11 @@ func _on_mut_completed(_res: int, code: int, _hdrs: PackedStringArray, body: Pac
 		action_feedback.emit(LocalizationManager.t("ctrl_http_fail_fmt", ["Empty response"]) if LocalizationManager != null else "Gagal: respons server kosong atau tidak valid")
 		call_deferred("_pump_mut_queue")
 		return
+	if last_req.get("path") == "/api/v1/billing/google/verify" and _billing_plugin != null:
+		var receipt: Dictionary = d.get("purchase", {})
+		if receipt.get("status") == "fulfilled" and receipt.get("user_id") == AuthenticationManager.player_id and receipt.get("product_sku") == last_req.body.product_sku:
+			_billing_plugin.call("consume", last_req.body.purchase_token)
+			fetch_retention_status()
 	if typeof(d.get("currencies")) == TYPE_DICTIONARY:
 		EconomyController.apply_server_balances(d["currencies"])
 	if typeof(d.get("profile")) == TYPE_DICTIONARY:

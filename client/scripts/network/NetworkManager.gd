@@ -10,7 +10,7 @@ signal protocol_error(code: String, message: String, req_id: String)
 signal latency_updated(rtt_ms: int)
 
 const PROTOCOL_VERSION: int = 1
-const CLIENT_VERSION: String = "0.5.0"
+var client_version: String = ProjectSettings.get_setting("application/config/version")
 const PING_INTERVAL_SEC: float = 3.0
 const MAX_RECONNECT_DELAY_SEC: float = 12.0
 
@@ -47,6 +47,8 @@ func _parse_cli_overrides() -> void:
 
 
 func configure_server_url(base_http: String) -> void:
+	if not OS.is_debug_build() or OS.get_name() == "Android":
+		return
 	var clean := base_http.strip_edges().trim_suffix("/")
 	if clean.is_empty():
 		return
@@ -144,7 +146,7 @@ func _process(delta: float) -> void:
 func send_authenticate(token: String, resume_tok: String = "") -> String:
 	return send_message("AUTHENTICATE", {
 		"token": token,
-		"client_version": CLIENT_VERSION,
+		"client_version": client_version,
 		"resume_token": resume_tok,
 	})
 

@@ -11,20 +11,8 @@ services:
       - "127.0.0.1:${GALATAMA_PG_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./backend/migrations/000001_initial_schema.up.sql:/docker-entrypoint-initdb.d/000001_initial_schema.up.sql:ro
-      - ./backend/migrations/000002_gameplay_seed_and_moderation.up.sql:/docker-entrypoint-initdb.d/000002_gameplay_seed_and_moderation.up.sql:ro
-      - ./backend/migrations/000003_bait_profile_persistence.up.sql:/docker-entrypoint-initdb.d/000003_bait_profile_persistence.up.sql:ro
-      - ./backend/migrations/000004_authentic_bait_catalog.up.sql:/docker-entrypoint-initdb.d/000004_authentic_bait_catalog.up.sql:ro
-      - ./backend/migrations/000005_expanded_gear_and_leader.up.sql:/docker-entrypoint-initdb.d/000005_expanded_gear_and_leader.up.sql:ro
-      - ./backend/migrations/000006_cosmetics_and_chum.up.sql:/docker-entrypoint-initdb.d/000006_cosmetics_and_chum.up.sql:ro
-      - ./backend/migrations/000007_retention_ads_and_global_rank.up.sql:/docker-entrypoint-initdb.d/000007_retention_ads_and_global_rank.up.sql:ro
-      - ./backend/migrations/000008_season_pass_and_clan_war.up.sql:/docker-entrypoint-initdb.d/000008_season_pass_and_clan_war.up.sql:ro
-      - ./backend/migrations/000009_audit_integrity_fixes.up.sql:/docker-entrypoint-initdb.d/000009_audit_integrity_fixes.up.sql:ro
-      - ./backend/migrations/000010_outbox_and_catalog_sync.up.sql:/docker-entrypoint-initdb.d/000010_outbox_and_catalog_sync.up.sql:ro
-      - ./backend/migrations/000011_character_appearance.up.sql:/docker-entrypoint-initdb.d/000011_character_appearance.up.sql:ro
-      - ./backend/migrations/000012_social_competition_advanced.up.sql:/docker-entrypoint-initdb.d/000012_social_competition_advanced.up.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U galatama -d galatama"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -56,9 +44,13 @@ services:
     environment:
       APP_ENV: "${APP_ENV:-development}"
       SERVER_ADDR: ":8080"
+      AUTO_MIGRATE: "true"
+      TRUST_PROXY: "${TRUST_PROXY:-false}"
+      ENABLE_BILLING: "${ENABLE_BILLING:-false}"
+      ENABLE_ADS: "${ENABLE_ADS:-false}"
       DATABASE_URL: "${DATABASE_URL:-postgres://galatama:galatama_dev_password@postgres:5432/galatama?sslmode=disable}"
       REDIS_URL: "${REDIS_URL:-redis://redis:6379/0}"
-      JWT_SECRET: "${JWT_SECRET:-change-this-256bit-production-secret}"
+      JWT_SECRET: "${JWT_SECRET:-}"
       ADMIN_API_KEY: "${ADMIN_API_KEY:-}"
       ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-}"
       GOOGLE_OAUTH_CLIENT_ID: "${GOOGLE_OAUTH_CLIENT_ID:-}"

@@ -42,7 +42,6 @@ type LiveOpsStore struct {
 	funnelCounts map[string]int64
 	errorCount   int64
 	eventSeq     int64
-	reportStatus map[string]string // reportID -> status override for Postgres compat
 }
 
 func NewLiveOpsStore(maxEvents int) *LiveOpsStore {
@@ -54,7 +53,6 @@ func NewLiveOpsStore(maxEvents int) *LiveOpsStore {
 		events:       make([]TelemetryEvent, 0, maxEvents),
 		maxEvents:    maxEvents,
 		funnelCounts: make(map[string]int64),
-		reportStatus: make(map[string]string),
 	}
 }
 
@@ -143,18 +141,6 @@ func (l *LiveOpsStore) TelemetrySummary(limit int) (map[string]int64, int64, []T
 		recent = append(recent, l.events[i])
 	}
 	return counts, l.errorCount, recent
-}
-
-func (l *LiveOpsStore) SetReportStatus(reportID, status string) {
-	l.mu.Lock()
-	l.reportStatus[reportID] = status
-	l.mu.Unlock()
-}
-
-func (l *LiveOpsStore) GetReportStatus(reportID string) string {
-	l.mu.RLock()
-	defer l.mu.RUnlock()
-	return l.reportStatus[reportID]
 }
 
 func (inst *Instance) handleRegisterPushToken(w http.ResponseWriter, r *http.Request) {

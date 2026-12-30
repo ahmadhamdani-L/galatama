@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"net/http"
@@ -56,9 +57,11 @@ func TestGooglePlayAndroidPublisherOAuth2VerifierAndAdMobECDSA(t *testing.T) {
 		}
 		tok := r.PathValue("tok")
 		if tok == "tok_valid_vip" {
+			account := sha256.Sum256([]byte(u.ID))
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"orderId":       "GPA.3312-8899-7766-12345",
-				"purchaseState": 0, // Purchased
+				"orderId":                     "GPA.3312-8899-7766-12345",
+				"obfuscatedExternalAccountId": hex.EncodeToString(account[:]),
+				"purchaseState":               0, // Purchased
 			})
 			return
 		}
@@ -99,6 +102,10 @@ func TestGooglePlayAndroidPublisherOAuth2VerifierAndAdMobECDSA(t *testing.T) {
 		t.Fatalf("set admob ecdsa key: %v", err)
 	}
 
+	gpVerifier.RequireAccountID = true
+	if _, _, _, err := monSvc.VerifyAndFulfillGooglePlay(ctx, "wrong-player", "com.galatama.vip_monthly", "tok_valid_vip"); err != shop.ErrReceiptVerification {
+		t.Fatal("missing Play account binding")
+	}
 	// Valid Google Play VIP + 100 Diamonds fulfillment
 	pur, curr, prof, err := monSvc.VerifyAndFulfillGooglePlay(ctx, u.ID, "com.galatama.vip_monthly", "tok_valid_vip")
 	if err != nil {

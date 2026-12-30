@@ -108,7 +108,8 @@ func (m *MemoryStore) GrantEquipmentOwnership(_ context.Context, userID, equipme
 	return nil
 }
 
-func (m *MemoryStore) AdjustEquipmentDurability(_ context.Context, userID, equipmentID string, delta int) (*OwnedEquipment, error) {
+func (m *MemoryStore) AdjustEquipmentDurability(ctx context.Context, userID, equipmentID string, delta int) (*OwnedEquipment, error) {
+	m = m.purchaseStore(ctx)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	eq, ok := m.equipmentCatalog[equipmentID]
@@ -204,7 +205,8 @@ func (m *MemoryStore) ListPlayerInventory(_ context.Context, userID string) ([]I
 	return out, nil
 }
 
-func (m *MemoryStore) AdjustInventoryItem(_ context.Context, userID, itemType, itemID string, delta int, affinity map[string]float64) (*InventoryStack, error) {
+func (m *MemoryStore) AdjustInventoryItem(ctx context.Context, userID, itemType, itemID string, delta int, affinity map[string]float64) (*InventoryStack, error) {
+	m = m.purchaseStore(ctx)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.inventory[userID] == nil {
@@ -300,7 +302,8 @@ func (m *MemoryStore) EquipBait(_ context.Context, userID, baitItemID string) (*
 	return cloneProfile(p), nil
 }
 
-func (m *MemoryStore) SetVIPStatus(_ context.Context, userID string, tier int, expiresAt time.Time) (*PlayerProfile, error) {
+func (m *MemoryStore) SetVIPStatus(ctx context.Context, userID string, tier int, expiresAt time.Time) (*PlayerProfile, error) {
+	m = m.purchaseStore(ctx)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p, ok := m.profiles[userID]
@@ -430,7 +433,8 @@ func (m *MemoryStore) listAchievementsLocked(userID string) []AchievementRecord 
 	return out
 }
 
-func (m *MemoryStore) ListRecentCatches(_ context.Context, userID string, limit int) ([]CatchRecord, error) {
+func (m *MemoryStore) ListRecentCatches(ctx context.Context, userID string, limit int) ([]CatchRecord, error) {
+	m = m.purchaseStore(ctx)
 	if limit <= 0 {
 		limit = 20
 	}
@@ -748,8 +752,13 @@ func (m *MemoryStore) ResolveChatReport(_ context.Context, reportID, status stri
 }
 
 func (m *MemoryStore) RecordVerifiedPurchase(ctx context.Context, p PurchaseRecord, grantMut *CurrencyMutation) (*PurchaseRecord, *Currencies, error) {
+	m = m.purchaseStore(ctx)
 	m.mu.Lock()
 	if existing, dup := m.purchasesByOrder[p.ExternalOrderID]; dup {
+		if existing.UserID != p.UserID || existing.ProductSKU != p.ProductSKU {
+			m.mu.Unlock()
+			return nil, nil, ErrConflict
+		}
 		curr := cloneCurrencies(m.currencies[p.UserID])
 		cp := *existing
 		cp.IdempotentReplay = true
@@ -826,7 +835,8 @@ func (m *MemoryStore) SaveRetentionState(_ context.Context, rec RetentionStateRe
 	return nil
 }
 
-func (m *MemoryStore) LoadAdTicketState(_ context.Context, userID string) (*AdTicketStateRecord, error) {
+func (m *MemoryStore) LoadAdTicketState(ctx context.Context, userID string) (*AdTicketStateRecord, error) {
+	m = m.purchaseStore(ctx)
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	rec, ok := m.adTicketStates[userID]
@@ -837,7 +847,8 @@ func (m *MemoryStore) LoadAdTicketState(_ context.Context, userID string) (*AdTi
 	return &cp, nil
 }
 
-func (m *MemoryStore) SaveAdTicketState(_ context.Context, rec AdTicketStateRecord) error {
+func (m *MemoryStore) SaveAdTicketState(ctx context.Context, rec AdTicketStateRecord) error {
+	m = m.purchaseStore(ctx)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	cp := rec
@@ -845,7 +856,8 @@ func (m *MemoryStore) SaveAdTicketState(_ context.Context, rec AdTicketStateReco
 	return nil
 }
 
-func (m *MemoryStore) HasPurchaseOrder(_ context.Context, externalOrderID string) (bool, error) {
+func (m *MemoryStore) HasPurchaseOrder(ctx context.Context, externalOrderID string) (bool, error) {
+	m = m.purchaseStore(ctx)
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	_, ok := m.purchasesByOrder[externalOrderID]

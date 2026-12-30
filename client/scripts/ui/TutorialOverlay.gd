@@ -544,9 +544,11 @@ func _guide(step: int, heading: String, body: String, target: Control = null,
 	if _action_lbl != null:
 		_action_lbl.custom_minimum_size.x = width - 64.0
 	_panel.custom_minimum_size = Vector2(width, 0)
-	_panel.offset_left = -width * 0.5
-	_panel.offset_right = width * 0.5
-	_panel.offset_top = 70 if step == Step.MIX else 74
+	# Keep the presets above the bowl clear. The side cards occupy 460 and 368 px.
+	var shift := 46.0 if step == Step.MIX else 0.0
+	_panel.offset_left = shift - width * 0.5
+	_panel.offset_right = shift + width * 0.5
+	_panel.offset_top = 448 if step == Step.MIX else 74
 	_panel.offset_bottom = _panel.offset_top + 1
 	_panel.size = Vector2(width, 0)
 	_panel.call_deferred("reset_size")
@@ -592,7 +594,10 @@ func _process(delta: float) -> void:
 		var target_rect := _target.get_global_rect()
 		var cx := clampf(target_rect.get_center().x - csize.x * 0.5, 10.0, maxf(10.0, vp.x - csize.x - 10.0))
 		var cy := target_rect.position.y - csize.y - 12.0 - bob
-		if cy < 12.0:
+		if current_step == Step.MIX:
+			_panel.position.y = maxf(70.0, minf(448.0, vp.y - _panel.size.y - 16.0))
+			cy = minf(vp.y - csize.y - 8.0, _bait._pasang_btn.get_global_rect().end.y + 14.0 + bob)
+		elif cy < 12.0:
 			cy = target_rect.end.y + 12.0 + bob
 		_callout.global_position = Vector2(cx, cy)
 		_callout.show()

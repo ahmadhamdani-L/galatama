@@ -122,6 +122,11 @@ func _run() -> void:
 	hud._double_gold_btn.pressed.emit()
 	_check(captured.size() == pre_click + 1 and captured[-1]["cd"] == "double_catch_gold:catch_valid_777" and hud._double_gold_btn.disabled, "Clicking 2x Gold emits SSV request and disables button to prevent double tap")
 
+	inv._on_mobile_event("reward_closed", "player_ad_test", "double_catch_gold:catch_valid_777", "")
+	_check(not hud._double_gold_btn.disabled, "Canceled ad allows retry on the same catch")
+	hud._double_gold_btn.pressed.emit()
+	inv._on_mobile_event("reward_closed", "player_ad_test", "double_catch_gold:catch_valid_777", "earned")
+	_check(hud._double_gold_btn.disabled, "Completed ad cannot be submitted again")
 	# Foul hook must hide 2x Gold button
 	hud._on_landing_completed({
 		"player_id": "player_ad_test",
@@ -163,5 +168,12 @@ func _run() -> void:
 	racik._refresh_emergency_bait_btn()
 	_check(not racik._emerg_bait_btn.visible, "RacikUmpan hides Emergency Bait Pack button in offline practice")
 
+	main_scene.queue_free()
+	await process_frame
+	var audio = root.get_node("AudioManager")
+	audio.set_process(false)
+	for player in audio.find_children("*", "AudioStreamPlayer", true, false):
+		player.stop()
+	await create_timer(0.2).timeout
 	print("ADMOB_VERIFY_SUMMARY: passed=%d failed=%d" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)

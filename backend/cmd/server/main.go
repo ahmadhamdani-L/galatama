@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -17,6 +18,7 @@ import (
 	"galatama/backend/internal/redis"
 	"galatama/backend/internal/server"
 	"galatama/backend/internal/shop"
+	"galatama/backend/migrations"
 )
 
 func main() {
@@ -28,20 +30,21 @@ func main() {
 	rootCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 
-	appEnv := strings.ToLower(envOr("APP_ENV", "development"))
+	appEnv := strings.ToLower(strings.TrimSpace(envOr("APP_ENV", "development")))
 	addr := envOr("SERVER_ADDR", ":8080")
 	const devJWTSecret = "galatama-dev-jwt-secret-change-in-production"
 	jwtSecret := envOr("JWT_SECRET", devJWTSecret)
-	if appEnv == "production" || appEnv == "prod" {
-		if jwtSecret == devJWTSecret || len(jwtSecret) < 32 {
+	production := appEnv == "production" || appEnv == "prod"
+	if production {
+		if !validProductionSecret(jwtSecret) {
 			logger.Error("unsafe_production_jwt_secret",
 				"hint", "APP_ENV=production requires JWT_SECRET with at least 32 high-entropy bytes",
 			)
 			os.Exit(1)
 		}
-		if strings.TrimSpace(os.Getenv("DATABASE_URL")) == "" {
+		if !validProductionDatabase(os.Getenv("DATABASE_URL")) {
 			logger.Error("missing_production_database_url",
-				"hint", "APP_ENV=production requires DATABASE_URL (in-memory storage fallback is forbidden in production)",
+				"hint", "APP_ENV=production requires a DATABASE_URL without example credentials",
 			)
 			os.Exit(1)
 		}
@@ -64,12 +67,37 @@ func main() {
 		}
 	}
 	adminAPIKey := strings.TrimSpace(os.Getenv("ADMIN_API_KEY"))
-	googleClientID := os.Getenv("GOOGLE_OAUTH_CLIENT_ID")
+	if production && adminAPIKey != "" && (!validProductionSecret(adminAPIKey) || adminAPIKey == jwtSecret) {
+		logger.Error("unsafe_production_admin_key")
+		os.Exit(1)
+	}
+	googleClientID := strings.TrimSpace(os.Getenv("GOOGLE_OAUTH_CLIENT_ID"))
+	if strings.Contains(strings.ToLower(googleClientID), "change_me") {
+		googleClientID = ""
+	}
+	if production && os.Getenv("ENABLE_BILLING") == "true" && os.Getenv("GOOGLE_PLAY_SERVICE_ACCOUNT_JSON") == "" {
+		logger.Error("billing_enabled_without_service_account")
+		os.Exit(1)
+	}
+	if production && os.Getenv("ENABLE_ADS") == "true" && !validRewardedUnits(os.Getenv("ADMOB_REWARDED_UNIT_ID")) {
+		logger.Error("configure_all_five_admob_units_in_placement_order")
+		os.Exit(1)
+	}
+	if production && (os.Getenv("BILLING_SANDBOX_SECRET") != "" || os.Getenv("ADMOB_SSV_SECRET") != "") {
+		logger.Error("sandbox_secrets_are_not_permitted_in_production")
+		os.Exit(1)
+	}
 	dbURL := os.Getenv("DATABASE_URL")
 	redisURL := os.Getenv("REDIS_URL")
 
 	var store database.Store
 	if dbURL != "" {
+		if os.Getenv("AUTO_MIGRATE") == "true" {
+			if err := migrations.Apply(rootCtx, dbURL); err != nil {
+				logger.Error("migration_failed", "error", err)
+				os.Exit(1)
+			}
+		}
 		pgStore, err := database.NewPostgresStore(rootCtx, dbURL)
 		if err != nil {
 			logger.Error("failed_to_connect_postgresql", "error", err)
@@ -118,11 +146,15 @@ func main() {
 			logger.Error("invalid_google_play_service_account_json", "error", errGP)
 			os.Exit(1)
 		}
+		gpVerifier.RequireAccountID = production
 		receiptVerifier = gpVerifier
 		logger.Info("google_play_verifier_initialized", "package", pkgName)
 	}
 
 	inst := server.NewInstance(server.Options{
+		Production: production, GoogleClientID: googleClientID, TrustProxy: os.Getenv("TRUST_PROXY") == "true",
+		BillingEnabled: os.Getenv("GOOGLE_PLAY_SERVICE_ACCOUNT_JSON") != "" && os.Getenv("ENABLE_BILLING") == "true",
+		AdsEnabled:     production && os.Getenv("ENABLE_ADS") == "true" && os.Getenv("ADMOB_REWARDED_UNIT_ID") != "",
 		RootCtx:        rootCtx,
 		Store:          store,
 		Coordinator:    coord,
@@ -186,4 +218,31 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func validProductionSecret(raw string) bool {
+	value := strings.ToLower(strings.TrimSpace(raw))
+	return len(value) >= 32 && !strings.Contains(value, "change-this") && !strings.Contains(value, "change_me") && !strings.Contains(value, "change-in-production") && !strings.Contains(value, "replace_me")
+}
+
+func validProductionDatabase(raw string) bool {
+	value := strings.ToLower(strings.TrimSpace(raw))
+	return value != "" && !strings.Contains(value, "galatama_dev_password") && !strings.Contains(value, "change_me")
+}
+
+func validRewardedUnits(raw string) bool {
+	format := regexp.MustCompile(`^ca-app-pub-[0-9]+/[0-9]+$`)
+	unique := make(map[string]bool)
+	units := strings.Split(raw, ",")
+	if len(units) != 5 {
+		return false
+	}
+	for _, unit := range units {
+		unit = strings.TrimSpace(unit)
+		if !format.MatchString(unit) || unique[unit] || strings.HasPrefix(unit, "ca-app-pub-3940256099942544/") {
+			return false
+		}
+		unique[unit] = true
+	}
+	return true
 }

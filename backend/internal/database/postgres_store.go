@@ -280,7 +280,7 @@ func (s *PostgresStore) UpdateRefreshToken(ctx context.Context, userID, refreshH
 
 func (s *PostgresStore) GetProfileAndCurrencies(ctx context.Context, userID string) (*PlayerProfile, *Currencies, error) {
 	var p PlayerProfile
-	err := s.pool.QueryRow(ctx, `
+	err := s.purchaseDB(ctx).QueryRow(ctx, `
 		SELECT pp.user_id::text, pp.display_name, pp.avatar_id, pp.character_skin, pp.hat_cosmetic, COALESCE(pp.starlight_cosmetic,'starlight_green'),
 		       COALESCE(pp.gender,'male'), COALESCE(pp.hairstyle,'short'), COALESCE(pp.hair_color,'jet_black'), COALESCE(pp.skin_tone,'sawo_matang'), COALESCE(pp.wear_cap, TRUE),
 		       pp.level, pp.xp, pp.vip_tier, pp.vip_expires_at,
@@ -302,7 +302,7 @@ func (s *PostgresStore) GetProfileAndCurrencies(ctx context.Context, userID stri
 	}
 
 	var c Currencies
-	err = s.pool.QueryRow(ctx, `
+	err = s.purchaseDB(ctx).QueryRow(ctx, `
 		SELECT user_id, gold_balance, diamond_balance, ticket_balance, version, updated_at
 		FROM currencies WHERE user_id = $1
 	`, userID).Scan(&c.UserID, &c.GoldBalance, &c.DiamondBalance, &c.TicketBalance, &c.Version, &c.UpdatedAt)
@@ -364,7 +364,7 @@ func (s *PostgresStore) ApplyCurrencyMutation(ctx context.Context, mut CurrencyM
 		return nil, nil, ErrInvalidAmount
 	}
 
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	tx, err := s.purchaseDB(ctx).Begin(ctx)
 	if err != nil {
 		return nil, nil, err
 	}

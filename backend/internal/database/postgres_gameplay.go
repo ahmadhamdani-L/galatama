@@ -69,7 +69,7 @@ func (s *PostgresStore) GrantEquipmentOwnership(ctx context.Context, userID, equ
 
 func (s *PostgresStore) AdjustEquipmentDurability(ctx context.Context, userID, equipmentID string, delta int) (*OwnedEquipment, error) {
 	var out OwnedEquipment
-	err := s.pool.QueryRow(ctx, `
+	err := s.purchaseDB(ctx).QueryRow(ctx, `
 		UPDATE equipment_ownership eo
 		SET durability_current = GREATEST(0, LEAST(e.durability_max, eo.durability_current + $3))
 		FROM equipment e
@@ -190,7 +190,7 @@ func (s *PostgresStore) ListPlayerInventory(ctx context.Context, userID string) 
 }
 
 func (s *PostgresStore) AdjustInventoryItem(ctx context.Context, userID, itemType, itemID string, delta int, affinity map[string]float64) (*InventoryStack, error) {
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	tx, err := s.purchaseDB(ctx).Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -358,7 +358,7 @@ func (s *PostgresStore) EquipBait(ctx context.Context, userID, baitItemID string
 }
 
 func (s *PostgresStore) SetVIPStatus(ctx context.Context, userID string, tier int, expiresAt time.Time) (*PlayerProfile, error) {
-	_, err := s.pool.Exec(ctx, `
+	_, err := s.purchaseDB(ctx).Exec(ctx, `
 		UPDATE player_profiles SET vip_tier = $2, vip_expires_at = $3, updated_at = NOW() WHERE user_id = $1
 	`, userID, tier, expiresAt.UTC())
 	if err != nil {
@@ -514,7 +514,7 @@ func (s *PostgresStore) ListRecentCatches(ctx context.Context, userID string, li
 	if limit <= 0 {
 		limit = 20
 	}
-	rows, err := s.pool.Query(ctx, `
+	rows, err := s.purchaseDB(ctx).Query(ctx, `
 		SELECT id::text, encounter_id, user_id::text, COALESCE(room_id,''), COALESCE(tournament_id::text,''), pond_id, species_id,
 		       COALESCE(NULLIF(species_name,''), species_id), rarity, weight_kg::float8, length_cm::float8,
 		       COALESCE(NULLIF(hook_location,''), 'mouth'), is_valid_catch, is_trophy, gold_awarded, xp_awarded, caught_at
@@ -858,9 +858,9 @@ func (s *PostgresStore) ListChatReports(ctx context.Context, limit int) ([]ChatR
 		limit = 100
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT id::text, reporter_user_id::text, reported_user_id::text, COALESCE(room_id,''), message_excerpt, reason, created_at
+		SELECT id::text, reporter_user_id::text, reported_user_id::text, COALESCE(room_id,''), message_excerpt, reason, status, created_at
 		FROM chat_reports
-		ORDER BY created_at DESC
+		ORDER BY (status = 'open') DESC, created_at DESC
 		LIMIT $1
 	`, limit)
 	if err != nil {
@@ -870,8 +870,7 @@ func (s *PostgresStore) ListChatReports(ctx context.Context, limit int) ([]ChatR
 	out := make([]ChatReportRecord, 0)
 	for rows.Next() {
 		var r ChatReportRecord
-		r.Status = "open"
-		if err := rows.Scan(&r.ID, &r.ReporterUserID, &r.ReportedUserID, &r.RoomID, &r.MessageExcerpt, &r.Reason, &r.CreatedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.ReporterUserID, &r.ReportedUserID, &r.RoomID, &r.MessageExcerpt, &r.Reason, &r.Status, &r.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -879,23 +878,35 @@ func (s *PostgresStore) ListChatReports(ctx context.Context, limit int) ([]ChatR
 	return out, rows.Err()
 }
 
-func (s *PostgresStore) ResolveChatReport(_ context.Context, _ string, _ string) error {
-	// Existing SQL schema does not have a mutable status column yet; tracked cleanly at admin service level.
+func (s *PostgresStore) ResolveChatReport(ctx context.Context, reportID, status string) error {
+	result, err := s.pool.Exec(ctx, "UPDATE chat_reports SET status=$2 WHERE id=$1", reportID, status)
+	if err != nil {
+		return mapPgError(err)
+	}
+	if result.RowsAffected() == 0 {
+		return ErrNotFound
+	}
 	return nil
 }
 
 func (s *PostgresStore) RecordVerifiedPurchase(ctx context.Context, p PurchaseRecord, grantMut *CurrencyMutation) (*PurchaseRecord, *Currencies, error) {
 	var existing PurchaseRecord
-	err := s.pool.QueryRow(ctx, `
+	err := s.purchaseDB(ctx).QueryRow(ctx, `
 		SELECT id::text, user_id::text, store_provider, product_sku, external_order_id, amount_minor_units, currency_code, status, COALESCE(grant_tx_id::text,''), created_at
 		FROM purchases WHERE external_order_id = $1
 	`, p.ExternalOrderID).Scan(&existing.ID, &existing.UserID, &existing.StoreProvider, &existing.ProductSKU, &existing.ExternalOrderID, &existing.AmountMinorUnits, &existing.CurrencyCode, &existing.Status, &existing.GrantTxID, &existing.CreatedAt)
 	if err == nil {
+		if existing.UserID != p.UserID || existing.ProductSKU != p.ProductSKU {
+			return nil, nil, ErrConflict
+		}
 		existing.IdempotentReplay = true
 		_, curr, errC := s.GetProfileAndCurrencies(ctx, p.UserID)
 		return &existing, curr, errC
 	}
 
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, mapPgError(err)
+	}
 	var grantTxID any
 	var curr *Currencies
 	if grantMut != nil {
@@ -914,7 +925,7 @@ func (s *PostgresStore) RecordVerifiedPurchase(ctx context.Context, p PurchaseRe
 	}
 
 	var out PurchaseRecord
-	err = s.pool.QueryRow(ctx, `
+	err = s.purchaseDB(ctx).QueryRow(ctx, `
 		INSERT INTO purchases (user_id, store_provider, product_sku, external_order_id, purchase_token_hash, amount_minor_units, currency_code, status, grant_tx_id, fulfilled_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, 'fulfilled', $8, NOW())
 		RETURNING id::text, user_id::text, store_provider, product_sku, external_order_id, amount_minor_units, currency_code, status, COALESCE(grant_tx_id::text,''), created_at
@@ -973,11 +984,11 @@ func (s *PostgresStore) SaveRetentionState(ctx context.Context, rec RetentionSta
 
 func (s *PostgresStore) LoadAdTicketState(ctx context.Context, userID string) (*AdTicketStateRecord, error) {
 	var rec AdTicketStateRecord
-	err := s.pool.QueryRow(ctx, `
-		SELECT user_id::text, utc_date, watched_toward_next, tickets_earned_today
+	err := s.purchaseDB(ctx).QueryRow(ctx, `
+		SELECT user_id::text, utc_date, watched_toward_next, tickets_earned_today, double_catch, free_repair, double_daily, emergency_bait
 		FROM player_ad_ticket_progress
 		WHERE user_id = $1
-	`, userID).Scan(&rec.UserID, &rec.UTCDate, &rec.WatchedTowardNext, &rec.TicketsEarnedToday)
+	`, userID).Scan(&rec.UserID, &rec.UTCDate, &rec.WatchedTowardNext, &rec.TicketsEarnedToday, &rec.DoubleCatch, &rec.FreeRepair, &rec.DoubleDaily, &rec.EmergencyBait)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrNotFound
@@ -988,21 +999,23 @@ func (s *PostgresStore) LoadAdTicketState(ctx context.Context, userID string) (*
 }
 
 func (s *PostgresStore) SaveAdTicketState(ctx context.Context, rec AdTicketStateRecord) error {
-	_, err := s.pool.Exec(ctx, `
-		INSERT INTO player_ad_ticket_progress (user_id, utc_date, watched_toward_next, tickets_earned_today, updated_at)
-		VALUES ($1, $2, $3, $4, NOW())
+	_, err := s.purchaseDB(ctx).Exec(ctx, `
+		INSERT INTO player_ad_ticket_progress (user_id, utc_date, watched_toward_next, tickets_earned_today, double_catch, free_repair, double_daily, emergency_bait, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
 		ON CONFLICT (user_id) DO UPDATE SET
 			utc_date             = EXCLUDED.utc_date,
 			watched_toward_next  = EXCLUDED.watched_toward_next,
 			tickets_earned_today = EXCLUDED.tickets_earned_today,
-			updated_at           = NOW()
-	`, rec.UserID, rec.UTCDate, rec.WatchedTowardNext, rec.TicketsEarnedToday)
+			double_catch=EXCLUDED.double_catch, free_repair=EXCLUDED.free_repair,
+          double_daily=EXCLUDED.double_daily, emergency_bait=EXCLUDED.emergency_bait,
+          updated_at = NOW()
+	`, rec.UserID, rec.UTCDate, rec.WatchedTowardNext, rec.TicketsEarnedToday, rec.DoubleCatch, rec.FreeRepair, rec.DoubleDaily, rec.EmergencyBait)
 	return mapPgError(err)
 }
 
 func (s *PostgresStore) HasPurchaseOrder(ctx context.Context, externalOrderID string) (bool, error) {
 	var exists bool
-	err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM purchases WHERE external_order_id = $1)`, externalOrderID).Scan(&exists)
+	err := s.purchaseDB(ctx).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM purchases WHERE external_order_id = $1)`, externalOrderID).Scan(&exists)
 	if err != nil {
 		return false, mapPgError(err)
 	}

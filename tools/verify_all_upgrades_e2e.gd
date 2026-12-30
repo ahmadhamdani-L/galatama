@@ -463,9 +463,9 @@ func _run_all_checks() -> void:
 	if am != null:
 		am.set_lobby_bgm_active(false)
 		am.set_pond_ambience_active(false)
-		for p in am._sfx_pool:
-			if p != null:
-				p.stop()
+		am.set_process(false)
+		for player in am.find_children("*", "AudioStreamPlayer", true, false):
+			player.stop()
 	r1.queue_free()
 	r2.queue_free()
 	main_node.queue_free()

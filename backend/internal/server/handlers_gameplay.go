@@ -589,6 +589,10 @@ func (inst *Instance) handleChatReport(w http.ResponseWriter, r *http.Request) {
 }
 
 func (inst *Instance) handleGooglePlayVerify(w http.ResponseWriter, r *http.Request) {
+	if inst.production && !inst.billingEnabled {
+		writeError(w, 503, "ERR_BILLING_DISABLED", "billing disabled")
+		return
+	}
 	claims, _ := auth.ClaimsFromContext(r.Context())
 	var req struct {
 		ProductSKU    string `json:"product_sku"`
@@ -600,7 +604,11 @@ func (inst *Instance) handleGooglePlayVerify(w http.ResponseWriter, r *http.Requ
 	}
 	pur, curr, prof, err := inst.Monetization.VerifyAndFulfillGooglePlay(r.Context(), claims.Subject, req.ProductSKU, req.PurchaseToken)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "ERR_BILLING_VERIFY", err.Error())
+		if errors.Is(err, shop.ErrUnknownIAPSKU) || errors.Is(err, shop.ErrReceiptVerification) || errors.Is(err, database.ErrConflict) {
+			writeError(w, http.StatusBadRequest, "ERR_BILLING_VERIFY", "purchase could not be verified")
+		} else {
+			writeError(w, http.StatusServiceUnavailable, "ERR_BILLING_RETRY", "purchase processing temporarily unavailable")
+		}
 		return
 	}
 	if prof != nil {
@@ -640,7 +648,7 @@ func (inst *Instance) handleAdMobSSV(w http.ResponseWriter, r *http.Request) {
 				if inst.Logger != nil {
 					inst.Logger.Warn("admob_ssv_verify_probe_rejected", "err", err, "ad_unit", q.Get("ad_unit"), "key_id", q.Get("key_id"))
 				}
-				writeError(w, http.StatusUnauthorized, "ERR_ADMOB_SSV", err.Error())
+				writeError(w, http.StatusUnauthorized, "ERR_ADMOB_SSV", "invalid verification request")
 				return
 			}
 			if inst.Logger != nil {
@@ -649,7 +657,28 @@ func (inst *Instance) handleAdMobSSV(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, map[string]any{"status": "verified"})
 			return
 		}
-		if expectedUnitsRaw := strings.TrimSpace(inst.AdMobAdUnitID); expectedUnitsRaw != "" {
+		if inst.production {
+			if !inst.adsEnabled {
+				writeError(w, 503, "ERR_ADS_DISABLED", "ads disabled")
+				return
+			}
+			placement, _, _ := strings.Cut(req.RewardType, ":")
+			units := strings.Split(inst.AdMobAdUnitID, ",")
+			placements := []string{"ticket_progress", "double_catch_gold", "free_rod_repair", "double_daily_reward", "emergency_bait_pack"}
+			accepted := false
+			for i, k := range placements {
+				if k != placement || i >= len(units) {
+					continue
+				}
+				expected := strings.TrimSpace(units[i])
+				got := q.Get("ad_unit")
+				accepted = got != "" && (got == expected || strings.HasSuffix(expected, "/"+got))
+			}
+			if !accepted {
+				writeError(w, 401, "ERR_ADMOB_UNIT_MISMATCH", "incorrect ad placement")
+				return
+			}
+		} else if expectedUnitsRaw := strings.TrimSpace(inst.AdMobAdUnitID); expectedUnitsRaw != "" {
 			gotUnit := strings.TrimSpace(q.Get("ad_unit"))
 			if gotUnit != "" {
 				matched := false
@@ -680,9 +709,16 @@ func (inst *Instance) handleAdMobSSV(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "ERR_BAD_JSON", err.Error())
 		return
 	}
+	if inst.production && q.Get("signature") == "" {
+		writeError(w, 401, "ERR_ADMOB_SSV", "signed callback required")
+		return
+	}
 	pur, curr, err := inst.Monetization.VerifyAndFulfillAdMobSSVWithQuery(r.Context(), req.UserID, req.TransactionID, req.RewardType, req.Signature, r.URL.RawQuery)
 	if err != nil {
 		status := http.StatusUnauthorized
+		if !errors.Is(err, shop.ErrInvalidAdMobReward) {
+			status = http.StatusServiceUnavailable
+		}
 		code := "ERR_ADMOB_SSV"
 		if errors.Is(err, shop.ErrAdDailyCapReached) {
 			status = http.StatusTooManyRequests
@@ -691,7 +727,7 @@ func (inst *Instance) handleAdMobSSV(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusConflict
 			code = "ERR_AD_CATCH_ALREADY_DOUBLED"
 		}
-		writeError(w, status, code, err.Error())
+		writeError(w, status, code, http.StatusText(status))
 		return
 	}
 	adSt := inst.Monetization.GetAdTicketStatus(req.UserID)

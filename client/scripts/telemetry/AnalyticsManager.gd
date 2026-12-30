@@ -3,7 +3,7 @@ extends Node
 ## Batches lightweight gameplay funnel events to POST /api/v1/telemetry/events, captures client errors,
 ## and bridges Android native FirebaseMessaging / FirebaseCrashlytics singletons when present.
 
-const APP_VERSION := "1.1.0"
+const APP_VERSION := "1.1.1"
 const FLUSH_INTERVAL_SEC := 8.0
 const MAX_QUEUE := 40
 

@@ -13,6 +13,7 @@ import (
 // MemoryStore provides thread-safe in-memory persistence for local development and automated integration/load tests
 // when DATABASE_URL is not configured. It enforces the exact same constraints, idempotency keys, and balance guards as PostgreSQL.
 type MemoryStore struct {
+	doubledCatches   map[string]bool
 	mu               sync.RWMutex
 	users            map[string]*User
 	byGuestDev       map[string]string
@@ -58,6 +59,7 @@ func NewMemoryStore() *MemoryStore {
 		baitMap[b.ID] = b
 	}
 	return &MemoryStore{
+		doubledCatches:   make(map[string]bool),
 		users:            make(map[string]*User),
 		byGuestDev:       make(map[string]string),
 		byGoogleSub:      make(map[string]string),
@@ -92,15 +94,15 @@ func NewMemoryStore() *MemoryStore {
 	}
 }
 
-func (m *MemoryStore) Mode() string                   { return "memory" }
-func (m *MemoryStore) Ping(_ context.Context) error   { return nil }
-func (m *MemoryStore) Close() error                   { return nil }
+func (m *MemoryStore) Mode() string                 { return "memory" }
+func (m *MemoryStore) Ping(_ context.Context) error { return nil }
+func (m *MemoryStore) Close() error                 { return nil }
 
 func defaultProfile(userID, displayName string, now time.Time) *PlayerProfile {
 	return &PlayerProfile{
-		UserID:         userID,
-		DisplayName:    displayName,
-		AvatarID:       "avatar_default_01",
+		UserID:            userID,
+		DisplayName:       displayName,
+		AvatarID:          "avatar_default_01",
 		CharacterSkin:     "angler_jacket_blue",
 		HatCosmetic:       "cap_galatama",
 		StarlightCosmetic: "starlight_green",
@@ -109,16 +111,16 @@ func defaultProfile(userID, displayName string, now time.Time) *PlayerProfile {
 		HairColor:         "jet_black",
 		SkinTone:          "sawo_matang",
 		WearCap:           true,
-		Level:          1,
-		XP:             0,
-		VIPTier:        0,
-		EquippedRodID:  "rod_bamboo_starter",
-		EquippedReelID: "reel_spin_1000",
-		EquippedLineID: "line_mono_6lb",
-		EquippedHookID: "hook_carbon_s6",
-		EquippedBaitID: "bait_pelet_standar",
-		CreatedAt:      now,
-		UpdatedAt:      now,
+		Level:             1,
+		XP:                0,
+		VIPTier:           0,
+		EquippedRodID:     "rod_bamboo_starter",
+		EquippedReelID:    "reel_spin_1000",
+		EquippedLineID:    "line_mono_6lb",
+		EquippedHookID:    "hook_carbon_s6",
+		EquippedBaitID:    "bait_pelet_standar",
+		CreatedAt:         now,
+		UpdatedAt:         now,
 	}
 }
 
@@ -344,7 +346,8 @@ func (m *MemoryStore) DeleteUserAccount(_ context.Context, userID string) error 
 	return nil
 }
 
-func (m *MemoryStore) GetProfileAndCurrencies(_ context.Context, userID string) (*PlayerProfile, *Currencies, error) {
+func (m *MemoryStore) GetProfileAndCurrencies(ctx context.Context, userID string) (*PlayerProfile, *Currencies, error) {
+	m = m.purchaseStore(ctx)
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	p, okP := m.profiles[userID]
@@ -355,7 +358,8 @@ func (m *MemoryStore) GetProfileAndCurrencies(_ context.Context, userID string) 
 	return cloneProfile(p), cloneCurrencies(c), nil
 }
 
-func (m *MemoryStore) ApplyCurrencyMutation(_ context.Context, mut CurrencyMutation) (*CurrencyTransaction, *Currencies, error) {
+func (m *MemoryStore) ApplyCurrencyMutation(ctx context.Context, mut CurrencyMutation) (*CurrencyTransaction, *Currencies, error) {
+	m = m.purchaseStore(ctx)
 	if mut.Delta == 0 {
 		return nil, nil, ErrInvalidAmount
 	}

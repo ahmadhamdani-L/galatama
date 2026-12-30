@@ -100,5 +100,9 @@ func _run() -> void:
 	main.queue_free()
 	for _i in range(4):
 		await process_frame
+	audio.set_process(false)
+	for player in audio.find_children("*", "AudioStreamPlayer", true, false):
+		player.stop()
+	await create_timer(0.2).timeout
 	print("NEW_FEATURES_QA checks=%d failed=%d" % [checks, failed])
 	quit(1 if failed > 0 else 0)

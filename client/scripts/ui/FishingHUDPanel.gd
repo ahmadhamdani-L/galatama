@@ -163,6 +163,7 @@ func setup(p_fishing: Node, p_fight: Node) -> void:
 	fight_ctrl = p_fight
 	_load_onboarding_pref()
 	_build_hud_elements()
+	InventoryController.reward_incomplete.connect(_on_reward_incomplete)
 
 	RoomManager.station_occupancy_changed.connect(func(_s): _refresh_visibility())
 	RoomManager.practice_started.connect(func(): _chum_used_local = 0)
@@ -226,8 +227,8 @@ func adapt_layout(scale_factor: float) -> void:
 	for lbl in [_wait_top_lbl, _strike_prompt_lbl, _weigh_species_lbl, _event_alert_title]:
 		lbl.add_theme_font_size_override("font_size", font + 3)
 	_weight_value.add_theme_font_size_override("font_size", font + 26)
-	_place(_fight_telemetry_pill, -276, -96, 552, 86)
-	_place(_fight_hint_pill, -276, -146, 552, 44)
+	_place(_fight_telemetry_pill, -276, -78, 552, 68)
+	_place(_fight_hint_pill, -276, -128, 552, 44)
 	_place(_duel_tug_panel, -276, -196, 552, 44)
 	_place(_wait_bottom_pill, -240, -138, 480, 52)
 	_wait_top_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -597,6 +598,7 @@ func _build_hud_elements() -> void:
 	var ft_box := VBoxContainer.new()
 	_fight_telemetry_pill.add_child(ft_box)
 	_load_label = Label.new()
+	_load_label.visible = false
 	_load_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_load_label.add_theme_font_size_override("font_size", 17)
 	ft_box.add_child(_load_label)
@@ -1061,14 +1063,22 @@ func _build_judge_weigh_card() -> void:
 
 func _on_double_catch_gold_pressed() -> void:
 	AudioManager.play_ui_tap()
-	if _last_catch_gold <= 0 or _double_gold_btn == null:
+	if _last_catch_gold <= 0 or _last_catch_id.is_empty() or _double_gold_btn == null or _double_gold_btn.disabled:
 		return
-	var cid := _last_catch_id if not _last_catch_id.is_empty() else ("catch_%d" % Time.get_ticks_msec())
+	var cid := _last_catch_id
 	_double_gold_claimed_catch_id = cid
 	_double_gold_btn.disabled = true
 	_double_gold_btn.text = LocalizationManager.t("ad_double_catch_watching") if LocalizationManager != null else "🎬 Memutar Iklan..."
 	_weigh_timer = maxf(_weigh_timer, 12.0)
 	InventoryController.watch_rewarded_ad("double_catch_gold", cid)
+
+
+func _on_reward_incomplete(custom_data: String) -> void:
+	if _last_catch_id.is_empty() or custom_data != "double_catch_gold:" + _last_catch_id:
+		return
+	_double_gold_claimed_catch_id = ""
+	_double_gold_btn.disabled = false
+	_double_gold_btn.text = LocalizationManager.t("ad_double_catch_btn_fmt", [clampi(_last_catch_gold, 40, 600)])
 
 
 func _apply_hud_localization() -> void:
@@ -2383,7 +2393,7 @@ func _on_landing_completed(payload: Dictionary) -> void:
 	_last_catch_id = String(payload.get("catch_id", payload.get("encounter_id", "")))
 	_last_catch_gold = gold_a
 	if _double_gold_btn != null:
-		var can_double := is_valid and gold_a > 0 and pid != "offline_local" and InventoryController.get_ad_remaining("double_catch_gold") > 0 and (_last_catch_id.is_empty() or _last_catch_id != _double_gold_claimed_catch_id)
+		var can_double := is_valid and gold_a > 0 and pid != "offline_local" and InventoryController.get_ad_remaining("double_catch_gold") > 0 and not _last_catch_id.is_empty() and _last_catch_id != _double_gold_claimed_catch_id
 		_double_gold_btn.visible = can_double
 		_double_gold_btn.disabled = false
 		if can_double:

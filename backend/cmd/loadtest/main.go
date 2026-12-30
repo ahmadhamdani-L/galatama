@@ -58,6 +58,7 @@ func main() {
 	reconnectRatio := flag.Float64("reconnect-ratio", 0.2, "Fraction of players tested for mid-session disconnect & resume_token reconnect")
 	roomType := flag.String("room-type", "public", "Room type: public | tournament")
 	chatEnabled := flag.Bool("chat", true, "Send periodic room chat messages during simulation")
+	strict := flag.Bool("strict", false, "Fail if metrics are unavailable or players, reconnects, commands or frames were lost")
 	invalidProbes := flag.Bool("invalid-probes", true, "Inject malformed/illegal WebSocket frames to verify server resilience")
 	flag.Parse()
 
@@ -85,7 +86,11 @@ func main() {
 	fmt.Printf("Target: %s | Rooms: %d | Players/Room: %d | Total Concurrent Players: %d | Duration: %ds\n",
 		targetHTTP, *numRooms, *playersPerRoom, totalPlayers, *durationSec)
 
-	startMetrics, _ := fetchMetrics(targetHTTP)
+	startMetrics, startErr := fetchMetrics(targetHTTP)
+	if *strict && startErr != nil {
+		fmt.Fprintln(os.Stderr, "Metrics unavailable:", startErr)
+		os.Exit(1)
+	}
 	testStart := time.Now()
 
 	// Pre-register 1 owner per room and create distinct public rooms so multi-room isolation is deterministic
@@ -211,11 +216,15 @@ func main() {
 
 	// Sample peak metrics halfway through steady-state simulation
 	time.Sleep(time.Duration(*durationSec)*time.Second/2 + 250*time.Millisecond)
-	midMetrics, _ := fetchMetrics(targetHTTP)
+	midMetrics, midErr := fetchMetrics(targetHTTP)
 
 	simWG.Wait()
 	elapsedSec := time.Since(testStart).Seconds()
-	endMetrics, _ := fetchMetrics(targetHTTP)
+	endMetrics, endErr := fetchMetrics(targetHTTP)
+	if *strict && (midErr != nil || endErr != nil) {
+		fmt.Fprintln(os.Stderr, "Metrics unavailable:", midErr, endErr)
+		os.Exit(1)
+	}
 
 	deltaMsgIn := endMetrics.MessagesIn - startMetrics.MessagesIn
 	deltaMsgOut := endMetrics.MessagesOut - startMetrics.MessagesOut
@@ -251,6 +260,19 @@ func main() {
 	fmt.Printf("Server Memory (Peak)      : HeapAlloc = %.2f MB | Sys = %.2f MB | Goroutines = %d\n",
 		float64(midMetrics.HeapAllocBytes)/(1024*1024), float64(midMetrics.SysMemoryBytes)/(1024*1024), midMetrics.Goroutines)
 	fmt.Printf("Protocol Errors Emitted   : %d\n\n", endMetrics.ErrorsOut-startMetrics.ErrorsOut)
+	if *strict {
+		expectedReconnects := int64(0)
+		if reconnectMod > 0 {
+			expectedReconnects = int64((totalPlayers + reconnectMod - 1) / reconnectMod)
+		}
+		if totalPlayers < 1 || joinSuccess.Load() != int64(totalPlayers) || joinFailures.Load() != 0 ||
+			reconnectSucceeded.Load() != expectedReconnects || reconnectAttempted.Load() != expectedReconnects ||
+			endMetrics.WSDroppedFrames != startMetrics.WSDroppedFrames || endMetrics.RoomDroppedCmds != startMetrics.RoomDroppedCmds ||
+			len(pingRTTMs) == 0 || (!*invalidProbes && endMetrics.ErrorsOut != startMetrics.ErrorsOut) {
+			fmt.Fprintln(os.Stderr, "Gameplay or reconnect checks failed")
+			os.Exit(1)
+		}
+	}
 }
 
 func runSimulatedAngler(
@@ -668,12 +690,18 @@ func createRoom(c *http.Client, baseURL, token, pondID, roomType string, maxPlay
 
 func fetchMetrics(baseURL string) (serverMetricsSnapshot, error) {
 	var snap serverMetricsSnapshot
-	resp, err := http.Get(baseURL + "/metrics")
+	client := &http.Client{Timeout: 8 * time.Second}
+	resp, err := client.Get(baseURL + "/metrics")
 	if err != nil {
 		return snap, err
 	}
 	defer resp.Body.Close()
-	_ = json.NewDecoder(resp.Body).Decode(&snap)
+	if resp.StatusCode != http.StatusOK {
+		return snap, fmt.Errorf("metrics HTTP %d", resp.StatusCode)
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&snap); err != nil {
+		return snap, err
+	}
 	return snap, nil
 }
 

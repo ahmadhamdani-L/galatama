@@ -2,6 +2,7 @@ package server
 
 import (
 	"crypto/subtle"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -38,11 +39,7 @@ func (inst *Instance) handleAdminOverview(w http.ResponseWriter, r *http.Request
 	if ms, ok := inst.Store.(database.ModerationStore); ok {
 		if reps, err := ms.ListChatReports(r.Context(), 100); err == nil {
 			for _, rep := range reps {
-				st := rep.Status
-				if ov := inst.LiveOps.GetReportStatus(rep.ID); ov != "" {
-					st = ov
-				}
-				if st == "" || st == "open" {
+				if rep.Status == "" || rep.Status == "open" {
 					reportOpen++
 				}
 			}
@@ -148,11 +145,6 @@ func (inst *Instance) handleAdminListChatReports(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusInternalServerError, "ERR_REPORTS", err.Error())
 		return
 	}
-	for i := range reps {
-		if ov := inst.LiveOps.GetReportStatus(reps[i].ID); ov != "" {
-			reps[i].Status = ov
-		}
-	}
 	writeJSON(w, http.StatusOK, map[string]any{"reports": reps})
 }
 
@@ -165,18 +157,28 @@ func (inst *Instance) handleAdminResolveChatReport(w http.ResponseWriter, r *htt
 	var req struct {
 		Status string `json:"status"` // resolved | dismissed | banned
 	}
-	_ = decodeJSONBody(r, &req)
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "ERR_BAD_JSON", "invalid request")
+		return
+	}
 	status := strings.TrimSpace(req.Status)
-	if status == "" {
-		status = "resolved"
+	if status != "resolved" && status != "dismissed" && status != "banned" {
+		writeError(w, http.StatusBadRequest, "ERR_STATUS", "invalid report status")
+		return
 	}
-	if ms, ok := inst.Store.(database.ModerationStore); ok {
-		if err := ms.ResolveChatReport(r.Context(), reportID, status); err != nil {
-			writeError(w, http.StatusNotFound, "ERR_NOT_FOUND", err.Error())
-			return
+	ms, ok := inst.Store.(database.ModerationStore)
+	if !ok {
+		writeError(w, http.StatusNotImplemented, "ERR_UNSUPPORTED", "moderation unavailable")
+		return
+	}
+	if err := ms.ResolveChatReport(r.Context(), reportID, status); err != nil {
+		if errors.Is(err, database.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "ERR_NOT_FOUND", "unknown report")
+		} else {
+			writeError(w, http.StatusServiceUnavailable, "ERR_REPORTS", "update failed")
 		}
+		return
 	}
-	inst.LiveOps.SetReportStatus(reportID, status)
 	writeJSON(w, http.StatusOK, map[string]any{"id": reportID, "status": status})
 }
 
