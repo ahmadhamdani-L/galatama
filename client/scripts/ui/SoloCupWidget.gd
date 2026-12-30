@@ -45,9 +45,9 @@ func _ready() -> void:
 	add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.06, 0.12, 0.17, 0.90), 14, Color(0.98, 0.80, 0.28, 0.62), 1))
 	set_anchors_preset(Control.PRESET_TOP_LEFT)
 	offset_left = 16
-	offset_top = 122
-	offset_right = 286
-	offset_bottom = 232
+	offset_top = 240
+	offset_right = 264
+	offset_bottom = 346
 	visible = false
 
 	var vb := VBoxContainer.new()

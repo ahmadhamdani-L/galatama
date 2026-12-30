@@ -90,3 +90,18 @@ static func _segment(st: SurfaceTool, a: Vector3, b: Vector3, bottom: float, top
 		st.set_color(tint)
 		st.set_normal(rotation * normals[i])
 		st.add_vertex(rotation * vertices[i] + (a + b) * 0.5)
+
+
+static func _ball(st: SurfaceTool, center: Vector3, radius: float, tint: Color) -> void:
+	var part := SphereMesh.new()
+	part.radial_segments = 10
+	part.rings = 6
+	part.radius = radius
+	part.height = radius * 2.0
+	var arrays := part.get_mesh_arrays()
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	for i in arrays[Mesh.ARRAY_INDEX]:
+		st.set_color(tint)
+		st.set_normal(normals[i])
+		st.add_vertex(vertices[i] + center)
