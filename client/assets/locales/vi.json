@@ -872,5 +872,7 @@
   "barter_offer_ok": "🔄 Đã gửi đề nghị trao đổi mồi (mồi được giữ an toàn).",
   "barter_accept_ok": "✓ Trao đổi mồi thành công!",
   "barter_decline_ok": "↺ Đã hủy trao đổi và hoàn lại mồi.",
-  "barter_need_friend": "Hãy chọn một người bạn trước khi tặng hoặc trao đổi mồi."
+  "barter_need_friend": "Hãy chọn một người bạn trước khi tặng hoặc trao đổi mồi.",
+  "sched_future_safe_fmt": "⏰ %s bắt đầu lúc %02d:%02d WIB — chuyển sang chế độ Công khai miễn phí để giữ an toàn vé của bạn.",
+  "android_back_exit_hint": "Nhấn Quay lại lần nữa để thoát trò chơi."
 }

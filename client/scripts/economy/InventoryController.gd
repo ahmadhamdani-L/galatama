@@ -299,13 +299,13 @@ func apply_pond_loadout_preset(pond_id: String, silent: bool = false) -> bool:
 		if eq_id.is_empty() or eq_id == String(equipped_loadout.get(slot_key, "")):
 			continue
 		equipped_loadout[slot_key] = eq_id
-		if online and has_method("equip_equipment"):
-			call("equip_equipment", eq_id)
+		if online:
+			equip_gear(eq_id)
 	var bait_id := String(preset.get("bait_id", ""))
 	if not bait_id.is_empty() and bait_id != String(equipped_loadout.get("bait_id", "")):
 		equipped_loadout["bait_id"] = bait_id
-		if online and has_method("equip_bait"):
-			call("equip_bait", bait_id)
+		if online:
+			equip_bait(bait_id)
 	pond_presets_updated.emit()
 	if AnalyticsManager != null:
 		AnalyticsManager.track_event("preset_applied", {"pond_id": pond_id})

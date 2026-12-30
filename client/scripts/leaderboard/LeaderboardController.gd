@@ -62,6 +62,14 @@ func _on_global_loaded(_res: int, code: int, _hdrs: PackedStringArray, body: Pac
 		global_leaderboard_updated.emit(global_season, global_entries)
 
 
+func reset_session() -> void:
+	ranking_mode = "heaviest_single"
+	entries.clear()
+	categories.clear()
+	categories_updated.emit(categories)
+	leaderboard_updated.emit(ranking_mode, entries)
+
+
 func _on_ws_message(msg_type: String, payload: Dictionary, _env: Dictionary) -> void:
 	if msg_type == "LEADERBOARD_UPDATE":
 		ranking_mode = String(payload.get("mode", ranking_mode))
@@ -71,10 +79,8 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _env: Dictionary) -> 
 			categories_updated.emit(categories)
 		leaderboard_updated.emit(ranking_mode, entries)
 	elif msg_type == "ROOM_SNAPSHOT":
-		if typeof(payload.get("leaderboard")) == TYPE_ARRAY:
-			entries = payload["leaderboard"]
-		if typeof(payload.get("leaderboard_categories")) == TYPE_DICTIONARY:
-			categories = payload["leaderboard_categories"]
-			categories_updated.emit(categories)
-		if not entries.is_empty():
-			leaderboard_updated.emit(ranking_mode, entries)
+		ranking_mode = String(payload.get("ranking_mode", "heaviest_single"))
+		entries = payload.get("leaderboard", []) if typeof(payload.get("leaderboard")) == TYPE_ARRAY else []
+		categories = payload.get("leaderboard_categories", {}) if typeof(payload.get("leaderboard_categories")) == TYPE_DICTIONARY else {}
+		categories_updated.emit(categories)
+		leaderboard_updated.emit(ranking_mode, entries)

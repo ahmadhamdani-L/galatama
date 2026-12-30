@@ -160,6 +160,9 @@ var _name_input: LineEdit
 var _google_token_input: LineEdit
 var _auth_status_lbl: Label
 var _venue_index := 0
+var _lobby_venue_cards: Array[Button] = []
+var _lobby_venue_photo: TextureRect
+var _last_back_press_ms: int = 0
 var _selected_mode_id: String = "public"
 var _prefer_night_session: bool = false
 var _auto_draw_on_join: bool = false
@@ -221,6 +224,7 @@ const ROOM_TYPES := [
 
 
 func _ready() -> void:
+	get_tree().set_quit_on_go_back(false)
 	_build_ui()
 	_apply_mobile_safe_area()
 	if get_viewport() != null:
@@ -394,6 +398,8 @@ func _parse_demo_cli_args() -> void:
 func _notification(what: int) -> void:
 	if what in [NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT]:
 		_cancel_mobile_input()
+	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		_handle_android_back_button()
 
 
 func _cancel_mobile_input() -> void:
@@ -1271,7 +1277,8 @@ func _add_control_slider(box: VBoxContainer, title_key: String, fallback: String
 	label.text = "%s   %d%%" % [title, roundi(value * 100)]
 	box.add_child(label)
 	var slider := HSlider.new()
-	slider.custom_minimum_size = Vector2(240, 44)
+	slider.custom_minimum_size = Vector2(140, 44)
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	slider.min_value = low
 	slider.max_value = high
 	slider.step = 0.05
@@ -1375,6 +1382,7 @@ func _build_pond_rules_settings_modal() -> void:
 
 	_rules_modal = PanelContainer.new()
 	_rules_modal.z_index = 131
+	_rules_modal.clip_contents = true
 	var modal_sb := Widgets.make_glass_pill(Color(0.05, 0.09, 0.14, 0.97), 22, Color(0.98, 0.80, 0.25, 0.82), 2)
 	modal_sb.content_margin_left = 20
 	modal_sb.content_margin_right = 20
@@ -1397,6 +1405,7 @@ func _build_pond_rules_settings_modal() -> void:
 
 	var title := Label.new()
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.clip_text = true
 	title.add_theme_font_size_override("font_size", 17)
 	title.modulate = Color(1.0, 0.90, 0.48)
 	title.text = "PENGATURAN & ATURAN KOLAM"
@@ -1913,6 +1922,7 @@ func _build_venue_browser() -> void:
 	add_child(_lobby_panel)
 	_lobby_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var photo := Art.backdrop(_lobby_panel, Art.venue(0))
+	_lobby_venue_photo = photo
 	Art.shade(_lobby_panel, false)
 	Art.shade(_lobby_panel, true)
 	var title := Art.heading(_lobby_panel, PONDS[0][1], 33, Color.WHITE)
@@ -1933,6 +1943,7 @@ func _build_venue_browser() -> void:
 	strip.add_theme_constant_override("separation", 16)
 	var group := ButtonGroup.new()
 	var cities := ["Jakarta", "Subang", "Bogor", "Cikole", "Bekasi"]
+	_lobby_venue_cards.clear()
 	for i in PONDS.size():
 		var card := Button.new()
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1940,6 +1951,7 @@ func _build_venue_browser() -> void:
 		card.button_group = group
 		card.button_pressed = i == 0
 		strip.add_child(card)
+		_lobby_venue_cards.append(card)
 		for state in ["normal", "hover", "pressed", "hover_pressed", "focus"]:
 			var tone := Art.GOLD if "pressed" in state else Color("#ffffff88") if state != "normal" else Color("#ffffff30")
 			card.add_theme_stylebox_override(state, Widgets.make_glass_pill(tone, 14, tone))
@@ -1961,15 +1973,8 @@ func _build_venue_browser() -> void:
 		city.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 		city.offset_top = -52
 		city.offset_bottom = -10
-		card.pressed.connect(func():
-			_venue_index = i
-			title.text = LocalizationManager.translate_pond_name(PONDS[i][0], PONDS[i][1]) if (LocalizationManager != null and LocalizationManager.has_method("translate_pond_name")) else PONDS[i][1]
-			title.reset_size()
-			photo.texture = Art.venue(i)
-			photo.modulate = Color("#999999")
-			photo.create_tween().tween_property(photo, "modulate", Color.WHITE, 0.24)
-			_refresh_lobby_pond_rules_preview()
-		)
+		var idx_v := i
+		card.pressed.connect(func(): _select_lobby_venue(idx_v))
 
 	var lob_top := PanelContainer.new()
 	var ltop_sb := Widgets.make_glass_pill(Color(0.05, 0.09, 0.14, 0.90), 22, Color(0.95, 0.80, 0.25, 0.45), 1)
@@ -2342,6 +2347,22 @@ func _refresh_lobby_mode_desc() -> void:
 	}
 	var lkey: String = String(kmap.get(_lobby_active_mode_key, "mode_desc_public"))
 	_lobby_mode_desc_lbl.text = LocalizationManager.t(lkey) if LocalizationManager != null else lkey
+
+
+func _select_lobby_venue(idx: int) -> void:
+	var clamped := clampi(idx, 0, PONDS.size() - 1)
+	_venue_index = clamped
+	for ci in range(_lobby_venue_cards.size()):
+		if is_instance_valid(_lobby_venue_cards[ci]):
+			_lobby_venue_cards[ci].set_pressed_no_signal(ci == clamped)
+	if _lobby_venue_title_lbl != null:
+		_lobby_venue_title_lbl.text = LocalizationManager.translate_pond_name(PONDS[clamped][0], PONDS[clamped][1]) if (LocalizationManager != null and LocalizationManager.has_method("translate_pond_name")) else PONDS[clamped][1]
+		_lobby_venue_title_lbl.reset_size()
+	if _lobby_venue_photo != null:
+		_lobby_venue_photo.texture = Art.venue(clamped)
+		_lobby_venue_photo.modulate = Color("#999999")
+		_lobby_venue_photo.create_tween().tween_property(_lobby_venue_photo, "modulate", Color.WHITE, 0.24)
+	_refresh_lobby_pond_rules_preview()
 
 
 func _selected_pond_id() -> String:
@@ -2777,6 +2798,8 @@ func _on_room_left(_reason: String) -> void:
 		_clan_war_hud_pill.visible = false
 	if _tourney_ctrl_ref != null and _tourney_ctrl_ref.has_method("reset_session"):
 		_tourney_ctrl_ref.reset_session()
+	if _lb_ctrl_ref != null and _lb_ctrl_ref.has_method("reset_session"):
+		_lb_ctrl_ref.reset_session()
 	if _lapak_rec_card != null:
 		_lapak_rec_card.visible = false
 	if _lapak_map_modal != null:
@@ -3292,13 +3315,26 @@ func _open_tournament_schedule_modal() -> void:
 				{"start_hour_wib": 19, "start_minute_wib": 30, "duration_minutes": 90, "title": "Galatama Akbar Indukan Bogor VIP", "pond_id": "pond_bogor_vip", "bonus_gold_pot": 800, "entry_ticket_cost": 1, "is_active": false},
 				{"start_hour_wib": 21, "start_minute_wib": 30, "duration_minutes": 120, "title": "Galatama Monster Malam Bekasi", "pond_id": "pond_bekasi", "bonus_gold_pot": 650, "entry_ticket_cost": 1, "is_active": false},
 			]
-		preload("res://scripts/ui/LapakMapHelper.gd").populate_schedule_list(_sched_list_box, slots, func(target_idx: int):
+		preload("res://scripts/ui/LapakMapHelper.gd").populate_schedule_list(_sched_list_box, slots, func(target_idx: int, slot_info: Dictionary = {}):
 			AudioManager.play_ui_tap()
 			_close_tournament_schedule_modal()
-			_venue_index = target_idx
-			_selected_mode_id = "tournament"
-			_style_lobby_mode_pills("tournament")
-			_refresh_lobby_pond_rules_preview()
+			_select_lobby_venue(target_idx)
+			var is_slot_live: bool = bool(slot_info.get("is_active", false))
+			if is_slot_live:
+				_selected_mode_id = "tournament"
+				_style_lobby_mode_pills("tournament")
+				_show_trophy_toast(LocalizationManager.t("event_reminder_live", [String(slot_info.get("title", "Galatama Akbar"))]) if LocalizationManager != null else ("🏆 Event LIVE: %s!" % String(slot_info.get("title", "Galatama Akbar"))))
+			else:
+				# Future scheduled event: keep player on FREE Public mode so they do NOT accidentally spend a ticket!
+				_selected_mode_id = "public"
+				_style_lobby_mode_pills("public")
+				var hh := int(slot_info.get("start_hour_wib", 0))
+				var mm := int(slot_info.get("start_minute_wib", 0))
+				var ev_nm := String(slot_info.get("title", "Event Galatama"))
+				var safe_msg := LocalizationManager.t("sched_future_safe_fmt", [ev_nm, hh, mm]) if LocalizationManager != null else ("⏰ %s dimulai pukul %02d:%02d WIB — kolam dialihkan ke Umum (gratis) agar tiketmu aman." % [ev_nm, hh, mm])
+				if _lobby_info_lbl != null:
+					_lobby_info_lbl.text = safe_msg
+				_show_trophy_toast(safe_msg)
 		)
 	)
 	req.request(NetworkManager.http_base_url + "/api/v1/tournaments/schedule")
@@ -3343,6 +3379,8 @@ func _on_leave_pressed() -> void:
 		_clan_war_hud_pill.visible = false
 	if _tourney_ctrl_ref != null and _tourney_ctrl_ref.has_method("reset_session"):
 		_tourney_ctrl_ref.reset_session()
+	if _lb_ctrl_ref != null and _lb_ctrl_ref.has_method("reset_session"):
+		_lb_ctrl_ref.reset_session()
 	if RoomManager.current_mode == RoomManager.GameMode.SINGLEPLAYER_PRACTICE:
 		RoomManager.leave_online_room()
 		_ingame_hud_root.visible = false
@@ -3411,6 +3449,9 @@ func _refresh_telemetry_bar() -> void:
 func _show_final_scores(kind: String, data: Dictionary, _env: Dictionary) -> void:
 	if kind != "TOURNAMENT_STATE" or data.get("state") != "ENDING" or not data.has("results"):
 		return
+	# Immediately pull authoritative post-payout Gold & Tickets from server so HUD reflects podium prizes right away!
+	if InventoryController != null and not AuthenticationManager.access_token.is_empty():
+		InventoryController.fetch_inventory()
 	if is_instance_valid(_results):
 		_results.queue_free()
 	AudioManager.play_toa_announcement("final_countdown")
@@ -3526,9 +3567,45 @@ func _apply_ui_text_scale(scale_val: float) -> void:
 	for panel in [_auth_panel, _lobby_panel, _rules_modal, _drawer_modal, _racik_overlay, _tutorial_overlay, _ingame_hud_root]:
 		if panel == null:
 			continue
+		# Cap 3-column Settings modal font scale to 1.12x so the top-right Close (X) button NEVER clips off-screen at 130%!
+		var panel_scale := minf(s, 1.12) if panel == _rules_modal else s
 		if panel.theme != null:
 			panel.theme.default_font_size = base_fs
-		_scale_subtree_fonts(panel, s)
+		_scale_subtree_fonts(panel, panel_scale)
+
+
+func _handle_android_back_button() -> void:
+	if _sched_modal != null and _sched_modal.visible:
+		_close_tournament_schedule_modal()
+		return
+	if _lapak_map_modal != null and _lapak_map_modal.visible:
+		_lapak_map_modal.visible = false
+		return
+	if _rules_modal != null and _rules_modal.visible:
+		_close_rules_modal()
+		return
+	if _drawer_modal != null and _drawer_modal.visible:
+		_drawer_modal.visible = false
+		return
+	if _racik_overlay != null and _racik_overlay.visible:
+		_racik_overlay.visible = false
+		return
+	if is_instance_valid(_results) and _results.visible:
+		_on_leave_pressed()
+		return
+	if _ingame_hud_root != null and _ingame_hud_root.visible:
+		_open_rules_and_settings_modal()
+		return
+	if _lobby_panel != null and _lobby_panel.visible:
+		_lobby_panel.visible = false
+		_auth_panel.visible = true
+		return
+	var now_ms := Time.get_ticks_msec()
+	if now_ms - _last_back_press_ms <= 2500:
+		get_tree().quit()
+	else:
+		_last_back_press_ms = now_ms
+		_show_trophy_toast(LocalizationManager.t("android_back_exit_hint") if LocalizationManager != null else "Tekan Kembali sekali lagi untuk keluar dari game.")
 
 
 func _scale_subtree_fonts(node: Node, scale_val: float) -> void:

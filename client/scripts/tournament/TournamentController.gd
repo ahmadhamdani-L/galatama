@@ -54,6 +54,8 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _env: Dictionary) -> 
 		clan_war_state = payload
 		remaining_seconds = int(payload.get("remaining_sec", remaining_seconds))
 		clan_war_state_updated.emit(clan_war_state)
+		if String(payload.get("state", "")) == "ENDING" and InventoryController != null and not AuthenticationManager.access_token.is_empty():
+			InventoryController.fetch_inventory()
 	elif msg_type == "TOURNAMENT_STAGE_UPDATE":
 		bracket_mode = true
 		bracket_stage = String(payload.get("stage", "FINAL"))
@@ -82,4 +84,6 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _env: Dictionary) -> 
 			last_results = payload["results"]
 			if typeof(payload.get("categories")) == TYPE_DICTIONARY:
 				last_categories = payload["categories"]
+			if InventoryController != null and not AuthenticationManager.access_token.is_empty():
+				InventoryController.fetch_inventory()
 			tournament_ended.emit(last_results, last_categories)

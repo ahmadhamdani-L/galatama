@@ -256,12 +256,15 @@ func TestClanWar5v5AndMultiStageBracketTournament(t *testing.T) {
 	// Wait for TOURNAMENT_STAGE_UPDATE (QUALIFIER -> FINAL) & TOURNAMENT_STATE (ENDING + dual_awards)
 	gotStageFinal := false
 	gotBracketEnd := false
+	gotNotFinalist := false
 	var eliminatedID string
 	deadline := time.After(7 * time.Second)
 	for !(gotStageFinal && gotBracketEnd) {
 		select {
 		case env := <-s1.ch:
-			if env.Type == "TOURNAMENT_STAGE_UPDATE" {
+			if env.Type == "ERROR" && env.Payload.(map[string]any)["code"] == "ERR_NOT_FINALIST" {
+				gotNotFinalist = true
+			} else if env.Type == "TOURNAMENT_STAGE_UPDATE" {
 				pm := env.Payload.(map[string]any)
 				if pm["stage"] == "FINAL" {
 					gotStageFinal = true
@@ -293,16 +296,16 @@ func TestClanWar5v5AndMultiStageBracketTournament(t *testing.T) {
 	}
 	// Verify eliminated player actually received ERR_NOT_FINALIST
 	elimSub := map[string]*testSub{uidA: s1, uidB: s2, uidC: s3}[eliminatedID]
-	gotNotFinalist := false
-	for len(elimSub.ch) > 0 {
-		ev := <-elimSub.ch
-		if ev.Type == "ERROR" && ev.Payload.(map[string]any)["code"] == "ERR_NOT_FINALIST" {
-			gotNotFinalist = true
-			break
+	errDeadline := time.After(500 * time.Millisecond)
+	for !gotNotFinalist {
+		select {
+		case ev := <-elimSub.ch:
+			if ev.Type == "ERROR" && ev.Payload.(map[string]any)["code"] == "ERR_NOT_FINALIST" {
+				gotNotFinalist = true
+			}
+		case <-errDeadline:
+			t.Fatal("expected eliminated player to receive ERR_NOT_FINALIST when casting during FINAL")
 		}
-	}
-	if !gotNotFinalist {
-		t.Fatal("expected eliminated player to receive ERR_NOT_FINALIST when casting during FINAL")
 	}
 	_ = database.ErrNotFound
 }

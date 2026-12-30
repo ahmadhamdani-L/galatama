@@ -872,5 +872,7 @@
   "barter_offer_ok": "🔄 Bait barter offer sent (offered stock safely escrowed).",
   "barter_accept_ok": "✓ Bait barter completed!",
   "barter_decline_ok": "↺ Barter cancelled & escrowed stock refunded.",
-  "barter_need_friend": "Select a friend first to gift or barter bait."
+  "barter_need_friend": "Select a friend first to gift or barter bait.",
+  "sched_future_safe_fmt": "⏰ %s starts at %02d:%02d WIB — switched to Free Public mode so your ticket stays safe.",
+  "android_back_exit_hint": "Press Back again to exit the game."
 }

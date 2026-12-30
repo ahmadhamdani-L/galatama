@@ -157,5 +157,6 @@ static func populate_schedule_list(list_box: VBoxContainer, slots: Array, on_sel
 		pick_b.text = LocalizationManager.t("sched_pick_btn") if LocalizationManager != null else "Pilih Kolam →"
 		Art.primary(pick_b)
 		var target_idx: int = int(pond_idx_map.get(pid, 0))
-		pick_b.pressed.connect(func(): on_select_pond.call(target_idx))
+		var slot_copy: Dictionary = sl.duplicate(true)
+		pick_b.pressed.connect(func(): on_select_pond.call(target_idx, slot_copy))
 		rcol.add_child(pick_b)

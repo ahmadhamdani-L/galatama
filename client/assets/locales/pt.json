@@ -872,5 +872,7 @@
   "barter_offer_ok": "🔄 Oferta de troca enviada (estoque reservado com segurança).",
   "barter_accept_ok": "✓ Troca de iscas concluída!",
   "barter_decline_ok": "↺ Troca cancelada e estoque devolvido.",
-  "barter_need_friend": "Selecione um amigo primeiro para enviar ou trocar iscas."
+  "barter_need_friend": "Selecione um amigo primeiro para enviar ou trocar iscas.",
+  "sched_future_safe_fmt": "⏰ %s começa às %02d:%02d WIB — alterado para modo Público gratuito para proteger seu ingresso.",
+  "android_back_exit_hint": "Pressione Voltar novamente para sair do jogo."
 }

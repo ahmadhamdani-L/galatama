@@ -85,6 +85,9 @@ var _event_alert_body: Label
 var _event_alert_btn: Button
 var _event_alert_timer: float = 0.0
 var _event_alert_action: Callable = Callable()
+const FAILURE_BAIT_LOCK_SEC: float = 3.0
+var _bait_lock_timer: float = 0.0
+var _bait_lock_last_sec: int = 0
 
 var _pump_rod_btn: Button
 var _steer_left_btn: Button
@@ -588,6 +591,8 @@ func _build_hud_elements() -> void:
 	_btn_umpan.offset_right = -372
 	_btn_umpan.offset_bottom = -60
 	_btn_umpan.pressed.connect(func():
+		if _bait_lock_timer > 0.0:
+			return
 		AudioManager.play_ui_tap()
 		if _phase_mode == "idle":
 			open_racik_umpan_requested.emit()
@@ -1172,9 +1177,23 @@ func _on_reel_secondary_pressed() -> void:
 		open_gear_rules_requested.emit()
 
 
+func _lock_bait_after_failure(duration_sec: float = FAILURE_BAIT_LOCK_SEC) -> void:
+	_bait_lock_timer = maxf(_bait_lock_timer, duration_sec)
+	_bait_lock_last_sec = ceili(_bait_lock_timer)
+	_holding_reel = false
+	_pumping_rod = false
+	_charging_cast = false
+
+
+func is_bait_locked() -> bool:
+	return _bait_lock_timer > 0.0
+
+
 func _on_primary_gold_down() -> void:
 	if _phase_mode == "idle":
 		if fishing_ctrl != null and not fishing_ctrl.hook_baited:
+			if _bait_lock_timer > 0.0:
+				return
 			open_racik_umpan_requested.emit()
 			return
 		_start_cast_charge()
@@ -1268,6 +1287,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.keycode == KEY_SPACE:
 			if event.pressed and not event.echo:
 				if _phase_mode == "idle" and fishing_ctrl != null and not fishing_ctrl.hook_baited:
+					if _bait_lock_timer > 0.0:
+						return
 					fishing_ctrl.request_attach_bait()
 				else:
 					_on_primary_gold_down()
@@ -1280,7 +1301,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				fight_ctrl.adjust_drag(-0.08)
 			elif event.keycode == KEY_Z and _phase_mode == "fighting" and fight_ctrl != null:
 				fight_ctrl.adjust_drag(0.08)
-			elif event.keycode == KEY_B and _phase_mode == "idle":
+			elif event.keycode == KEY_B and _phase_mode == "idle" and _bait_lock_timer <= 0.0:
 				open_racik_umpan_requested.emit()
 	elif event is InputEventJoypadButton:
 		match event.button_index:
@@ -1289,6 +1310,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					if _weigh_card != null and _weigh_card.visible:
 						_dismiss_weigh_card()
 					elif _phase_mode == "idle" and fishing_ctrl != null and not fishing_ctrl.hook_baited:
+						if _bait_lock_timer > 0.0:
+							return
 						fishing_ctrl.request_attach_bait()
 					else:
 						_on_primary_gold_down()
@@ -1316,7 +1339,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				if event.pressed and _phase_mode == "fighting" and fight_ctrl != null:
 					fight_ctrl.adjust_drag(0.08)
 			JOY_BUTTON_BACK:
-				if event.pressed and _phase_mode == "idle":
+				if event.pressed and _phase_mode == "idle" and _bait_lock_timer <= 0.0:
 					open_racik_umpan_requested.emit()
 	elif event is InputEventJoypadMotion:
 		var jm := event as InputEventJoypadMotion
@@ -1342,6 +1365,13 @@ func _process(delta: float) -> void:
 		_event_alert_timer -= delta
 		if _event_alert_timer <= 0.0 and _event_alert_card != null:
 			_event_alert_card.visible = false
+			_apply_phase_ui()
+
+	if _bait_lock_timer > 0.0:
+		_bait_lock_timer = maxf(0.0, _bait_lock_timer - delta)
+		var rem_sec := ceili(_bait_lock_timer)
+		if rem_sec != _bait_lock_last_sec:
+			_bait_lock_last_sec = rem_sec
 			_apply_phase_ui()
 
 	if _rule_warning_timer > 0.0:
@@ -1601,9 +1631,11 @@ func _apply_phase_ui() -> void:
 	_btn_cast.visible = not weighing
 	_btn_reel.visible = not weighing
 	_place(_btn_reel, -304, -98 if is_fight else -119, 86, 84)
-	_btn_umpan.modulate.a = 1.0
-	_btn_umpan.mouse_filter = Control.MOUSE_FILTER_IGNORE if is_wait else Control.MOUSE_FILTER_STOP
-	_btn_umpan.caption = "%d%%" % roundi(fishing_ctrl.current_bait_condition * 100) if is_wait else LocalizationManager.t("hud_bait_upper")
+	var bait_locked := is_idle and _bait_lock_timer > 0.0
+	var lock_sec_txt := "%ds" % maxi(1, ceili(_bait_lock_timer))
+	_btn_umpan.modulate.a = 0.36 if bait_locked else 1.0
+	_btn_umpan.mouse_filter = Control.MOUSE_FILTER_IGNORE if (is_wait or bait_locked) else Control.MOUSE_FILTER_STOP
+	_btn_umpan.caption = ("%d%%" % roundi(fishing_ctrl.current_bait_condition * 100)) if is_wait else (lock_sec_txt if bait_locked else LocalizationManager.t("hud_bait_upper"))
 	_btn_serok.modulate.a = 1.0 if net_ready else 0.46
 	_btn_reel.modulate.a = 1.0 if (is_wait or is_fight) else 0.54
 	var lbl_pull := LocalizationManager.t("hud_reel_pull") if LocalizationManager != null else "Tarik"
@@ -1632,9 +1664,11 @@ func _apply_phase_ui() -> void:
 				_coach_lbl.text = LocalizationManager.t("coach_2") if LocalizationManager != null else "Panduan 2/4: Pilih Teknik Pelampung/Glosor & Stoper, arahkan joystick, lalu tahan [LEMPAR]."
 			else:
 				_coach_lbl.text = LocalizationManager.t("coach_1") if LocalizationManager != null else "Panduan 1/4: Ketuk tombol [Umpan] di kanan bawah untuk meracik oplosan & memasang kail."
-	_btn_umpan.highlight_active = is_idle and not baited
+	_btn_umpan.highlight_active = is_idle and not baited and not bait_locked
 	_btn_serok.highlight_active = net_ready
 
+	_btn_cast.modulate.a = 1.0
+	_btn_cast.mouse_filter = Control.MOUSE_FILTER_STOP
 	if is_bite:
 		_btn_cast.caption = LocalizationManager.t("hud_strike") if LocalizationManager != null else "SENTAK!"
 		_btn_cast.highlight_active = true
@@ -1649,7 +1683,12 @@ func _apply_phase_ui() -> void:
 	else:
 		var cast_txt := LocalizationManager.t("hud_cast_upper") if LocalizationManager != null else "LEMPAR"
 		var bait_txt := LocalizationManager.t("hud_bait_upper") if LocalizationManager != null else "UMPAN"
-		_btn_cast.caption = cast_txt if baited else bait_txt
+		if not baited and bait_locked:
+			_btn_cast.caption = lock_sec_txt
+			_btn_cast.modulate.a = 0.38
+			_btn_cast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		else:
+			_btn_cast.caption = cast_txt if baited else bait_txt
 		_btn_cast.highlight_active = false
 
 	_btn_umpan.queue_redraw()
@@ -1658,6 +1697,8 @@ func _apply_phase_ui() -> void:
 
 
 func _on_bait_attached(_payload: Dictionary) -> void:
+	_bait_lock_timer = 0.0
+	_bait_lock_last_sec = 0
 	if RoomManager._local_player != null:
 		RoomManager._local_player.show_bait_change()
 	_apply_phase_ui()
@@ -1667,6 +1708,8 @@ func _on_bait_attached(_payload: Dictionary) -> void:
 func _on_cast_accepted(pid: String, _bpos: Vector3, _enc_id: String, dist_m: float, z_id: String) -> void:
 	if pid != AuthenticationManager.player_id and pid != "offline_local":
 		return
+	_bait_lock_timer = 0.0
+	_bait_lock_last_sec = 0
 	_phase_mode = "waiting"
 	_event_alert_card.hide()
 	_wait_elapsed_sec = 0.0
@@ -1726,10 +1769,12 @@ func _on_feeding_cue(cue: String, _ai_st: String, bait_cond: float) -> void:
 			_trigger_30s_unsuitable_bait_alert()
 		"bait_dissolved":
 			_phase_mode = "idle"
+			_lock_bait_after_failure()
 			_wait_bottom_lbl.text = LocalizationManager.t("hud_cue_dissolve") if LocalizationManager != null else "Umpan hancur di air — tambah Tepung agar lebih kalis!"
 			_apply_phase_ui()
 		"fish_rejected_bait_empty":
 			_phase_mode = "idle"
+			_lock_bait_after_failure()
 			_wait_bottom_lbl.text = LocalizationManager.t("hud_cue_zonk") if LocalizationManager != null else "ZONK! Ikan menolak pergi — racikan tidak sesuai selera spesies!"
 			_show_event_alert(
 				LocalizationManager.t("alert_zonk_title") if LocalizationManager != null else "🐟 ZONK! Umpan Ditolak Ikan!",
@@ -1782,6 +1827,7 @@ func _on_hook_resolved(pid: String, hooked: bool, reason: String, h_loc: String,
 			)
 	else:
 		_phase_mode = "idle"
+		_lock_bait_after_failure()
 		_wait_bottom_lbl.text = LocalizationManager.t("hud_hook_miss", [reason]) if LocalizationManager != null else ("Kail lepas (%s) — Pasang umpan kembali." % reason)
 		if reason in ["early_strike", "false_rub_missed"]:
 			_show_event_alert(
@@ -1919,7 +1965,7 @@ func _on_fight_event(ev: String, payload: Dictionary) -> void:
 		var rod_kg: float = float(payload.get("rod_power_kg", 6.5))
 		var line_kg: float = float(payload.get("line_power_kg", 8.0))
 		_phase_mode = "idle"
-		_holding_reel = false
+		_lock_bait_after_failure()
 		_wait_bottom_pill.visible = true
 		if ev == "rod_snapped":
 			var rem_dur := int(payload.get("rod_durability", -1))
@@ -1980,7 +2026,9 @@ func _on_line_cleared(pid: String, reason: String) -> void:
 			Color(1.0, 0.44, 0.28, 0.95),
 			5.5
 		)
-	if reason in ["bite_missed", "line_retrieved", "line_snapped", "rod_snapped", "fish_escaped", "bait_dissolved", "fish_rejected_bait_empty", "strike_too_strong"]:
+	if reason in ["early_strike", "bite_missed", "line_snapped", "rod_snapped", "fish_escaped", "bait_dissolved", "fish_rejected_bait_empty", "strike_too_strong"]:
+		_lock_bait_after_failure()
+	if reason in ["early_strike", "bite_missed", "line_retrieved", "line_snapped", "rod_snapped", "fish_escaped", "bait_dissolved", "fish_rejected_bait_empty", "strike_too_strong"]:
 		_holding_reel = false
 		_phase_mode = "idle"
 		_apply_phase_ui()

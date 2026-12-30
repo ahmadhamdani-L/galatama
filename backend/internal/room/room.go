@@ -261,7 +261,7 @@ func NewRoom(cfg Config, logger *slog.Logger, auditor *security.Auditor, onBroad
 	initState := StateActive
 	remSec := 0
 	rankMode := string(leaderboard.ModeHeaviestSingle)
-	if cfg.RoomType == TypeTournament && cfg.Tournament != nil {
+	if (cfg.RoomType == TypeTournament || cfg.RoomType == TypeDuel) && cfg.Tournament != nil {
 		remSec = cfg.Tournament.DurationSeconds
 		if cfg.Tournament.RankingMode != "" {
 			rankMode = cfg.Tournament.RankingMode
@@ -391,7 +391,8 @@ func (r *Room) Run(ctx context.Context) {
 	tournamentPaidOut := false
 	clanWar := newClanWarState(r.cfg.ClanWar)
 	bracket := newBracketState(r.cfg.Tournament)
-	if r.cfg.RoomType == TypeTournament && r.cfg.Tournament != nil {
+	isTimedTourn := (r.cfg.RoomType == TypeTournament || r.cfg.RoomType == TypeDuel)
+	if isTimedTourn && r.cfg.Tournament != nil {
 		if bracket != nil && bracket.Enabled {
 			remainingSec = bracket.QualifierSec
 		} else {
@@ -694,7 +695,7 @@ func (r *Room) Run(ctx context.Context) {
 				"weather_changed": weatherChanged,
 			}, "")
 		}
-		if r.cfg.RoomType == TypeTournament && state == StateActive && remainingSec > 0 {
+		if isTimedTourn && state == StateActive && remainingSec > 0 {
 			remainingSec--
 			participants := peakPlayers
 			if len(members) > participants {
@@ -781,7 +782,7 @@ func (r *Room) Run(ctx context.Context) {
 				}
 			}
 			updateSummary()
-		} else if r.cfg.RoomType == TypeTournament && state == StateEnding {
+		} else if isTimedTourn && state == StateEnding {
 			endingSec++
 			if len(members) == 0 || endingSec >= 15 {
 				r.Close()

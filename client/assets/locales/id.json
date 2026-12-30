@@ -872,5 +872,7 @@
   "barter_offer_ok": "🔄 Penawaran barter umpan terkirim (stok dititipkan aman).",
   "barter_accept_ok": "✓ Barter umpan berhasil ditukar!",
   "barter_decline_ok": "↺ Barter dibatalkan & stok dikembalikan.",
-  "barter_need_friend": "Pilih teman terlebih dahulu untuk mengirim atau menukar umpan."
+  "barter_need_friend": "Pilih teman terlebih dahulu untuk mengirim atau menukar umpan.",
+  "sched_future_safe_fmt": "⏰ %s dimulai pukul %02d:%02d WIB — kolam dialihkan ke Umum (gratis) agar tiketmu aman.",
+  "android_back_exit_hint": "Tekan Kembali sekali lagi untuk keluar dari game."
 }

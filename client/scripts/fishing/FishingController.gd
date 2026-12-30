@@ -470,7 +470,9 @@ func request_chum_boman(lateral_aim: float = 0.0, power: float = 0.55) -> void:
 
 	if RoomManager.current_mode != RoomManager.GameMode.ONLINE_MULTIPLAYER:
 		return
-	var fz: float = 1.0 if RoomManager.local_station_id <= 25 else -1.0
+	# Backend ValidateAndComputeCastWithEnv expects local forward dir_z = +1.0 for ALL 50 stations
+	# (it internally maps North #1..#25 vs South #26..#50 toward pond center), identical to request_cast().
+	var fz: float = 1.0
 	var lat_x: float = clampf(lateral_aim, -0.58, 0.58)
 	var norm: float = sqrt(lat_x * lat_x + fz * fz)
 	NetworkManager.send_message("CHUM_REQUEST", {
@@ -590,7 +592,8 @@ func request_hook() -> void:
 			hook_resolved.emit("offline_local", true, "foul_hooked" if active_foul_hooked else "mouth_hooked", h_loc, active_foul_hooked)
 		elif _offline_phase == "waiting_bite":
 			HapticManager.play_strike(false, false)
-			_end_practice_loss("bite_missed")
+			hook_resolved.emit("offline_local", false, "early_strike", "", false)
+			_end_practice_loss("early_strike", "early_strike")
 		return
 
 	if RoomManager.current_mode == RoomManager.GameMode.ONLINE_MULTIPLAYER:
@@ -705,6 +708,8 @@ func _end_practice_loss(reason: String, failure_detail: String = "") -> void:
 				RoomManager.room_status_message.emit(LocalizationManager.t("ctrl_line_snapped") if LocalizationManager != null else "SENAR PUTUS! Jangan paksa gulung saat ikan Babon lari kencang.")
 		"strike_too_strong":
 			return
+		"early_strike":
+			RoomManager.room_status_message.emit(LocalizationManager.t("alert_early_strike_title") if LocalizationManager != null else "Sentakan terlalu cepat! Tunggu pelampung tenggelam mantap baru sentak.")
 		"fish_rejected_bait_empty":
 			RoomManager.room_status_message.emit(LocalizationManager.t("ctrl_zonk") if LocalizationManager != null else "ZONK! Ikan mencium umpan lalu menolak pergi — perbaiki racikan umpanmu!")
 		"fish_escaped":
