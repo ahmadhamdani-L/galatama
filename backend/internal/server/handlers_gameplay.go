@@ -621,7 +621,34 @@ func (inst *Instance) handleAdMobSSV(w http.ResponseWriter, r *http.Request) {
 		Signature     string `json:"signature"`
 	}
 	q := r.URL.Query()
-	if q.Get("transaction_id") != "" && q.Get("signature") != "" {
+	if q.Get("signature") != "" {
+		req.UserID = q.Get("user_id")
+		req.TransactionID = q.Get("transaction_id")
+		req.RewardType = q.Get("custom_data")
+		if req.RewardType == "" {
+			req.RewardType = q.Get("reward_item")
+		}
+		if req.RewardType == "" {
+			req.RewardType = q.Get("reward_type")
+		}
+		req.Signature = q.Get("signature")
+		// Google AdMob Console "Verify URL" button sends a real ECDSA-signed synthetic probe
+		// without user_id (and with Google's placeholder ad_unit like 1234567890).
+		// Check ECDSA signature strictly BEFORE unit allowlist and return 200 without granting any reward.
+		if strings.TrimSpace(req.UserID) == "" {
+			if err := inst.Monetization.VerifyAdMobQueryURL(r.URL.RawQuery); err != nil {
+				if inst.Logger != nil {
+					inst.Logger.Warn("admob_ssv_verify_probe_rejected", "err", err, "ad_unit", q.Get("ad_unit"), "key_id", q.Get("key_id"))
+				}
+				writeError(w, http.StatusUnauthorized, "ERR_ADMOB_SSV", err.Error())
+				return
+			}
+			if inst.Logger != nil {
+				inst.Logger.Info("admob_ssv_verify_probe_ok", "ad_unit", q.Get("ad_unit"), "key_id", q.Get("key_id"))
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"status": "verified"})
+			return
+		}
 		if expectedUnitsRaw := strings.TrimSpace(inst.AdMobAdUnitID); expectedUnitsRaw != "" {
 			gotUnit := strings.TrimSpace(q.Get("ad_unit"))
 			if gotUnit != "" {
@@ -641,30 +668,13 @@ func (inst *Instance) handleAdMobSSV(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 				if !matched {
+					if inst.Logger != nil {
+						inst.Logger.Warn("admob_ssv_unit_mismatch", "got_unit", gotUnit)
+					}
 					writeError(w, http.StatusUnauthorized, "ERR_ADMOB_UNIT_MISMATCH", "unexpected AdMob ad_unit in SSV callback")
 					return
 				}
 			}
-		}
-		req.UserID = q.Get("user_id")
-		req.TransactionID = q.Get("transaction_id")
-		req.RewardType = q.Get("custom_data")
-		if req.RewardType == "" {
-			req.RewardType = q.Get("reward_item")
-		}
-		if req.RewardType == "" {
-			req.RewardType = q.Get("reward_type")
-		}
-		req.Signature = q.Get("signature")
-		// Google AdMob Console "Verify URL" button sends an ECDSA-signed synthetic probe without user_id.
-		// Verify its cryptographic ECDSA signature strictly and return 200 without granting any reward.
-		if strings.TrimSpace(req.UserID) == "" {
-			if err := inst.Monetization.VerifyAdMobQueryURL(r.URL.RawQuery); err != nil {
-				writeError(w, http.StatusUnauthorized, "ERR_ADMOB_SSV", err.Error())
-				return
-			}
-			writeJSON(w, http.StatusOK, map[string]any{"status": "verified"})
-			return
 		}
 	} else if err := decodeJSONBody(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "ERR_BAD_JSON", err.Error())

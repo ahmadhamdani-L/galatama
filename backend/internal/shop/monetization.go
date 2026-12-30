@@ -534,7 +534,8 @@ func decodeBase64Flexible(sig string) ([]byte, error) {
 }
 
 // VerifyAdMobQueryURL validates an official Google AdMob SSV callback query string signed with ECDSA P-256 SHA-256.
-// Per Google AdMob SSV specification, the signed message consists of all query parameters appearing before `&signature=`.
+// Per Google AdMob SSV specification, the signed message consists of all query parameters appearing before `&signature=`
+// (UTF-8 decoded per Google's official SSV guide, with raw fallback for already-unencoded test queries).
 func (m *MonetizationService) VerifyAdMobQueryURL(rawQuery string) error {
 	if m.admobPubKey == nil {
 		return ErrInvalidAdMobReward
@@ -543,7 +544,7 @@ func (m *MonetizationService) VerifyAdMobQueryURL(rawQuery string) error {
 	if sigIdx <= 0 {
 		return ErrInvalidAdMobReward
 	}
-	signedContent := rawQuery[:sigIdx]
+	rawSignedContent := rawQuery[:sigIdx]
 	vals, err := url.ParseQuery(rawQuery)
 	if err != nil {
 		return ErrInvalidAdMobReward
@@ -552,11 +553,18 @@ func (m *MonetizationService) VerifyAdMobQueryURL(rawQuery string) error {
 	if err != nil {
 		return ErrInvalidAdMobReward
 	}
-	digest := sha256.Sum256([]byte(signedContent))
-	if !ecdsa.VerifyASN1(m.admobPubKey, digest[:], sigBytes) {
-		return ErrInvalidAdMobReward
+	// Try decoded content first (official Google AdMob SSV spec), then raw content
+	if decoded, errU := url.QueryUnescape(rawSignedContent); errU == nil {
+		dDec := sha256.Sum256([]byte(decoded))
+		if ecdsa.VerifyASN1(m.admobPubKey, dDec[:], sigBytes) {
+			return nil
+		}
 	}
-	return nil
+	dRaw := sha256.Sum256([]byte(rawSignedContent))
+	if ecdsa.VerifyASN1(m.admobPubKey, dRaw[:], sigBytes) {
+		return nil
+	}
+	return ErrInvalidAdMobReward
 }
 
 // VerifyAndFulfillAdMobSSV verifies a server-signed AdMob Rewarded Video callback (supporting production ECDSA P-256
