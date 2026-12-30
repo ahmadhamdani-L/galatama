@@ -16,6 +16,8 @@ const FishingHUDPanelScript := preload("res://scripts/ui/FishingHUDPanel.gd")
 const RacikUmpanOverlayScript := preload("res://scripts/ui/RacikUmpanOverlay.gd")
 const TutorialOverlayScript := preload("res://scripts/ui/TutorialOverlay.gd")
 const SocialShopModalScript := preload("res://scripts/ui/SocialShopModal.gd")
+const SoloCupWidgetScript := preload("res://scripts/ui/SoloCupWidget.gd")
+const VenueNpcInteractorScript := preload("res://scripts/ui/VenueNpcInteractor.gd")
 
 var _auth_panel: PanelContainer
 var _lobby_panel: Control
@@ -24,6 +26,8 @@ var _racik_overlay: Control
 var _fishing_panel: Control
 var _drawer_modal: PanelContainer
 var _tutorial_overlay: Control
+var _solo_cup_widget: PanelContainer
+var _npc_interactor: Control
 var _auth_id_lbl: Label
 var _lang_btn_auth: Button
 var _lang_btn_lobby: Button
@@ -153,6 +157,8 @@ var _lapak_map_title_lbl: Label
 var _lapak_map_grid_a: GridContainer
 var _lapak_map_grid_b: GridContainer
 var _lapak_pick_btn: Button
+var _duel_banner: PanelContainer # DuelScoreBanner
+var _pond_event_banner: PanelContainer # PondEventBanner
 
 # Auth & Lobby inputs
 var _server_input: LineEdit
@@ -299,6 +305,8 @@ func _wire_scene_controllers() -> void:
 	_refresh_identity_labels()
 
 	_drawer_modal.setup(chat_ctrl, _lb_ctrl_ref, _tourney_ctrl_ref, style, _fishing_ctrl_ref)
+	if not _drawer_modal.open_situation_quiz_requested.is_connected(_on_open_guide_quiz):
+		_drawer_modal.open_situation_quiz_requested.connect(_on_open_guide_quiz)
 	if _tutorial_overlay != null:
 		_tutorial_overlay.bind_controllers(_fishing_ctrl_ref, fight_ctrl, _fishing_panel, _racik_overlay, _sit_tap)
 		_tutorial_overlay.visibility_changed.connect(func():
@@ -306,7 +314,11 @@ func _wire_scene_controllers() -> void:
 			_fishing_panel._apply_phase_ui()
 			if _tutorial_overlay.visible and _trophy_banner != null:
 				_trophy_banner.visible = false
+			if _solo_cup_widget != null and RoomManager.current_mode == RoomManager.GameMode.SINGLEPLAYER_PRACTICE:
+				_solo_cup_widget.visible = not _tutorial_overlay.visible
 		)
+	if _solo_cup_widget != null:
+		_solo_cup_widget.bind_fishing_controller(_fishing_ctrl_ref)
 	if PlayerOnboarding.auto_start and not _auto_online:
 		PlayerOnboarding.auto_start = false
 		call_deferred("_on_offline_practice_pressed")
@@ -339,6 +351,11 @@ func _wire_scene_controllers() -> void:
 		chat_ctrl.room_invitation_received.connect(_on_room_invitation)
 		chat_ctrl.chat_message_received.connect(_on_hud_chat_received)
 	InventoryController.retention_updated.connect(func(_r, _a): _refresh_quest_badge())
+
+
+func _on_open_guide_quiz() -> void:
+	if _tutorial_overlay != null and _tutorial_overlay.has_method("open_situation_quiz"):
+		_tutorial_overlay.open_situation_quiz()
 
 
 func _open_racik_umpan_scene() -> void:
@@ -421,6 +438,8 @@ func _process(delta: float) -> void:
 			or _lapak_map_modal.visible or not _spectate_target_pid.is_empty()
 			or (_fishing_panel._weigh_card != null and _fishing_panel._weigh_card.visible)
 			or (_tutorial_overlay != null and _tutorial_overlay.blocks_gameplay())
+			or (_npc_interactor != null and _npc_interactor.is_dialog_open())
+			or (_solo_cup_widget != null and _solo_cup_widget.has_method("is_results_open") and _solo_cup_widget.is_results_open())
 		)
 		if (blocked and not RoomManager._local_player.controls_blocked) or _input_station != RoomManager.local_station_id:
 			_input_station = RoomManager.local_station_id
@@ -430,6 +449,11 @@ func _process(delta: float) -> void:
 		_joystick.visible = not blocked
 		if _location_pill.visible != show_location:
 			_location_pill.visible = show_location
+		if _solo_cup_widget != null and RoomManager.current_mode == RoomManager.GameMode.SINGLEPLAYER_PRACTICE:
+			var hide_solo: bool = (_tutorial_overlay != null and _tutorial_overlay.visible) or (_fishing_panel._phase_mode in ["biting", "fighting"])
+			var target_vis: bool = (not hide_solo) and _ingame_hud_root.visible
+			if _solo_cup_widget.visible != target_vis:
+				_solo_cup_widget.visible = target_vis
 	if _trophy_timer > 0.0:
 		_trophy_timer -= delta
 		if _trophy_timer <= 0.0 and _trophy_banner != null:
@@ -585,6 +609,7 @@ func _connect_signals() -> void:
 
 func _build_ui() -> void:
 	NetworkManager.message_received.connect(_show_final_scores)
+	NetworkManager.message_received.connect(_on_pond_event_message)
 	# ==========================================================================
 	# IN-GAME PREMIUM MOBILE HUD ROOT (EXACT MATCH TO REFERENCE SCREENSHOT!)
 	# ==========================================================================
@@ -599,6 +624,11 @@ func _build_ui() -> void:
 	_build_left_floating_live_leaderboard()
 	_build_bottom_left_joystick_and_location()
 	_build_right_edge_social_buttons()
+
+	_duel_banner = preload("res://scripts/ui/DuelScoreBanner.gd").new()
+	_ingame_hud_root.add_child(_duel_banner)
+	_pond_event_banner = preload("res://scripts/ui/PondEventBanner.gd").new()
+	_ingame_hud_root.add_child(_pond_event_banner)
 
 	# Contextual Fishing & Fight Overlay + Scene A Racik Umpan Overlay
 	_fishing_panel = FishingHUDPanelScript.new()
@@ -820,6 +850,19 @@ func _build_ui() -> void:
 
 	_tutorial_overlay = TutorialOverlayScript.new()
 	add_child(_tutorial_overlay)
+
+	_solo_cup_widget = SoloCupWidgetScript.new()
+	_ingame_hud_root.add_child(_solo_cup_widget)
+
+	_npc_interactor = VenueNpcInteractorScript.new()
+	_npc_interactor.open_shop_requested.connect(func(): _drawer_modal.open_tab(2))
+	_npc_interactor.open_fishdex_requested.connect(func(): _drawer_modal.open_fishdex_subtab())
+	_npc_interactor.open_leaderboard_requested.connect(func(): _drawer_modal.open_tab(0))
+	_npc_interactor.start_solo_cup_requested.connect(func():
+		if _solo_cup_widget != null:
+			_solo_cup_widget.start_cup()
+	)
+	_ingame_hud_root.add_child(_npc_interactor)
 
 	_build_pond_rules_settings_modal()
 	_build_auth_and_lobby_panels()
@@ -1320,7 +1363,7 @@ func _build_mobile_controls(cols: HBoxContainer) -> void:
 	_add_control_slider(box, "set_cam_sens", "Sensitivitas kamera", 0.35, 2.0, GraphicsSettingsManager.camera_sensitivity, GraphicsSettingsManager.set_camera_sensitivity)
 	_add_control_slider(box, "set_haptic_str", "Kekuatan getar", 0.0, 1.0, HapticManager.intensity, func(v):
 		HapticManager.set_intensity(v)
-		HapticManager.play_nibble()
+		HapticManager.play_test_pulse()
 	)
 	_motion_strike_btn = CheckButton.new()
 	_motion_strike_btn.text = LocalizationManager.t("set_motion_strike") if LocalizationManager != null else "Sentak dengan HP"
@@ -2783,6 +2826,12 @@ func _on_room_joined(_info: Dictionary) -> void:
 	AudioManager.set_lobby_bgm_active(false)
 	AudioManager.play_toa_announcement("session_start")
 	AudioManager.set_pond_ambience_active(true)
+	if _duel_banner != null:
+		var is_duel := (RoomManager.current_room_type == "duel_1v1")
+		_duel_banner.set_duel_active(is_duel)
+		if is_duel:
+			_duel_banner.update_timer(int(RoomManager.room_summary.get("remaining_sec", 180)))
+			_duel_banner.update_scores(_lb_ctrl_ref.entries if _lb_ctrl_ref != null else [])
 	_refresh_telemetry_bar()
 	if _prefer_night_session:
 		_prefer_night_session = false
@@ -2804,6 +2853,10 @@ func _on_room_left(_reason: String) -> void:
 		_lapak_rec_card.visible = false
 	if _lapak_map_modal != null:
 		_lapak_map_modal.visible = false
+	if _duel_banner != null:
+		_duel_banner.set_duel_active(false)
+	if _pond_event_banner != null:
+		_pond_event_banner.visible = false
 	_was_disconnected_in_room = false
 	if _reconnect_banner != null:
 		_reconnect_banner.visible = false
@@ -2826,6 +2879,13 @@ func _on_room_snapshot(summary: Dictionary, _count: int) -> void:
 	var rem := int(summary.get("remaining_sec", 0))
 	if rem > 0:
 		_round_clock_lbl.text = _format_hms(rem)
+	if _duel_banner != null:
+		var is_duel := (RoomManager.current_room_type == "duel_1v1")
+		_duel_banner.set_duel_active(is_duel)
+		if is_duel:
+			if rem > 0:
+				_duel_banner.update_timer(rem)
+			_duel_banner.update_scores(_lb_ctrl_ref.entries if _lb_ctrl_ref != null else [])
 	_refresh_telemetry_bar()
 	_refresh_lapak_recommendation()
 
@@ -2839,6 +2899,8 @@ func _on_stations_changed(_st: Dictionary) -> void:
 
 func _on_live_leaderboard_updated(_mode: String, entries: Array) -> void:
 	_populate_live_lb_rows(entries)
+	if _duel_banner != null and _duel_banner.visible:
+		_duel_banner.update_scores(entries)
 
 
 func _on_tourney_timer_updated(st: String, rem_sec: int) -> void:
@@ -2851,6 +2913,31 @@ func _on_tourney_timer_updated(st: String, rem_sec: int) -> void:
 		var st_key: String = String(st_keys.get(st, "tourney_st_active"))
 		_round_title_lbl.text = LocalizationManager.t(st_key) if LocalizationManager != null else {"ENDING": "Selesai", "ACTIVE": "Turnamen", "WAITING": "Menunggu"}.get(st, "Turnamen")
 	_round_clock_lbl.text = _format_hms(maxi(0, rem_sec))
+	if _duel_banner != null and _duel_banner.visible:
+		_duel_banner.update_timer(rem_sec)
+
+
+func _on_pond_event_message(kind: String, payload: Dictionary, _env: Dictionary) -> void:
+	if kind != "POND_EVENT" or _pond_event_banner == null:
+		return
+	var ev := String(payload.get("event", ""))
+	var dur := float(payload.get("duration_sec", 12.0))
+	var title := String(payload.get("title", ""))
+	var sub := String(payload.get("subtitle", ""))
+	if LocalizationManager != null:
+		if ev == "feeding_frenzy":
+			title = LocalizationManager.t("pond_ev_frenzy_t")
+			sub = LocalizationManager.t("pond_ev_frenzy_s")
+		elif ev == "last_two_minutes":
+			title = LocalizationManager.t("pond_ev_last2_t")
+			sub = LocalizationManager.t("pond_ev_last2_s")
+		elif ev == "duel_final_sprint":
+			title = LocalizationManager.t("pond_ev_duel30_t")
+			sub = LocalizationManager.t("pond_ev_duel30_s")
+	AudioManager.play_toa_announcement()
+	_pond_event_banner.show_pond_event(ev, title, sub, dur)
+	if ev == "feeding_frenzy" and RoomManager._arena_node != null and RoomManager._arena_node.has_method("trigger_feeding_frenzy"):
+		RoomManager._arena_node.trigger_feeding_frenzy(dur)
 
 
 func _on_bracket_stage_changed(stage: String, finalist_ids: Array, eliminated_ids: Array) -> void:

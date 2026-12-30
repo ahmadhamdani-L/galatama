@@ -206,14 +206,14 @@ type memberSlot struct {
 
 // RuntimeMetrics exposes lock-free per-room simulation health & gameplay telemetry.
 type RuntimeMetrics struct {
-	ActiveEncounters  int64   `json:"active_encounters"`
-	ValidCatches      uint64  `json:"valid_catches"`
-	FoulHooks         uint64  `json:"foul_hooks"`
-	EscapesOrSnaps    uint64  `json:"escapes_or_snaps"`
-	TickDelayAvgMs    float64 `json:"tick_delay_avg_ms"`
-	TickDelayMaxMs    float64 `json:"tick_delay_max_ms"`
-	MaxCmdQueueDepth  int64   `json:"max_cmd_queue_depth"`
-	DroppedCmds       uint64  `json:"dropped_cmds"`
+	ActiveEncounters int64   `json:"active_encounters"`
+	ValidCatches     uint64  `json:"valid_catches"`
+	FoulHooks        uint64  `json:"foul_hooks"`
+	EscapesOrSnaps   uint64  `json:"escapes_or_snaps"`
+	TickDelayAvgMs   float64 `json:"tick_delay_avg_ms"`
+	TickDelayMaxMs   float64 `json:"tick_delay_max_ms"`
+	MaxCmdQueueDepth int64   `json:"max_cmd_queue_depth"`
+	DroppedCmds      uint64  `json:"dropped_cmds"`
 }
 
 // Room is an isolated single-goroutine authoritative actor managing up to 50 concurrent anglers.
@@ -304,11 +304,11 @@ func NewRoom(cfg Config, logger *slog.Logger, auditor *security.Auditor, onBroad
 	return r
 }
 
-func (r *Room) ID() string          { return r.cfg.RoomID }
-func (r *Room) PondID() string      { return r.cfg.PondID }
-func (r *Room) Type() RoomType      { return r.cfg.RoomType }
+func (r *Room) ID() string           { return r.cfg.RoomID }
+func (r *Room) PondID() string       { return r.cfg.PondID }
+func (r *Room) Type() RoomType       { return r.cfg.RoomType }
 func (r *Room) TournamentID() string { return r.tournamentID() }
-func (r *Room) InviteCode() string  { return r.cfg.InviteCode }
+func (r *Room) InviteCode() string   { return r.cfg.InviteCode }
 func (r *Room) PasswordHash() string { return r.cfg.PasswordHash }
 
 func (r *Room) GetSummary() Summary {
@@ -695,8 +695,49 @@ func (r *Room) Run(ctx context.Context) {
 				"weather_changed": weatherChanged,
 			}, "")
 		}
-		if isTimedTourn && state == StateActive && remainingSec > 0 {
+		// Periodic Dynamic Pond Drama: "Tebar Indukan / Feeding Frenzy" every 150s for 45s!
+		if len(members) > 0 {
+			frenzyPhase := weatherTickSec % 150
+			if frenzyPhase == 90 {
+				conditions.FishActivity = "frenzy"
+				// Gently accelerate waiting encounters during frenzy so players feel the sudden feeding rush!
+				for _, enc := range encounters {
+					if enc != nil && enc.ResultState == "active" && enc.HookedAt.IsZero() {
+						rem := enc.BiteAt.Sub(now)
+						if rem > 1500*time.Millisecond {
+							enc.BiteAt = now.Add(time.Duration(float64(rem) * 0.68))
+							enc.BiteExpiresAt = enc.BiteAt.Add(2200 * time.Millisecond)
+						}
+					}
+				}
+				broadcast("POND_EVENT", map[string]any{
+					"event":        "feeding_frenzy",
+					"duration_sec": 45,
+					"title":        "TEBAR INDUKAN • JAM MAKAN IKAN!",
+					"subtitle":     "Ikan sedang sangat aktif menyambar selama 45 detik!",
+				}, "")
+			} else if frenzyPhase == 135 && conditions.FishActivity == "frenzy" {
+				conditions.FishActivity = "active"
+			}
+		}
+		isTimedMatch := r.cfg.RoomType == TypeTournament || r.cfg.RoomType == TypeDuel
+		if isTimedMatch && state == StateActive && remainingSec > 0 {
 			remainingSec--
+			if r.cfg.RoomType == TypeTournament && remainingSec == 120 && len(members) > 0 {
+				broadcast("POND_EVENT", map[string]any{
+					"event":        "last_two_minutes",
+					"duration_sec": 12,
+					"title":        "2 MENIT TERAKHIR — LAST CALL!",
+					"subtitle":     "Kejar rekor Induk C1–C3 & Total Wilayah sebelum peluit akhir!",
+				}, "")
+			} else if r.cfg.RoomType == TypeDuel && remainingSec == 30 && len(members) > 0 {
+				broadcast("POND_EVENT", map[string]any{
+					"event":        "duel_final_sprint",
+					"duration_sec": 10,
+					"title":        "30 DETIK TERAKHIR DUEL 1v1!",
+					"subtitle":     "Kesempatan terakhir menyalip berat ikan lawan!",
+				}, "")
+			}
 			participants := peakPlayers
 			if len(members) > participants {
 				participants = len(members)
@@ -782,7 +823,7 @@ func (r *Room) Run(ctx context.Context) {
 				}
 			}
 			updateSummary()
-		} else if isTimedTourn && state == StateEnding {
+		} else if isTimedMatch && state == StateEnding {
 			endingSec++
 			if len(members) == 0 || endingSec >= 15 {
 				r.Close()
@@ -995,4 +1036,3 @@ func verifyResumeToken(raw, expectedHash string) bool {
 	got := hex.EncodeToString(sum[:])
 	return subtle.ConstantTimeCompare([]byte(got), []byte(expectedHash)) == 1
 }
-

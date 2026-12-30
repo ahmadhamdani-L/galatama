@@ -544,6 +544,10 @@ func (c *ClientSession) dispatchMessage(env *InboundEnvelope) {
 			return
 		}
 		curRoom.HandleCastRequestFull(pid, env.ReqID, p.Power, p.DirX, p.DirZ, p.Distance, p.AngleDeg, p.StandingCast, p.RigType, p.DepthSetting)
+	case MsgTwitchRequest:
+		if curRoom != nil {
+			curRoom.HandleTwitchRequest(pid, env.ReqID)
+		}
 	case MsgCastCancel:
 		if curRoom != nil {
 			curRoom.HandleCancelCast(pid, env.ReqID)

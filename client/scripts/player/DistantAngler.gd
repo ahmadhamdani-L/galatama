@@ -16,10 +16,11 @@ static func seated(variant: int, fighting: bool, rod: bool) -> Mesh:
 	var shirt: Color = SHIRTS[variant]
 	var skin := Color("#bd825c")
 	var dark := Color("#202839")
-	_segment(st, Vector3(0, 0.44, 0), Vector3(0, 1.00, 0.07), 0.18, 0.22, shirt)
-	_segment(st, Vector3(0, 1.0, 0.08), Vector3(0, 1.26, 0.10), 0.105, 0.14, skin)
-	_segment(st, Vector3(0, 1.21, 0.10), Vector3(0, 1.33, 0.10), 0.155, 0.10, dark)
-	_segment(st, Vector3(0, 1.22, 0.20), Vector3(0, 1.24, 0.20), 0.13, 0.13, dark)
+	_segment(st, Vector3(0, 0.44, 0), Vector3(0, 1.00, 0.07), 0.17, 0.21, shirt)
+	_segment(st, Vector3(0, 0.98, 0.08), Vector3(0, 1.09, 0.09), 0.075, 0.07, skin)
+	_ball(st, Vector3(0, 1.19, 0.10), 0.115, skin)
+	_segment(st, Vector3(0, 1.24, 0.10), Vector3(0, 1.32, 0.10), 0.125, 0.095, dark)
+	_segment(st, Vector3(0, 1.24, 0.19), Vector3(0, 1.26, 0.19), 0.105, 0.105, dark)
 	var hands := Vector3(0, 0.96 if fighting else 0.74, 0.48)
 	for side in [-1.0, 1.0]:
 		var knee := Vector3(0.16 * side, 0.46, 0.46)
@@ -76,7 +77,7 @@ static func standing(variant: int, fighting: bool, rod: bool) -> Mesh:
 
 static func _segment(st: SurfaceTool, a: Vector3, b: Vector3, bottom: float, top: float, tint: Color) -> void:
 	var part := CylinderMesh.new()
-	part.radial_segments = 7
+	part.radial_segments = 10
 	part.rings = 0
 	part.top_radius = top
 	part.bottom_radius = bottom

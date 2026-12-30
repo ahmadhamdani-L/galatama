@@ -139,6 +139,9 @@ var _size_btn: Button
 var _liq_slider: HSlider
 var _knd_slider: HSlider
 var _custom_preset_btn: Button
+var _proven_pill: PanelContainer
+var _proven_lbl: Label
+var _proven_apply_btn: Button
 var _help_toast: PanelContainer
 var _help_lbl: Label
 
@@ -175,6 +178,7 @@ func open_racik_mode(p_fishing: Node) -> void:
 		stage.open_stage_at_lapak(st_pos, st_yaw)
 
 	_refresh_ingredient_cards()
+	_refresh_proven_recipe_banner()
 	_evaluate_live_preview()
 
 
@@ -276,6 +280,31 @@ func _build_ui() -> void:
 	save_pr_btn.pressed.connect(save_current_recipe_preset)
 	pr_row.add_child(save_pr_btn)
 	_save_preset_btn = save_pr_btn
+
+	# 1C. Proven Winning Recipe Memory Pill for Current Pond
+	_proven_pill = PanelContainer.new()
+	_proven_pill.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.08, 0.21, 0.19, 0.92), 14, Color(0.42, 0.96, 0.72, 0.72), 1))
+	_proven_pill.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_proven_pill.offset_left = -280
+	_proven_pill.offset_top = 62
+	_proven_pill.offset_right = 335
+	_proven_pill.offset_bottom = 96
+	_proven_pill.visible = false
+	add_child(_proven_pill)
+	var prov_row := HBoxContainer.new()
+	prov_row.add_theme_constant_override("separation", 8)
+	_proven_pill.add_child(prov_row)
+	_proven_lbl = Label.new()
+	_proven_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_proven_lbl.add_theme_font_size_override("font_size", 13)
+	_proven_lbl.modulate = Color(0.74, 1.0, 0.88)
+	prov_row.add_child(_proven_lbl)
+	_proven_apply_btn = Button.new()
+	_proven_apply_btn.text = "Pakai"
+	_proven_apply_btn.custom_minimum_size = Vector2(68, 26)
+	_proven_apply_btn.add_theme_font_size_override("font_size", 13)
+	_proven_apply_btn.pressed.connect(_apply_proven_pond_recipe)
+	prov_row.add_child(_proven_apply_btn)
 
 	# 2. Left Card: Horizontal Ingredient Carousel + Air & Kepadatan Sliders
 	var left_card := PanelContainer.new()
@@ -503,6 +532,7 @@ func _adjust_ing(ing_id: String, delta_q: int) -> void:
 		if stage != null and stage.has_method("trigger_ingredient_drop_vfx"):
 			stage.trigger_ingredient_drop_vfx(ing_id)
 	_refresh_ingredient_cards()
+	_refresh_proven_recipe_banner()
 	_evaluate_live_preview()
 
 
@@ -531,6 +561,7 @@ func apply_recipe_preset(preset: Dictionary) -> void:
 	_has_mixed_current = false
 	mix_changed.emit()
 	_refresh_ingredient_cards()
+	_refresh_proven_recipe_banner()
 	_evaluate_live_preview()
 
 
@@ -841,6 +872,48 @@ func _on_recipe_tested(res: Dictionary) -> void:
 		)
 
 
+func _refresh_proven_recipe_banner() -> void:
+	if _proven_pill == null or _proven_lbl == null:
+		return
+	if fishing_ctrl == null or not fishing_ctrl.has_method("get_proven_recipe_for_pond"):
+		_proven_pill.visible = false
+		return
+	var pr: Dictionary = fishing_ctrl.get_proven_recipe_for_pond()
+	var r_lbl := String(pr.get("recipe_label", ""))
+	var wt := float(pr.get("weight_kg", 0.0))
+	if r_lbl.is_empty() or wt <= 0.0:
+		_proven_pill.visible = false
+		return
+	var sp_nm := String(pr.get("species_name", "Ikan"))
+	_proven_lbl.text = "🏆 Resep Terbukti di Kolam Ini: %s (%.2f kg %s)" % [r_lbl, wt, sp_nm]
+	var ings = pr.get("ingredients", {})
+	_proven_apply_btn.visible = (typeof(ings) == TYPE_DICTIONARY and not (ings as Dictionary).is_empty())
+	_proven_pill.visible = true
+
+
+func _apply_proven_pond_recipe() -> void:
+	if fishing_ctrl == null or not fishing_ctrl.has_method("get_proven_recipe_for_pond"):
+		return
+	var pr: Dictionary = fishing_ctrl.get_proven_recipe_for_pond()
+	var ings = pr.get("ingredients", {})
+	if typeof(ings) != TYPE_DICTIONARY or (ings as Dictionary).is_empty():
+		return
+	var recipe: Dictionary = pr.get("recipe", {})
+	if recipe.has("liquid_ratio") and recipe.has("knead_level") and recipe.has("bait_size"):
+		apply_recipe_preset({"qty": ings, "liquid": recipe.liquid_ratio, "knead": recipe.knead_level, "size": recipe.bait_size})
+		return
+	AudioManager.play_ui_tap()
+	_selected_qty.clear()
+	for k in (ings as Dictionary).keys():
+		var q := int((ings as Dictionary)[k])
+		if q > 0:
+			_selected_qty[String(k)] = q
+	_has_mixed_current = false
+	_refresh_ingredient_cards()
+	_evaluate_live_preview()
+	mix_changed.emit()
+
+
 func _apply_racik_localization() -> void:
 	if LocalizationManager == null:
 		return
@@ -946,6 +1019,10 @@ func _on_campur_pressed() -> void:
 	if stage != null:
 		stage.play_mix_animation()
 
+	var rec_name := "Racikan %s" % String(_last_profile.get("aroma_label", "Galatama")).left(18)
+	if InventoryController != null:
+		InventoryController.save_last_crafted_recipe(rec_name, active_ings, _liquid_ratio, _knead_level, _bait_size, "lele_master")
+
 	if RoomManager.current_mode == RoomManager.GameMode.SINGLEPLAYER_PRACTICE:
 		for k in active_ings.keys():
 			_offline_stock[k] = maxi(0, int(_offline_stock.get(k, 0)) - int(active_ings[k]))
@@ -955,12 +1032,11 @@ func _on_campur_pressed() -> void:
 		mix_changed.emit()
 		_mixed_bait_id = "bait_oplosan_offline"
 		if fishing_ctrl != null and fishing_ctrl.has_method("apply_offline_crafted_profile"):
-			fishing_ctrl.apply_offline_crafted_profile(_last_profile, active_ings)
+			fishing_ctrl.apply_offline_crafted_profile(_last_profile, active_ings, _liquid_ratio, _knead_level, _bait_size)
 		_rule_lbl.text = LocalizationManager.t("racik_practice_mixed_ok") if LocalizationManager != null else "✓ Adonan tercampur merata (5 porsi)! Klik Pasang Umpan ke Kail."
 		_rule_lbl.modulate = Color(0.45, 1.0, 0.65)
 		return
 
-	var rec_name := "Racikan %s" % String(_last_profile.get("aroma_label", "Galatama")).left(18)
 	InventoryController.craft_oplosan_detailed(rec_name, active_ings, _liquid_ratio, _knead_level, _bait_size, "lele_master")
 
 
@@ -1047,6 +1123,7 @@ func _update_pond_bait_suitability_badge() -> void:
 	if overdosed or total_u < 2 or not _rule_compliant:
 		score = mini(score, 26)
 	score = clampi(score, 18, 98)
+	_last_profile["pond_fit"] = score
 
 	var target_tr := LocalizationManager.translate_species_list(pond_target) if (LocalizationManager != null and LocalizationManager.has_method("translate_species_list")) else pond_target
 	if score >= 80:

@@ -160,13 +160,26 @@ func _run() -> void:
 	hud._dismiss_weigh_card()
 	_check(tut.current_step == tut.Step.BAIT and tut._title.text.find("tidak sah") != -1, "Closing foul-hook weigh card explains foul_hook & prompts retry")
 
-	# Valid mouth-hooked catch -> advances to review & opens 12-case Situation Quiz on weigh_closed!
+	# Valid mouth-hooked catch -> graduates basic tutorial cleanly without blocking free play!
 	hud._on_landing_completed({"player_id": "offline_local", "species_name": "Lele Galatama", "weight_kg": 5.4, "hook_location": "mouth", "is_valid_catch": true, "gold_awarded": 120, "xp_awarded": 45})
 	fish.landing_completed.emit({"player_id": "offline_local", "species_name": "Lele Galatama", "weight_kg": 5.4, "hook_location": "mouth", "is_valid_catch": true})
-	_check(tut.current_step == tut.Step.WEIGH and onboarding.status == "review", "Valid mouth-hooked catch checkpoints status=review")
+	_check(tut.current_step == tut.Step.WEIGH and onboarding.status == "done", "Valid mouth-hooked catch checkpoints status=done")
 	hud._dismiss_weigh_card()
 	await create_timer(0.15).timeout
-	_check(tut.current_step == tut.Step.REVIEW and tut.blocks_gameplay(), "weigh_closed opened 12-case Situation Quiz & blocks gameplay behind it")
+	_check(onboarding.status == "done" and tut.completed and not tut.visible, "First valid catch graduates tutorial cleanly to free play")
+
+	# Incident-based first-time lessons fire ONCE after graduation (never nag twice!)
+	fight.fight_event_triggered.emit("line_snapped", {"player_id": "offline_local", "reason": "line_overtension"})
+	_check(tut.visible and tut._incident_mode and tut._title.text.find("Senar putus") != -1, "First post-tutorial line_snapped triggers contextual incident lesson")
+	tut.dismiss_and_mark_done()
+	_check(not tut.visible, "Incident lesson dismisses cleanly")
+	fight.fight_event_triggered.emit("line_snapped", {"player_id": "offline_local", "reason": "line_overtension"})
+	_check(not tut.visible, "Second line_snapped does NOT repeat seen incident lesson")
+
+	# Open full 12-case Situation Quiz anytime from Panduan / Guide menu!
+	tut.open_situation_quiz()
+	await create_timer(0.15).timeout
+	_check(tut.current_step == tut.Step.REVIEW and tut.blocks_gameplay(), "open_situation_quiz() opens 12-case Situation Quiz from Guide menu")
 	await _snap(cap_dir, "onboard_03_situation_quiz.png")
 
 	# Complete all 12 situation quiz cases (verify wrong answer blocked, right answer unlocks Next)
@@ -181,7 +194,7 @@ func _run() -> void:
 		_check(not tut._next.disabled, "Quiz %02d/12 unlocks Next on right answer (%s)" % [idx + 1, String(c["title"])])
 		tut._next.pressed.emit()
 
-	_check(onboarding.status == "done" and tut.completed and not tut.visible, "All 12 situations completed -> status=done & overlay closed cleanly")
+	_check(onboarding.status == "done" and tut.completed and not tut.visible, "All 12 situations completed from Guide -> overlay closed cleanly")
 	_cleanup_and_quit()
 
 

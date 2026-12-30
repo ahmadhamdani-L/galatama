@@ -92,14 +92,28 @@ var active_hook_location: String = ""
 var active_foul_hooked: bool = false
 var active_size_tier: String = "medium"
 var active_fish_family: String = "catfish"
+var last_strike_quality: String = ""
+var _last_twitch_msec: int = -10000
 var fishdex_entries: Dictionary = {}
+var proven_pond_recipes: Dictionary = {} # pond_id -> {recipe_label, weight_kg, species_name, ingredients}
 
 var _hud_elapsed := 0.0
+var _practice_chum_used := 0
+var _run_pressure := 0.0
+var _cast_recipe: Dictionary = {}
+var _mixed_recipe: Dictionary = {}
 var _practice_distance := 0.0
 var _practice_idle := 0.0
 var _practice_overtension_sec := 0.0
 var _practice_rod_stress_sec := 0.0
 var _practice_bawal_chew_sec := 0.0
+var _practice_fish_stamina := 1.0
+var _practice_ai_phase := "pump_and_reel"
+var _practice_ai_phase_t := 1.4
+var _practice_pull_dir := 0.0
+var _practice_pull_target := 0.0
+var _practice_dir_t := 1.2
+var _practice_bank_surge_done := false
 var _practice_cast_elapsed := 0.0
 var _practice_wait_total := 2.6
 var _practice_cue_stage := 0
@@ -127,6 +141,7 @@ func _ready() -> void:
 	state_machine = FishingStateMachineScript.new()
 	add_child(state_machine)
 	_load_fishdex()
+	RoomManager.practice_started.connect(func(): _practice_chum_used = 0)
 	NetworkManager.message_received.connect(_on_ws_message)
 	RoomManager.station_occupancy_changed.connect(func(_owners):
 		if RoomManager.current_mode == RoomManager.GameMode.SINGLEPLAYER_PRACTICE and RoomManager.local_station_id == 0:
@@ -243,6 +258,36 @@ func set_rig_type(rt: String) -> void:
 		current_depth_setting = "bottom"
 
 
+func perform_twitch() -> bool:
+	var waiting_offline: bool = RoomManager.current_mode == RoomManager.GameMode.SINGLEPLAYER_PRACTICE and _offline_phase == "waiting_bite"
+	var waiting_online: bool = RoomManager.current_mode == RoomManager.GameMode.ONLINE_MULTIPLAYER and state_machine.current_state in [FishingStateMachineScript.State.WAITING_BITE, FishingStateMachineScript.State.BOBBER_NIBBLE]
+	if not waiting_offline and not waiting_online:
+		return false
+	var now := Time.get_ticks_msec()
+	if now - _last_twitch_msec < 2800:
+		return false
+	_last_twitch_msec = now
+	AudioManager.play_feeding_nibble("subtle_nibble")
+	HapticManager.play_nibble()
+	if RoomManager._local_player != null:
+		var lp = RoomManager._local_player
+		if lp.get("_fishing_rig") != null and lp._fishing_rig.has_method("trigger_twitch_pulse"):
+			lp._fishing_rig.trigger_twitch_pulse()
+		if lp.get("_humanoid") != null:
+			lp._humanoid.set_rod_bend(0.32)
+			get_tree().create_timer(0.22).timeout.connect(func():
+				if is_instance_valid(lp) and lp.get("_humanoid") != null and not lp.reeling:
+					lp._humanoid.set_rod_bend(0.08)
+			)
+	if waiting_offline:
+		_offline_timer = maxf(0.35, _offline_timer - 0.70)
+	elif waiting_online:
+		NetworkManager.send_message("TWITCH_REQUEST", {
+			"encounter_id": active_encounter_id,
+		})
+	return true
+
+
 func cycle_rig_type() -> String:
 	set_rig_type("glosor" if current_rig_type == "float" else "float")
 	return current_rig_type
@@ -285,6 +330,7 @@ static func format_depth_indonesia(ds: String) -> String:
 
 func _load_fishdex() -> void:
 	fishdex_entries.clear()
+	proven_pond_recipes.clear()
 	var cfg := ConfigFile.new()
 	if cfg.load(FISHDEX_SAVE_PATH) != OK:
 		return
@@ -297,7 +343,23 @@ func _load_fishdex() -> void:
 				"best_length_cm": float(cfg.get_value(sid, "best_length_cm", 0.0)),
 				"ribbon_caught": bool(cfg.get_value(sid, "ribbon_caught", false)),
 				"last_pond_id": String(cfg.get_value(sid, "last_pond_id", "")),
+				"best_recipe": String(cfg.get_value(sid, "best_recipe", "")),
 			}
+	for sec in cfg.get_sections():
+		if String(sec).begins_with("pond_recipe_"):
+			var pid := String(sec).trim_prefix("pond_recipe_")
+			proven_pond_recipes[pid] = {
+				"recipe_label": String(cfg.get_value(sec, "recipe_label", "")),
+				"weight_kg": float(cfg.get_value(sec, "weight_kg", 0.0)),
+				"species_name": String(cfg.get_value(sec, "species_name", "")),
+				"recipe": cfg.get_value(sec, "recipe", {}),
+				"ingredients": cfg.get_value(sec, "ingredients", {}),
+			}
+
+
+func get_proven_recipe_for_pond(pond_id: String = "") -> Dictionary:
+	var pid := pond_id if not pond_id.is_empty() else RoomManager.current_pond_id
+	return proven_pond_recipes.get(pid, {})
 
 
 func record_fishdex_catch(payload: Dictionary) -> void:
@@ -330,17 +392,33 @@ func record_fishdex_catch(payload: Dictionary) -> void:
 		"best_length_cm": 0.0,
 		"ribbon_caught": false,
 		"last_pond_id": "",
+		"best_recipe": "",
 	})
 	var wt: float = float(payload.get("weight_kg", 0.0))
 	var ln: float = float(payload.get("length_cm", 0.0))
+	var sp_nm: String = String(payload.get("species_name", sid))
+	var recipe_txt := current_bait_label if (not current_bait_label.is_empty() and current_bait_label != "Belum Dipasang") else String(_offline_bait_profile.get("aroma_label", "Oplosan"))
 	prev["caught_count"] = int(prev.get("caught_count", 0)) + 1
-	if wt > float(prev.get("best_weight_kg", 0.0)):
+	if wt >= float(prev.get("best_weight_kg", 0.0)):
 		prev["best_weight_kg"] = wt
 		prev["best_length_cm"] = maxf(ln, float(prev.get("best_length_cm", 0.0)))
+		prev["best_recipe"] = recipe_txt
 	if bool(payload.get("has_jackpot_ribbon", false)):
 		prev["ribbon_caught"] = true
 	prev["last_pond_id"] = RoomManager.current_pond_id
 	fishdex_entries[sid] = prev
+
+	var pond_id := RoomManager.current_pond_id
+	if not pond_id.is_empty():
+		var prev_pr: Dictionary = proven_pond_recipes.get(pond_id, {})
+		if wt >= float(prev_pr.get("weight_kg", 0.0)):
+			proven_pond_recipes[pond_id] = {
+				"recipe_label": recipe_txt,
+				"weight_kg": wt,
+				"species_name": sp_nm,
+				"ingredients": _cast_recipe.get("ingredients", {}),
+				"recipe": _cast_recipe.duplicate(true),
+			}
 
 	var cfg := ConfigFile.new()
 	for k in fishdex_entries.keys():
@@ -350,38 +428,107 @@ func record_fishdex_catch(payload: Dictionary) -> void:
 		cfg.set_value(String(k), "best_length_cm", float(rec.get("best_length_cm", 0.0)))
 		cfg.set_value(String(k), "ribbon_caught", bool(rec.get("ribbon_caught", false)))
 		cfg.set_value(String(k), "last_pond_id", String(rec.get("last_pond_id", "")))
+		cfg.set_value(String(k), "best_recipe", String(rec.get("best_recipe", "")))
+	for pid in proven_pond_recipes.keys():
+		var pr: Dictionary = proven_pond_recipes[pid]
+		var sec := "pond_recipe_" + String(pid)
+		cfg.set_value(sec, "recipe_label", String(pr.get("recipe_label", "")))
+		cfg.set_value(sec, "weight_kg", float(pr.get("weight_kg", 0.0)))
+		cfg.set_value(sec, "species_name", String(pr.get("species_name", "")))
+		cfg.set_value(sec, "recipe", pr.get("recipe", {}))
+		cfg.set_value(sec, "ingredients", pr.get("ingredients", {}))
 	cfg.save(FISHDEX_SAVE_PATH)
 	fishdex_updated.emit(fishdex_entries)
 
 
-func apply_offline_crafted_profile(profile: Dictionary, _ingredients: Dictionary) -> void:
+func apply_offline_crafted_profile(profile: Dictionary, ingredients: Dictionary, liquid := 0.50, knead := 0.54, size := "medium") -> void:
+	_mixed_recipe = {"ingredients": ingredients.duplicate(true), "liquid_ratio": liquid, "knead_level": knead, "bait_size": size}
 	_offline_bait_profile = profile.duplicate(true)
+	_offline_bait_profile["last_ingredients_map"] = ingredients.duplicate(true)
+
+
+func _capture_cast_recipe() -> void:
+	_cast_recipe = {}
+	if RoomManager.current_mode == RoomManager.GameMode.SINGLEPLAYER_PRACTICE:
+		if current_bait_id == "bait_oplosan_offline":
+			_cast_recipe = _mixed_recipe.duplicate(true)
+	else:
+		for recipe in InventoryController.saved_recipes:
+			if recipe is Dictionary and recipe.get("bait_item_id", "") == current_bait_id:
+				_cast_recipe = recipe.duplicate(true)
+				break
+	if not _cast_recipe.is_empty():
+		_cast_recipe["bait_size"] = current_bait_size
 
 
 func _roll_offline_galatama_fish(zone_id: String) -> Dictionary:
 	var pond := RoomManager.current_pond_id
-	var use_carp := pond in ["pond_subang", "pond_cikole"]
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
-	var u := rng.randf()
 	var rib := rng.randf() < 0.22
-	if use_carp:
-		if zone_id == "far_deep" and u > 0.35:
-			var w := snappedf(rng.randf_range(4.6, 7.8), 0.01)
-			return {"species_id": "ikan_mas_babon", "species_name": "Ikan Mas Indukan Babon", "family": "carp", "size_tier": "babon" if w >= 5.2 else "large", "rarity": "epic", "weight_kg": w, "length_cm": snappedf(38.0 + w * 4.2, 0.1), "has_jackpot_ribbon": rib}
-		var wm := snappedf(rng.randf_range(2.1, 4.4), 0.01)
-		return {"species_id": "ikan_mas", "species_name": "Ikan Mas Rame Galatama", "family": "carp", "size_tier": "medium" if wm < 3.4 else "large", "rarity": "common", "weight_kg": wm, "length_cm": snappedf(28.0 + wm * 4.5, 0.1), "has_jackpot_ribbon": false}
-	if pond == "pond_bogor_vip" or (u > 0.68 and u <= 0.84):
-		var wp := snappedf(rng.randf_range(4.2, 9.4), 0.01)
-		return {"species_id": "patin", "species_name": "Patin Jambal Galatama", "family": "patin", "size_tier": "babon" if wp >= 6.5 else "large", "rarity": "rare", "weight_kg": wp, "length_cm": snappedf(42.0 + wp * 3.9, 0.1), "has_jackpot_ribbon": rib}
-	if pond == "pond_bekasi" or u > 0.84:
-		var wbw := snappedf(rng.randf_range(3.6, 7.6), 0.01)
-		return {"species_id": "bawal", "species_name": "Bawal Merah Monster", "family": "bawal", "size_tier": "babon" if wbw >= 5.8 else "large", "rarity": "uncommon", "weight_kg": wbw, "length_cm": snappedf(30.0 + wbw * 3.4, 0.1), "has_jackpot_ribbon": rib}
-	if zone_id == "far_deep" and u > 0.42:
-		var wb := snappedf(rng.randf_range(5.6, 9.8), 0.01)
-		return {"species_id": "lele_master", "species_name": "Lele Galatama Sangkuriang", "family": "catfish", "size_tier": "rare_trophy" if wb >= 8.2 else "babon", "rarity": "legendary" if wb >= 8.2 else "rare", "weight_kg": wb, "length_cm": snappedf(46.0 + wb * 3.8, 0.1), "has_jackpot_ribbon": rib}
-	var wl := snappedf(rng.randf_range(2.6, 5.4), 0.01)
-	return {"species_id": "lele_master", "species_name": "Lele Galatama Sangkuriang", "family": "catfish", "size_tier": "small" if wl < 3.0 else ("medium" if wl < 4.4 else "large"), "rarity": "rare", "weight_kg": wl, "length_cm": snappedf(36.0 + wl * 4.0, 0.1), "has_jackpot_ribbon": rib and wl >= 4.4}
+	var fit := float(_offline_bait_profile.get("pond_fit", 65.0))
+	var ings: Array = _offline_bait_profile.get("ingredient_ids", [])
+	var aroma_low := String(_offline_bait_profile.get("aroma_label", "")).to_lower()
+
+	# Base pond species weights + strong observable recipe ingredient/aroma pull (#5)
+	var w_catfish := 0.55 if pond == "pond_jakarta_lele" else 0.14
+	var w_carp := 0.62 if pond in ["pond_subang", "pond_cikole"] else 0.14
+	var w_patin := 0.58 if pond == "pond_bogor_vip" else 0.16
+	var w_bawal := 0.58 if pond == "pond_bekasi" else 0.16
+
+	for raw_id in ings:
+		var iid := String(raw_id)
+		match iid:
+			"ing_cacing_kalung", "ing_tuna_deho", "ing_essen_lele":
+				w_catfish += 0.55
+			"ing_kacang_mede":
+				w_bawal += 0.72
+			"ing_roti_santan":
+				w_patin += 0.70
+			"ing_kroto_kristal", "ing_jagung_manis", "ing_vanili_wangi":
+				w_carp += 0.58
+	if "amis" in aroma_low:
+		w_catfish += 0.25
+	if "kacang" in aroma_low:
+		w_bawal += 0.25
+	if "santan" in aroma_low or "creamy" in aroma_low:
+		w_patin += 0.25
+	if "manis" in aroma_low or "wangi" in aroma_low:
+		w_carp += 0.22
+
+	var total_w := w_catfish + w_carp + w_patin + w_bawal
+	var pick := rng.randf() * total_w
+	var chosen := "catfish"
+	if pick < w_catfish:
+		chosen = "catfish"
+	elif pick < w_catfish + w_carp:
+		chosen = "carp"
+	elif pick < w_catfish + w_carp + w_patin:
+		chosen = "patin"
+	else:
+		chosen = "bawal"
+
+	var fit_babon_bonus := clampf((fit - 65.0) / 100.0, -0.18, 0.28)
+	var u := clampf(rng.randf() + fit_babon_bonus, 0.0, 1.0)
+	match chosen:
+		"carp":
+			if (zone_id == "far_deep" and u > 0.35) or u > 0.72:
+				var w := snappedf(rng.randf_range(4.6, 7.8), 0.01)
+				return {"species_id": "ikan_mas_babon", "species_name": "Ikan Mas Indukan Babon", "family": "carp", "size_tier": "babon" if w >= 5.2 else "large", "rarity": "epic", "weight_kg": w, "length_cm": snappedf(38.0 + w * 4.2, 0.1), "has_jackpot_ribbon": rib}
+			var wm := snappedf(rng.randf_range(2.1, 4.4), 0.01)
+			return {"species_id": "ikan_mas", "species_name": "Ikan Mas Rame Galatama", "family": "carp", "size_tier": "medium" if wm < 3.4 else "large", "rarity": "common", "weight_kg": wm, "length_cm": snappedf(28.0 + wm * 4.5, 0.1), "has_jackpot_ribbon": false}
+		"patin":
+			var wp := snappedf(rng.randf_range(3.6 if u < 0.45 else 5.2, 9.4), 0.01)
+			return {"species_id": "patin", "species_name": "Patin Jambal Galatama", "family": "patin", "size_tier": "babon" if wp >= 6.5 else "large", "rarity": "rare", "weight_kg": wp, "length_cm": snappedf(42.0 + wp * 3.9, 0.1), "has_jackpot_ribbon": rib}
+		"bawal":
+			var wbw := snappedf(rng.randf_range(3.2 if u < 0.45 else 4.6, 7.6), 0.01)
+			return {"species_id": "bawal", "species_name": "Bawal Merah Monster", "family": "bawal", "size_tier": "babon" if wbw >= 5.8 else "large", "rarity": "uncommon", "weight_kg": wbw, "length_cm": snappedf(30.0 + wbw * 3.4, 0.1), "has_jackpot_ribbon": rib}
+		_:
+			if (zone_id == "far_deep" and u > 0.42) or u > 0.74:
+				var wb := snappedf(rng.randf_range(5.6, 9.8), 0.01)
+				return {"species_id": "lele_master", "species_name": "Lele Galatama Sangkuriang", "family": "catfish", "size_tier": "rare_trophy" if wb >= 8.2 else "babon", "rarity": "legendary" if wb >= 8.2 else "rare", "weight_kg": wb, "length_cm": snappedf(46.0 + wb * 3.8, 0.1), "has_jackpot_ribbon": rib}
+			var wl := snappedf(rng.randf_range(2.2, 5.2), 0.01)
+			return {"species_id": "lele_master", "species_name": "Lele Galatama Sangkuriang", "family": "catfish", "size_tier": "small" if wl < 3.0 else ("medium" if wl < 4.4 else "large"), "rarity": "rare", "weight_kg": wl, "length_cm": snappedf(36.0 + wl * 4.0, 0.1), "has_jackpot_ribbon": rib and wl >= 4.4}
 
 
 func request_attach_bait(bait_id: String = "", bait_size: String = "medium") -> void:
@@ -454,6 +601,9 @@ func request_chum_boman(lateral_aim: float = 0.0, power: float = 0.55) -> void:
 			AudioManager.play_rule_violation()
 			rule_violation_received.emit({"violated": true, "violation": "illegal_bait", "penalty": "warning", "message": msg})
 			return
+		if _practice_chum_used >= int(rules_d.get("max_chum_per_session", 3)):
+			return
+		_practice_chum_used += 1
 		AudioManager.play_chum_splash(false)
 		if RoomManager._arena_node != null and RoomManager._arena_node.has_method("register_water_splash"):
 			RoomManager._arena_node.register_water_splash(bpos, 1.30)
@@ -463,7 +613,7 @@ func request_chum_boman(lateral_aim: float = 0.0, power: float = 0.55) -> void:
 			"z": bpos.z,
 			"distance_m": dist_m,
 			"scent_plume": 0.65,
-			"chum_used": 1,
+			"chum_used": _practice_chum_used,
 			"chum_max": int(rules_d.get("max_chum_per_session", 3)),
 		})
 		return
@@ -500,15 +650,19 @@ func request_cast(power: float, lateral_aim: float = 0.0, release_angle_deg: flo
 		hook_baited = false
 		active_encounter_id = "offline_enc"
 		_offline_phase = "waiting_bite"
-		_practice_wait_total = 2.65
+		_capture_cast_recipe()
+		var fit := float(_offline_bait_profile.get("pond_fit", 65.0))
+		_practice_wait_total = clampf(2.65 + (65.0 - fit) * 0.085, 1.35, 7.2)
 		_offline_timer = _practice_wait_total
 		_practice_cast_elapsed = 0.0
 		_practice_cue_stage = 0
 		_practice_rolled_fish = _roll_offline_galatama_fish(z_id)
 		active_size_tier = String(_practice_rolled_fish.get("size_tier", "large"))
 		active_fish_family = String(_practice_rolled_fish.get("family", "catfish"))
-		var rej_p := float(_offline_bait_profile.get("rejection_chance", 0.0))
-		_practice_pending_reject = (rej_p >= 0.45 and randf() < rej_p)
+		var base_rej := float(_offline_bait_profile.get("rejection_chance", 0.0))
+		var fit_rej := clampf((52.0 - fit) / 85.0, 0.0, 0.55) if fit < 52.0 else 0.0
+		var rej_p := clampf(maxf(base_rej, fit_rej), 0.0, 0.92)
+		_practice_pending_reject = (rej_p > 0.0 and randf() < rej_p)
 		last_cast_distance_m = dist_m
 		last_cast_zone = z_id
 		state_machine.transition_to(FishingStateMachineScript.State.WAITING_BITE)
@@ -559,6 +713,15 @@ func _motion_strike(_strength: float, excessive: bool) -> void:
 	request_hook()
 
 
+static func evaluate_strike_quality(elapsed_sec: float, window_sec: float) -> String:
+	var frac := clampf(elapsed_sec / maxf(0.4, window_sec), 0.0, 1.0)
+	if frac >= 0.14 and frac <= 0.52:
+		return "perfect"
+	if frac <= 0.68:
+		return "good"
+	return "late"
+
+
 func request_hook() -> void:
 	if active_encounter_id.is_empty() or state_machine.current_state == FishingStateMachineScript.State.HOOKING:
 		return
@@ -576,6 +739,19 @@ func request_hook() -> void:
 			_practice_distance = last_cast_distance_m
 			_practice_idle = 0.0
 			_offline_timer = 0.0
+			_practice_overtension_sec = 0.0
+			_practice_rod_stress_sec = 0.0
+			_practice_bawal_chew_sec = 0.0
+			last_strike_quality = evaluate_strike_quality(_practice_bite_elapsed, 2.2)
+			var is_perfect := (last_strike_quality == "perfect")
+			_run_pressure = 0.0
+			_practice_fish_stamina = 0.88 if is_perfect else 1.0
+			_practice_ai_phase = "fish_run" if active_fish_family in ["bawal", "patin", "arapaima"] else "pump_and_reel"
+			_practice_ai_phase_t = randf_range(0.95, 1.65)
+			_practice_pull_target = (1.0 if randf() > 0.5 else -1.0) * randf_range(0.45, 0.92)
+			_practice_pull_dir = _practice_pull_target * 0.4
+			_practice_dir_t = randf_range(1.1, 2.0)
+			_practice_bank_surge_done = false
 			_fight.can_land = false
 			_fight.current_reel_rate = 0.0
 			# Authentic 6-region hook-location solver: prompt strike with exposed hook sets cleanly in mouth;
@@ -725,81 +901,204 @@ func _practice_fight(delta: float) -> void:
 	var drag_v: float = _fight.current_drag
 	var fish_w: float = float(_practice_rolled_fish.get("weight_kg", 3.5))
 	_practice_idle = 0.0 if (reeling or rod_ang >= 56.0) and not _fight.can_land else _practice_idle + delta
-	if _practice_idle > 8.0:
+	if _practice_idle > 8.5:
 		_end_practice_loss("fish_escaped")
 		return
 	var foul_mult := 1.22 if active_foul_hooked else 1.0
-	var cycle := fmod(_offline_timer, 5.4)
-	var sim_phase := "pump_and_reel"
+	var weight_load: float = clampf(fish_w / 5.8, 0.52, 2.15)
+
+	# Species-driven dynamic phase state machine with unmistakable blind signatures (#1 & #8)
+	_practice_ai_phase_t -= delta
+	_practice_dir_t -= delta
+	if _practice_dir_t <= 0.0:
+		var flip := -signf(_practice_pull_target) if absf(_practice_pull_target) > 0.2 else (1.0 if randf() > 0.5 else -1.0)
+		if active_fish_family == "bawal":
+			_practice_pull_target = flip * randf_range(0.72, 1.0)
+			_practice_dir_t = randf_range(0.60, 1.15)
+		elif active_fish_family == "patin":
+			_practice_pull_target = flip * randf_range(0.88, 1.0)
+			_practice_dir_t = randf_range(1.85, 2.75)
+		elif active_fish_family == "catfish":
+			_practice_pull_target = flip * randf_range(0.25, 0.62)
+			_practice_dir_t = randf_range(1.40, 2.30)
+		else:
+			_practice_pull_target = flip * randf_range(0.40, 0.85)
+			_practice_dir_t = randf_range(1.25, 2.15)
+	_practice_pull_dir = lerpf(_practice_pull_dir, _practice_pull_target, minf(1.0, delta * 4.2))
+
+	# Signature Carp / Arapaima near-bank explosion when pulled close to shore!
+	if not _practice_bank_surge_done and active_fish_family in ["carp", "arapaima"] and _practice_distance <= 4.8 and _practice_distance > 2.1:
+		_practice_bank_surge_done = true
+		_practice_ai_phase = "recovery_burst"
+		_practice_ai_phase_t = randf_range(1.45, 2.15)
+		_practice_fish_stamina = minf(1.0, _practice_fish_stamina + 0.20)
+		if RoomManager._local_player != null and RoomManager._arena_node != null and RoomManager._arena_node.has_method("register_water_splash"):
+			RoomManager._arena_node.register_water_splash(RoomManager._local_player.get_bobber_world_position(), 1.35)
+		AudioManager.play_fish_thrash(false)
+
+	if _practice_ai_phase_t <= 0.0:
+		if _practice_fish_stamina <= 0.14:
+			_practice_ai_phase = "exhausted"
+			_practice_ai_phase_t = randf_range(1.6, 2.6)
+		else:
+			var roll := randf()
+			match active_fish_family:
+				"catfish":
+					if roll < 0.50 and _practice_distance > 2.4:
+						_practice_ai_phase = "mud_dive"
+						_practice_ai_phase_t = randf_range(1.50, 2.35)
+					elif roll < 0.78:
+						_practice_ai_phase = "fish_run"
+						_practice_ai_phase_t = randf_range(0.95, 1.55)
+					else:
+						_practice_ai_phase = "pump_and_reel"
+						_practice_ai_phase_t = randf_range(1.25, 1.95)
+				"bawal":
+					if roll < 0.60:
+						_practice_ai_phase = "fish_run"
+						_practice_ai_phase_t = randf_range(0.85, 1.45)
+					else:
+						_practice_ai_phase = "pump_and_reel"
+						_practice_ai_phase_t = randf_range(0.95, 1.60)
+				"patin":
+					if roll < 0.64:
+						_practice_ai_phase = "fish_run"
+						_practice_ai_phase_t = randf_range(1.65, 2.50)
+					else:
+						_practice_ai_phase = "pump_and_reel"
+						_practice_ai_phase_t = randf_range(1.15, 1.85)
+				"arapaima":
+					if roll < 0.56:
+						_practice_ai_phase = "recovery_burst" if roll < 0.26 else "fish_run"
+						_practice_ai_phase_t = randf_range(1.40, 2.25)
+					else:
+						_practice_ai_phase = "pump_and_reel"
+						_practice_ai_phase_t = randf_range(1.10, 1.75)
+				_:
+					if roll < 0.30:
+						_practice_ai_phase = "fish_run"
+						_practice_ai_phase_t = randf_range(0.90, 1.45)
+					else:
+						_practice_ai_phase = "pump_and_reel"
+						_practice_ai_phase_t = randf_range(1.50, 2.35)
+
+	var sim_phase := _practice_ai_phase
 	var line_out_spd := 0.0
 	var hint := ""
-	if cycle > 2.2 and cycle < 3.1 and _practice_distance > 3.2:
-		sim_phase = "fish_run"
-		line_out_spd = 1.45 if not reeling else 0.45
-		_practice_distance = minf(22.5, _practice_distance + delta * (0.65 if not reeling else 0.15))
+	var steer_val: float = _fight.current_rod_steer
+	var cs_good: bool = (absf(_practice_pull_dir) > 0.30 and _practice_pull_dir * steer_val <= -0.25)
+	var is_heavy := fish_w >= 3.8
+
+	# Drain fish stamina dynamically based on smart player tactics (ulur on run, pump on mud_dive, counter-steer on patin!)
+	var stam_drain := delta * (0.048 / clampf(weight_load, 0.72, 1.85))
+	if sim_phase in ["fish_run", "recovery_burst"]:
+		stam_drain *= 1.85 if not reeling else 0.90
+		if cs_good:
+			stam_drain *= (1.65 if active_fish_family == "patin" else 1.38)
+		var sp_run_mult := 1.35 if active_fish_family == "patin" else (1.22 if sim_phase == "recovery_burst" else 1.0)
+		var run_spd := (1.65 if sim_phase == "recovery_burst" else 1.32) * sp_run_mult * clampf(0.75 + weight_load * 0.34, 0.80, 1.75)
+		line_out_spd = run_spd if not reeling else run_spd * 0.42
+		var run_push := (0.85 if not reeling else (0.34 if is_heavy else 0.08)) * clampf(weight_load, 0.70, 1.55)
+		_practice_distance = minf(22.8, _practice_distance + delta * run_push)
 		hint = "ulur_senar"
-	elif cycle >= 3.1 and cycle < 4.1 and active_fish_family == "catfish" and _practice_distance > 2.8 and rod_ang < 56.0:
-		sim_phase = "mud_dive"
-		if reeling:
-			_practice_distance = maxf(1.6, _practice_distance - delta * 1.35)
-		hint = "angkat_joran"
+	elif sim_phase == "mud_dive":
+		if rod_ang >= 56.0:
+			# Pumping rod pries catfish off mud bottom, drains heavy stamina, and gives fast lift recovery!
+			stam_drain *= 2.15
+			_practice_ai_phase_t -= delta * 1.35
+			if reeling:
+				_practice_distance = maxf(1.6, _practice_distance - delta * 2.75)
+			hint = "pompa_gulung"
+		else:
+			# Blindly grinding reel while catfish digs into mud stalls progress on big fish!
+			if is_heavy:
+				_practice_distance = minf(22.5, _practice_distance + delta * (0.16 if reeling else 0.28))
+			elif reeling:
+				_practice_distance = maxf(1.6, _practice_distance - delta * 0.70)
+			hint = "angkat_joran"
 	else:
+		var tire_bonus := 1.55 if sim_phase == "exhausted" else 1.0
 		if reeling:
-			var pump_gain := 1.28 if rod_ang >= 56.0 else 1.05
-			_practice_distance = maxf(1.6, _practice_distance - delta * 3.4 * pump_gain)
-	_fight.can_land = _practice_distance <= 1.85
+			var pump_gain := 1.34 if rod_ang >= 56.0 else 1.04
+			if cs_good:
+				pump_gain += (0.34 if active_fish_family == "patin" else 0.22)
+			_practice_distance = maxf(1.6, _practice_distance - delta * (3.25 * tire_bonus / clampf(weight_load * 0.80, 0.75, 1.42)) * pump_gain)
+			stam_drain *= 1.35
+	_practice_fish_stamina = maxf(0.0, _practice_fish_stamina - stam_drain)
+
+	_fight.can_land = _practice_distance <= 1.90
 	if _fight.can_land:
 		sim_phase = "net_ready"
 		hint = "siap_serok"
-	var weight_load: float = clampf(fish_w / 6.2, 0.5, 2.0)
-	var pull := (0.5 + 0.5 * sin(_offline_timer * 3.6)) * foul_mult * clampf(0.75 + 0.28 * weight_load, 0.8, 1.55)
+
+	var phase_force := 1.24 if sim_phase == "recovery_burst" else (1.02 if sim_phase == "fish_run" else (0.90 if sim_phase == "mud_dive" else (0.36 if sim_phase == "exhausted" else 0.58)))
+	var wave := 0.74 + 0.26 * sin(_offline_timer * (5.6 if active_fish_family == "bawal" else 3.4))
+	var stam_factor := lerpf(0.60, 1.10, _practice_fish_stamina)
+	var pull := clampf(phase_force * wave * stam_factor * foul_mult * clampf(0.74 + 0.28 * weight_load, 0.78, 1.58), 0.16, 1.60)
 	var rod_load := clampf((rod_ang - 48.0) * 0.0035, -0.075, 0.12)
-	var tension := clampf(0.24 + rod_load + pull * (0.34 + 0.30 * drag_v) + (0.20 if reeling else 0.0) + (0.22 if sim_phase == "fish_run" and reeling and drag_v > 0.65 else 0.0), 0.1, 1.15)
+	var tension := clampf(0.20 + rod_load + pull * (0.30 + 0.30 * drag_v) + (0.18 if reeling else 0.0) + (0.24 if sim_phase in ["fish_run", "recovery_burst"] and reeling and drag_v > 0.62 else 0.0), 0.10, 1.16)
+
+	# Beginner-friendly for small fish (<=2.8 kg); punishes blind hold-reel on heavy runs/mud dives (>=3.8 kg)!
+	var running := sim_phase in ["fish_run", "recovery_burst"]
+	var bad_mud_grind := (sim_phase == "mud_dive" and reeling and rod_ang < 56.0 and fish_w >= 4.2)
+	if fish_w >= 3.8 and ((running and reeling) or bad_mud_grind):
+		var size_factor := clampf((fish_w - 3.2) / 2.8, 0.38, 1.65)
+		var rate := (0.48 + drag_v * 0.85) * size_factor
+		if bad_mud_grind:
+			rate *= 0.62
+		if sim_phase == "recovery_burst":
+			rate *= 1.25
+		if cs_good:
+			rate *= (0.35 if active_fish_family == "patin" else 0.52)
+		_run_pressure = minf(0.78, _run_pressure + delta * rate)
+	else:
+		var cool_rate := 1.45 if not reeling else (0.72 if (sim_phase == "mud_dive" and rod_ang >= 56.0) else 0.38)
+		_run_pressure = maxf(0.0, _run_pressure - delta * cool_rate)
+	tension = minf(1.16, tension + _run_pressure)
 	var rod_stress_ratio: float = 0.0
-	if weight_load > 1.15 and drag_v > 0.72 and reeling and tension >= 0.84:
+	if weight_load > 1.12 and drag_v > 0.70 and reeling and tension >= 0.84:
 		_practice_rod_stress_sec += delta * (0.65 + (weight_load - 1.0))
 	else:
-		_practice_rod_stress_sec = maxf(0.0, _practice_rod_stress_sec - delta * 0.75)
+		_practice_rod_stress_sec = maxf(0.0, _practice_rod_stress_sec - delta * 0.78)
 	rod_stress_ratio = clampf(_practice_rod_stress_sec / 1.35, 0.0, 1.0)
 	if rod_stress_ratio >= 0.42:
 		hint = "joran_hampir_patah"
 	if _practice_rod_stress_sec >= 1.35:
 		_end_practice_loss("rod_snapped", "rod_overload_mismatch")
 		return
-	if active_fish_family == "bawal" and fish_w >= 4.2 and tension >= 0.80:
-		_practice_bawal_chew_sec += delta
-		if _practice_bawal_chew_sec >= 2.8:
+	if active_fish_family == "bawal" and fish_w >= 3.8 and tension >= 0.76:
+		_practice_bawal_chew_sec += delta * (1.25 if reeling else 0.65)
+		if _practice_bawal_chew_sec >= 2.2:
 			_end_practice_loss("line_snapped", "bawal_teeth_cut")
 			return
 	else:
-		_practice_bawal_chew_sec = maxf(0.0, _practice_bawal_chew_sec - delta * 0.45)
+		_practice_bawal_chew_sec = maxf(0.0, _practice_bawal_chew_sec - delta * 0.55)
 	if tension >= 0.98:
 		_practice_overtension_sec += delta
-		if _practice_overtension_sec >= 0.55:
+		if _practice_overtension_sec >= 0.52:
 			_end_practice_loss("line_snapped", "line_overtension")
 			return
 	else:
-		_practice_overtension_sec = maxf(0.0, _practice_overtension_sec - delta * 1.4)
+		_practice_overtension_sec = maxf(0.0, _practice_overtension_sec - delta * 1.45)
 	tension = minf(tension, 1.0)
-	var headshake := clampf(absf(sin(_offline_timer * 6.5)) * (0.85 if sim_phase == "fish_run" else 0.45), 0.0, 1.0)
-	var pull_dir := sin(_offline_timer * 2.15)
-	var steer_val: float = _fight.current_rod_steer
-	var cs_good: bool = (absf(pull_dir) > 0.30 and pull_dir * steer_val <= -0.25)
-	if cs_good and reeling:
-		_practice_distance = maxf(1.6, _practice_distance - delta * 0.85)
-		tension = maxf(0.12, tension - 0.09)
+	var headshake := clampf(absf(sin(_offline_timer * (7.8 if active_fish_family == "bawal" else 6.1))) * (0.94 if sim_phase in ["fish_run", "recovery_burst"] else 0.45), 0.0, 1.0)
+	if cs_good:
+		tension = maxf(0.12, tension - (0.14 if active_fish_family == "patin" else 0.09))
+		if reeling and not running:
+			_practice_distance = maxf(1.6, _practice_distance - delta * (1.05 if active_fish_family == "patin" else 0.75))
 	_fight.current_tension = tension
 	_fight.current_phase = sim_phase
 	_fight.current_line_out_speed = line_out_spd
-	_fight.current_fish_pull_dir = pull_dir
+	_fight.current_fish_pull_dir = _practice_pull_dir
 	_fight.current_counter_steer_good = cs_good
+	_fight.current_tangle_risk = false
 	_fight.current_tackle_hint = hint
 	_fight.current_headshake = headshake
 	_fight.current_distance_m = _practice_distance
 	_fight.current_rod_load_ratio = tension
 	HapticManager.update_fight(tension, line_out_spd, headshake, tension, fish_w, sim_phase, _fight.current_reel_rate, drag_v)
 	if RoomManager._local_player != null:
-		RoomManager._local_player.on_fight_state(_practice_distance, tension, rod_ang, reeling, _fight.can_land, line_out_spd, pull_dir, headshake)
+		RoomManager._local_player.on_fight_state(_practice_distance, tension, rod_ang, reeling, _fight.can_land, line_out_spd, _practice_pull_dir, headshake)
 		if RoomManager._arena_node != null:
 			RoomManager._arena_node.fish_visuals.update_active_fight_fish(
 				RoomManager._local_player.get_bobber_world_position(),
@@ -808,7 +1107,9 @@ func _practice_fight(delta: float) -> void:
 				active_hook_location if not active_hook_location.is_empty() else "mouth",
 				_practice_distance,
 				active_fish_family,
-				bool(_practice_rolled_fish.get("has_jackpot_ribbon", false)))
+				bool(_practice_rolled_fish.get("has_jackpot_ribbon", false)),
+				sim_phase,
+				headshake)
 	_hud_elapsed += delta
 	if _hud_elapsed < 0.066:
 		return
@@ -819,13 +1120,13 @@ func _practice_fight(delta: float) -> void:
 		"pull_force": pull,
 		"phase": sim_phase,
 		"line_out_speed_mps": line_out_spd,
-		"fish_pull_dir": pull_dir,
-		"fish_pull_axis": pull_dir,
+		"fish_pull_dir": _practice_pull_dir,
+		"fish_pull_axis": _practice_pull_dir,
 		"counter_steer_good": cs_good,
 		"tackle_hint": hint,
 		"rod_stress_ratio": rod_stress_ratio,
 		"rod_angle": rod_ang,
-		"stamina_ratio": _practice_distance / maxf(last_cast_distance_m, 1.0),
+		"stamina_ratio": _practice_fish_stamina,
 		"can_land": _fight.can_land,
 		"drag": _fight.current_drag,
 		"foul_hooked": active_foul_hooked,
@@ -935,6 +1236,7 @@ func _on_ws_message(msg_type: String, payload: Dictionary, _env: Dictionary) -> 
 			var z_id := String(payload.get("zone", "mid_zone"))
 			if pid == AuthenticationManager.player_id:
 				hook_baited = false
+				_capture_cast_recipe()
 				active_encounter_id = enc_id
 				last_cast_distance_m = dist_m
 				last_cast_zone = z_id

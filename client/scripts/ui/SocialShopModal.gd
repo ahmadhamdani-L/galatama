@@ -8,6 +8,8 @@ extends PanelContainer
 const Style := preload("res://scripts/ui/GalatamaStyle.gd")
 const Widgets := preload("res://scripts/ui/PremiumWidgets.gd")
 
+signal open_situation_quiz_requested
+
 var chat_ctrl: Node = null
 var lb_ctrl: Node = null
 var tourney_ctrl: Node = null
@@ -1255,7 +1257,9 @@ func _build_fishdex_view() -> void:
 			var dpair: Array = dex_key_map[sid]
 			hab_txt = LocalizationManager.t(String(dpair[0]))
 			tip_txt = LocalizationManager.t(String(dpair[1]))
-		tip_l.text = "%s\n💡 %s" % [hab_txt, tip_txt]
+		var best_rec := String(rec.get("best_recipe", ""))
+		var rec_line := ("\n🏆 Resep Jitu: %s" % best_rec) if (is_un and not best_rec.is_empty()) else ""
+		tip_l.text = "%s\n💡 %s%s" % [hab_txt, tip_txt, rec_line]
 		cv.add_child(tip_l)
 
 
@@ -2655,7 +2659,10 @@ func _rebuild_quests_tab() -> void:
 
 
 func _rebuild_guide_tab() -> void:
-	preload("res://scripts/ui/GuideTabBuilder.gd").populate(_guide_box)
+	preload("res://scripts/ui/GuideTabBuilder.gd").populate(_guide_box, func():
+		hide()
+		open_situation_quiz_requested.emit()
+	)
 
 
 func _build_character_custom_panel() -> void:

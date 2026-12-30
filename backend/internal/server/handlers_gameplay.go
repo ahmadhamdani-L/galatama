@@ -200,9 +200,25 @@ func (inst *Instance) handleCraftBait(w http.ResponseWriter, r *http.Request) {
 	if inst.Retention != nil {
 		inst.Retention.RecordBaitCrafted(claims.Subject)
 	}
+	recipeResp := any(recipe)
+	if recipe == nil && stack != nil {
+		bsz := req.BaitSize
+		if bsz == "" {
+			bsz = "medium"
+		}
+		recipeResp = map[string]any{
+			"bait_item_id":   stack.ItemID,
+			"recipe_name":    req.RecipeName,
+			"ingredients":    req.Ingredients,
+			"liquid_ratio":   profile.LiquidRatio,
+			"knead_level":    req.KneadLevel,
+			"bait_size":      bsz,
+			"target_species": req.TargetSpecies,
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"crafted_bait":    stack,
-		"recipe":          recipe,
+		"recipe":          recipeResp,
 		"physics_profile": profile,
 	})
 }

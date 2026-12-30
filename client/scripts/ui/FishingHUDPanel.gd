@@ -107,6 +107,15 @@ var _reward_row: HFlowContainer
 var _btn_serok: Control
 var _btn_reel: Control
 var _btn_cast: Control
+var _fight_feedback: Control # FightFeedbackWidgets
+var _line_clip_btn: Button
+var _twitch_btn: Button
+var _quick_recraft_btn: Button
+var _line_clip_enabled: bool = false
+var _line_clip_power: float = 0.65
+var _line_clip_angle: float = 0.0
+var _line_clip_dist_m: float = 13.0
+var _twitch_cooldown: float = 0.0
 
 var _weigh_card: PanelContainer
 var _weigh_verdict_pill: PanelContainer
@@ -150,6 +159,7 @@ func setup(p_fishing: Node, p_fight: Node) -> void:
 	_build_hud_elements()
 
 	RoomManager.station_occupancy_changed.connect(func(_s): _refresh_visibility())
+	RoomManager.practice_started.connect(func(): _chum_used_local = 0)
 	RoomManager.room_joined.connect(func(_i):
 		_chum_used_local = 0
 		_refresh_chum_button()
@@ -210,9 +220,9 @@ func adapt_layout(scale_factor: float) -> void:
 	for lbl in [_wait_top_lbl, _strike_prompt_lbl, _weigh_species_lbl, _event_alert_title]:
 		lbl.add_theme_font_size_override("font_size", font + 3)
 	_weight_value.add_theme_font_size_override("font_size", font + 26)
-	_place(_fight_telemetry_pill, -302, -98, 604, 86)
-	_place(_fight_hint_pill, -302, -156, 604, 52)
-	_place(_duel_tug_panel, -302, -220, 604, 58)
+	_place(_fight_telemetry_pill, -276, -70, 552, 58)
+	_place(_fight_hint_pill, -276, -120, 552, 44)
+	_place(_duel_tug_panel, -276, -170, 552, 44)
 	_place(_wait_bottom_pill, -282, -78, 564, 60)
 	_wait_top_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_wait_bottom_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -320,6 +330,49 @@ func _build_hud_elements() -> void:
 			_apply_phase_ui()
 	)
 	_preset_pills_box.add_child(_stance_button)
+
+	# Line Clip ("Nitik Spot") button inside collapsible tactics drawer
+	_line_clip_btn = Button.new()
+	_line_clip_btn.custom_minimum_size = Vector2(126, 38)
+	_line_clip_btn.add_theme_font_size_override("font_size", 11)
+	_line_clip_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.08, 0.14, 0.19, 0.90), 14, Color(0.55, 0.78, 0.90, 0.40), 1))
+	_line_clip_btn.text = LocalizationManager.t("hud_nitik_off") if LocalizationManager != null else "📌 Nitik: OFF"
+	_line_clip_btn.pressed.connect(_toggle_line_clip)
+	_preset_pills_box.add_child(_line_clip_btn)
+
+	# 1-Tap Re-Craft favorite bait pill (only shown when idle, unbaited & a previous recipe exists)
+	_quick_recraft_btn = Button.new()
+	_quick_recraft_btn.custom_minimum_size = Vector2(210, 36)
+	_quick_recraft_btn.add_theme_font_size_override("font_size", 12)
+	_quick_recraft_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.16, 0.12, 0.04, 0.94), 18, Color(1.0, 0.82, 0.26, 0.85), 1))
+	_quick_recraft_btn.text = LocalizationManager.t("hud_quick_recraft") if LocalizationManager != null else "⚡ Racik Ulang Cepat"
+	_quick_recraft_btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_quick_recraft_btn.offset_left = -282
+	_quick_recraft_btn.offset_top = -268
+	_quick_recraft_btn.offset_right = -72
+	_quick_recraft_btn.offset_bottom = -232
+	_quick_recraft_btn.visible = false
+	_quick_recraft_btn.pressed.connect(_on_quick_recraft_pressed)
+	add_child(_quick_recraft_btn)
+
+	# Active Twitch ("Goda Umpan") pill while waiting (zero overlap with wait pill / fight controls)
+	_twitch_btn = Button.new()
+	_twitch_btn.custom_minimum_size = Vector2(168, 36)
+	_twitch_btn.add_theme_font_size_override("font_size", 12)
+	_twitch_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.06, 0.16, 0.22, 0.92), 18, Color(0.38, 0.92, 0.96, 0.72), 1))
+	_twitch_btn.text = LocalizationManager.t("hud_twitch_btn") if LocalizationManager != null else "〰 Goda Umpan"
+	_twitch_btn.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_twitch_btn.offset_left = -84
+	_twitch_btn.offset_top = -110
+	_twitch_btn.offset_right = 84
+	_twitch_btn.offset_bottom = -74
+	_twitch_btn.visible = false
+	_twitch_btn.pressed.connect(_on_twitch_pressed)
+	add_child(_twitch_btn)
+
+	# Animated Strike Callout + Directional Counter-Steer + Species Trait overlay
+	_fight_feedback = preload("res://scripts/ui/FightFeedbackWidgets.gd").new()
+	add_child(_fight_feedback)
 
 	_rig_btn = Button.new()
 	_rig_btn.custom_minimum_size = Vector2(126, 36)
@@ -1024,9 +1077,9 @@ func _apply_hud_localization() -> void:
 	if _strike_prompt_lbl != null:
 		_strike_prompt_lbl.text = LocalizationManager.t("strike_bar_prompt")
 	if _duel_fish_lbl != null:
-		_duel_fish_lbl.text = LocalizationManager.t("duel_tug_fish")
+		_duel_fish_lbl.text = "◀ IKAN LARI"
 	if _duel_you_lbl != null:
-		_duel_you_lbl.text = LocalizationManager.t("duel_tug_you")
+		_duel_you_lbl.text = "KAMU TARIK ▶"
 	_refresh_chum_button()
 	_refresh_rig_stoper_buttons()
 	_refresh_rod_durability_badge()
@@ -1201,7 +1254,7 @@ func _on_primary_gold_down() -> void:
 		# Early jerk during waiting tests premature strike discipline!
 		fishing_ctrl.request_hook()
 	elif _phase_mode == "biting" and fishing_ctrl != null:
-		fishing_ctrl.request_hook()
+		_evaluate_and_fire_strike()
 	elif _phase_mode == "fighting":
 		if fight_ctrl != null and fight_ctrl.can_land and fishing_ctrl != null:
 			fishing_ctrl.request_landing()
@@ -1245,14 +1298,74 @@ func _fire_preset_cast(power_val: float) -> void:
 	fishing_ctrl.request_cast(_cast_power, _aim_Angle_rad, 42.0)
 
 
+func _evaluate_and_fire_strike() -> void:
+	if fishing_ctrl == null:
+		return
+	fishing_ctrl.request_hook()
+
+
+func _toggle_line_clip() -> void:
+	AudioManager.play_ui_tap()
+	_line_clip_enabled = not _line_clip_enabled
+	if _line_clip_enabled:
+		_line_clip_power = clampf(_cast_power, 0.18, 1.0)
+		_line_clip_angle = _aim_Angle_rad
+		if fishing_ctrl != null:
+			var est: Dictionary = fishing_ctrl.estimate_cast_landing(_line_clip_power, _line_clip_angle, 42.0)
+			_line_clip_dist_m = float(est.get("distance_m", 13.0))
+	if RoomManager._local_player != null and RoomManager._local_player.get("_fishing_rig") != null:
+		RoomManager._local_player._fishing_rig.set_line_clip_active(_line_clip_enabled)
+	_refresh_line_clip_button()
+	_update_live_cast_preview(true)
+
+
+func _refresh_line_clip_button() -> void:
+	if _line_clip_btn == null:
+		return
+	if _line_clip_enabled:
+		_line_clip_btn.text = LocalizationManager.t("hud_nitik_on_fmt", [_line_clip_dist_m]) if LocalizationManager != null else ("📌 Nitik: %.1f m" % _line_clip_dist_m)
+		_line_clip_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.24, 0.18, 0.04, 0.95), 14, Color(1.0, 0.84, 0.24, 0.94), 2))
+	else:
+		_line_clip_btn.text = LocalizationManager.t("hud_nitik_off") if LocalizationManager != null else "📌 Nitik: OFF"
+		_line_clip_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.08, 0.14, 0.19, 0.90), 14, Color(0.55, 0.78, 0.90, 0.40), 1))
+
+
+func _on_twitch_pressed() -> void:
+	if _phase_mode != "waiting" or fishing_ctrl == null or _twitch_cooldown > 0.0:
+		return
+	if fishing_ctrl.perform_twitch():
+		_twitch_cooldown = 2.8
+		if _wait_top_lbl != null:
+			_wait_top_lbl.text = LocalizationManager.t("hud_twitch_sent") if LocalizationManager != null else "〰 Umpan digoda pelan — menarik perhatian ikan..."
+
+
+func _on_quick_recraft_pressed() -> void:
+	if fishing_ctrl == null or _phase_mode != "idle":
+		return
+	AudioManager.play_bait_mix()
+	if RoomManager.current_mode == RoomManager.GameMode.SINGLEPLAYER_PRACTICE:
+		fishing_ctrl.request_attach_bait("bait_oplosan_offline", String(InventoryController.last_crafted_recipe.get("bait_size", "medium")))
+		_apply_phase_ui()
+		return
+	if InventoryController != null and InventoryController.quick_recraft_last_bait():
+		get_tree().create_timer(0.35).timeout.connect(func():
+			if fishing_ctrl != null and _phase_mode == "idle":
+				fishing_ctrl.request_attach_bait(String(InventoryController.equipped_loadout.get("bait_id", "bait_pelet_standar")), String(InventoryController.last_crafted_recipe.get("bait_size", "medium")))
+		)
+	else:
+		open_racik_umpan_requested.emit()
+
+
 func _start_cast_charge() -> void:
 	if _phase_mode != "idle":
 		return
 	_charging_cast = true
+	if _line_clip_enabled:
+		_aim_Angle_rad = _line_clip_angle
 	_cast_power = 0.22
 	_charge_dir = 1.0
 	_arc_gauge.title_text = LocalizationManager.t("hud_power_title") if LocalizationManager != null else "Power"
-	_arc_gauge.secondary_ratio = -1.0
+	_arc_gauge.secondary_ratio = _line_clip_power if _line_clip_enabled else -1.0
 	_arc_gauge.power_ratio = _cast_power
 	_arc_gauge.visible = true
 	_arc_gauge.queue_redraw()
@@ -1267,6 +1380,10 @@ func _release_cast_charge() -> void:
 	_arc_gauge.visible = force_show_power_arc
 	if RoomManager._local_player != null:
 		RoomManager._local_player.cancel_cast_windup()
+	if _line_clip_enabled:
+		_cast_power = clampf(_line_clip_power + randf_range(-0.015, 0.015), 0.15, 1.0)
+		_aim_Angle_rad = _line_clip_angle
+		HapticManager.play_nibble()
 	if fishing_ctrl != null:
 		fishing_ctrl.request_cast(_cast_power, _aim_Angle_rad, 42.0)
 
@@ -1381,6 +1498,11 @@ func _process(delta: float) -> void:
 
 	if _phase_mode == "waiting":
 		_wait_elapsed_sec += delta
+		if _twitch_cooldown > 0.0:
+			_twitch_cooldown = maxf(0.0, _twitch_cooldown - delta)
+			if _twitch_btn != null:
+				_twitch_btn.disabled = _twitch_cooldown > 0.0
+				_twitch_btn.text = ("〰 %.1fs" % _twitch_cooldown) if _twitch_cooldown > 0.0 else (LocalizationManager.t("hud_twitch_btn") if LocalizationManager != null else "〰 Goda Umpan")
 		if _wait_elapsed_sec >= 30.0 and not _wait_30s_alert_shown:
 			_wait_30s_alert_shown = true
 			_trigger_30s_unsuitable_bait_alert()
@@ -1647,10 +1769,16 @@ func _apply_phase_ui() -> void:
 	_wait_top_pill.offset_top = 192 if tutorial_active else 120
 	_wait_top_pill.offset_bottom = _wait_top_pill.offset_top + 54
 	_wait_bottom_pill.visible = is_wait or is_bite or force_show_power_arc
+	if _twitch_btn != null:
+		_twitch_btn.visible = is_wait and not tutorial_active
 	_fight_telemetry_pill.visible = is_fight
 	_arc_gauge.visible = _charging_cast or is_fight or force_show_power_arc
 
 	var baited: bool = (fishing_ctrl != null and fishing_ctrl.hook_baited)
+	if _quick_recraft_btn != null:
+		_quick_recraft_btn.visible = is_idle and not baited and not _tactics_open and not tutorial_active and InventoryController != null and InventoryController.has_last_crafted_recipe()
+	if _fight_feedback != null and not is_fight:
+		_fight_feedback.update_fight_cues(false, 0.0, false, false, "catfish", "none")
 	if _coach_pill != null:
 		var cli_auto := "--autostart-online" in OS.get_cmdline_user_args()
 		var show_coach := is_idle and not tutorial_active and not _event_alert_card.visible and visible and not _onboarding_dismissed and not auto_fish_demo and not force_show_power_arc and not cli_auto
@@ -1810,21 +1938,12 @@ func _on_hook_resolved(pid: String, hooked: bool, reason: String, h_loc: String,
 		_arc_gauge.title_text = LocalizationManager.t("hud_tension_title") if LocalizationManager != null else "Tegangan"
 		if is_foul:
 			_fight_telemetry_lbl.text = LocalizationManager.t("hud_foul_warn", [h_loc.to_upper()]) if LocalizationManager != null else ("PERINGATAN: Gerakan ikan miring (%s)!" % h_loc.to_upper())
-		var stier: String = String(fishing_ctrl.active_size_tier) if fishing_ctrl != null else "medium"
-		if stier == "babon" or stier == "rare_trophy":
-			_show_event_alert(
-				LocalizationManager.t("alert_babon_title") if LocalizationManager != null else "🚨 WAH! TANGKAPANMU SEPERTINYA SANGAT BESAR!",
-				LocalizationManager.t("alert_babon_body") if LocalizationManager != null else "Tarikan super berat terdeteksi! Jangan paksa gulung saat ikan lari — mainkan Drag & Tarik-Ulur agar joran tidak patah!",
-				Color(1.0, 0.82, 0.22, 0.98),
-				6.0
-			)
-		elif stier == "large":
-			_show_event_alert(
-				LocalizationManager.t("alert_large_title") if LocalizationManager != null else "⚡ Tarikan Ikan Besar!",
-				LocalizationManager.t("alert_large_body") if LocalizationManager != null else "Ikan perlawanan kuat tersangkut — jaga irama pompa & ulur senar!",
-				Color(0.38, 0.94, 0.72, 0.94),
-				4.5
-			)
+		if not is_foul and _fight_feedback != null:
+			var quality := String(fishing_ctrl.last_strike_quality) if (fishing_ctrl != null and not String(fishing_ctrl.last_strike_quality).is_empty()) else "good"
+			_fight_feedback.show_strike_quality(quality)
+			if quality == "perfect":
+				AudioManager.play_glosor_bell()
+
 	else:
 		_phase_mode = "idle"
 		_lock_bait_after_failure()
@@ -1918,10 +2037,20 @@ func _on_fight_state_updated(st: Dictionary) -> void:
 	var spool_str: String = (" · FOUL" if is_foul else "") + (ready_tag if net_ok else "")
 	_fight_telemetry_lbl.text = LocalizationManager.t("hud_rod_angle_fmt", [dist, int(round(rod_ang)), spool_str]) if LocalizationManager != null else ("%.1f m · Joran %d°%s" % [dist, int(round(rod_ang)), spool_str])
 	if _spool_dir_widget != null:
+		var screen_pull: float = float(fight_ctrl.current_fish_pull_dir) * float(RoomManager._local_player.steer_sign()) if RoomManager._local_player != null else 0.0
 		_spool_dir_widget.line_out_speed = out_spd
-		_spool_dir_widget.fish_pull_dir = fight_ctrl.current_fish_pull_dir * RoomManager._local_player.steer_sign() if RoomManager._local_player != null else 0.0
+		_spool_dir_widget.fish_pull_dir = screen_pull
 		_spool_dir_widget.fight_phase = f_phase
 		_spool_dir_widget.queue_redraw()
+		if _fight_feedback != null:
+			_fight_feedback.update_fight_cues(
+				true,
+				screen_pull,
+				fight_ctrl.current_counter_steer_good if fight_ctrl != null else false,
+				fight_ctrl.current_tangle_risk if fight_ctrl != null else false,
+				String(fishing_ctrl.active_fish_family) if fishing_ctrl != null else "catfish",
+				f_phase
+			)
 	if _duel_tug_panel != null and _duel_track != null:
 		var target_bal: float = 0.50
 		if net_ok:

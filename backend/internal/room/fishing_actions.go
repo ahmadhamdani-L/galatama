@@ -659,6 +659,30 @@ func (r *Room) HandleCastRequestFull(playerID, reqID string, power, dirX, dirZ, 
 	})
 }
 
+func (r *Room) HandleTwitchRequest(playerID, reqID string) {
+	r.enqueueAsync(func(acc *roomStateAccess) {
+		slot, ok := acc.members[playerID]
+		if !ok {
+			return
+		}
+		enc, has := acc.encounters[playerID]
+		if !has {
+			return
+		}
+		applied, saved := enc.ApplyTwitch(time.Now())
+		if !applied {
+			return
+		}
+		acc.sendDirect(slot.sub, reqID, "TWITCH_ACCEPTED", map[string]any{
+			"player_id":      playerID,
+			"encounter_id":   enc.EncounterID,
+			"twitch_count":   enc.TwitchCount,
+			"saved_ms":       int(saved.Milliseconds()),
+			"bait_condition": math.Round(enc.BaitCondition*100) / 100,
+		})
+	})
+}
+
 func (r *Room) HandleCancelCast(playerID, reqID string) {
 	r.enqueueAsync(func(acc *roomStateAccess) {
 		slot, ok := acc.members[playerID]

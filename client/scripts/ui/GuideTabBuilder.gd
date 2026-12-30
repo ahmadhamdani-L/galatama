@@ -5,7 +5,7 @@ class_name GuideTabBuilder
 const Widgets := preload("res://scripts/ui/PremiumWidgets.gd")
 
 
-static func populate(guide_box: VBoxContainer) -> void:
+static func populate(guide_box: VBoxContainer, open_quiz_cb: Callable = Callable()) -> void:
 	if guide_box == null:
 		return
 	for ch in guide_box.get_children():
@@ -16,6 +16,36 @@ static func populate(guide_box: VBoxContainer) -> void:
 	hdr.modulate = Color(1.0, 0.88, 0.42)
 	hdr.text = LocalizationManager.t("guide_title") if LocalizationManager != null else "Buku Panduan Umpan, Spesies & Tackle"
 	guide_box.add_child(hdr)
+
+	if open_quiz_cb.is_valid():
+		var q_card := PanelContainer.new()
+		q_card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.08, 0.22, 0.22, 0.96), 14, Color(0.45, 0.96, 0.74, 0.82), 2))
+		guide_box.add_child(q_card)
+		var q_row := HBoxContainer.new()
+		q_row.add_theme_constant_override("separation", 12)
+		q_card.add_child(q_row)
+		var qv := VBoxContainer.new()
+		qv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		qv.add_theme_constant_override("separation", 3)
+		q_row.add_child(qv)
+		var qt := Label.new()
+		qt.add_theme_font_size_override("font_size", 14)
+		qt.modulate = Color(1.0, 0.88, 0.36)
+		qt.text = "★ Latihan 12 Situasi Lapangan Galatama"
+		qv.add_child(qt)
+		var qb := Label.new()
+		qb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		qb.add_theme_font_size_override("font_size", 12)
+		qb.modulate = Color(0.86, 0.96, 0.96)
+		qb.text = "Uji keputusanmu menghadapi gesrek senar, lele ngebor, gigi bawal, joran patah, hingga verifikasi kail (tanpa risiko kehilangan alat)."
+		qv.add_child(qb)
+		var qbtn := Button.new()
+		qbtn.text = "Buka 12 Kuis"
+		qbtn.custom_minimum_size = Vector2(130, 42)
+		qbtn.add_theme_font_size_override("font_size", 13)
+		qbtn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.14, 0.46, 0.34, 0.96), 10, Color(0.48, 0.98, 0.76, 0.90), 1))
+		qbtn.pressed.connect(open_quiz_cb)
+		q_row.add_child(qbtn)
 
 	var entries: Array = []
 	if LocalizationManager != null:
