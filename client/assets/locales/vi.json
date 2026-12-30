@@ -933,5 +933,20 @@
   "barter_decline_ok": "↺ Đã hủy trao đổi và hoàn lại mồi.",
   "barter_need_friend": "Hãy chọn một người bạn trước khi tặng hoặc trao đổi mồi.",
   "sched_future_safe_fmt": "⏰ %s bắt đầu lúc %02d:%02d WIB — chuyển sang chế độ Công khai miễn phí để giữ an toàn vé của bạn.",
-  "android_back_exit_hint": "Nhấn Quay lại lần nữa để thoát trò chơi."
+  "android_back_exit_hint": "Nhấn Quay lại lần nữa để thoát trò chơi.",
+  "ad_daily_cap_reached": "Đã đạt giới hạn quảng cáo hôm nay cho phần thưởng này. Hãy quay lại vào ngày mai!",
+  "ad_reward_playing": "🎬 Đang phát quảng cáo AdMob Rewarded... Xem hết để nhận thưởng!",
+  "ad_reward_android_only": "Quảng cáo AdMob hoạt động trên bản Android có tích hợp plugin Google Mobile Ads.",
+  "ad_double_catch_btn_fmt": "🎬 2× Vàng (+%dG)",
+  "ad_double_catch_watching": "🎬 Đang phát...",
+  "ad_free_repair_btn": "🎬 Sửa Miễn Phí",
+  "ad_shop_free_repair_btn": "🎬 Miễn Phí",
+  "ad_double_daily_title": "🎬 Thưởng Điểm Danh 2× (+150 Vàng)",
+  "ad_double_daily_sub_fmt": "Xem 1 quảng cáo ngắn để nhận thêm +150 Vàng hôm nay · Còn lại: %d/%d",
+  "ad_double_daily_btn": "🎬 Nhận 2× (+150G)",
+  "ad_emerg_bait_btn_fmt": "🎬 +4 Nguyên Liệu Mồi Khẩn Cấp (%d/%d)",
+  "ad_emerg_bait_cap": "Đã hết lượt nhận mồi miễn phí hôm nay",
+  "ad_zero_tix_title": "🎫 Hết Vé Giải Đấu!",
+  "ad_zero_tix_body_fmt": "Bạn cần 1 Vé để vào Giải Đấu Chính Thức. Xem 2 quảng cáo ngắn để nhận 1 Vé MIỄN PHÍ (Tiến độ: %d/%d · Còn lại hôm nay: %d/%d), hoặc mua lẻ trong Cửa Hàng!",
+  "ad_zero_tix_shop_btn": "🛒 Mua Vé Tại Cửa Hàng (Vàng / Kim Cương)"
 }

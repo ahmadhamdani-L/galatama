@@ -144,6 +144,7 @@ var _proven_lbl: Label
 var _proven_apply_btn: Button
 var _help_toast: PanelContainer
 var _help_lbl: Label
+var _emerg_bait_btn: Button
 
 
 func _ready() -> void:
@@ -155,6 +156,7 @@ func _ready() -> void:
 	InventoryController.bait_recipe_tested.connect(_on_recipe_tested)
 	InventoryController.bait_crafted_success.connect(_on_bait_crafted)
 	InventoryController.inventory_loaded.connect(func(_i, _p): _refresh_ingredient_cards())
+	InventoryController.retention_updated.connect(func(_r, _a): _refresh_emergency_bait_btn())
 	InventoryController.action_feedback.connect(_on_inventory_feedback)
 	if LocalizationManager != null:
 		LocalizationManager.language_changed.connect(func(_l): _apply_racik_localization())
@@ -178,6 +180,7 @@ func open_racik_mode(p_fishing: Node) -> void:
 		stage.open_stage_at_lapak(st_pos, st_yaw)
 
 	_refresh_ingredient_cards()
+	_refresh_emergency_bait_btn()
 	_refresh_proven_recipe_banner()
 	_evaluate_live_preview()
 
@@ -385,6 +388,17 @@ func _build_ui() -> void:
 	_counter.add_theme_font_size_override("font_size", 15)
 	left_v.add_child(_counter)
 
+	_emerg_bait_btn = Button.new()
+	_emerg_bait_btn.custom_minimum_size = Vector2(0, 32)
+	_emerg_bait_btn.add_theme_font_size_override("font_size", 12)
+	_emerg_bait_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.11, 0.28, 0.20, 0.96), 12, Color(0.42, 0.96, 0.64, 0.85), 1))
+	_emerg_bait_btn.pressed.connect(func():
+		AudioManager.play_ui_tap()
+		InventoryController.watch_rewarded_ad("emergency_bait_pack")
+	)
+	left_v.add_child(_emerg_bait_btn)
+	_refresh_emergency_bait_btn()
+
 	# Water/Liquid & Kneading Sliders + Hook Bait Size selector
 	var liq_row := HBoxContainer.new()
 	left_v.add_child(liq_row)
@@ -532,6 +546,7 @@ func _adjust_ing(ing_id: String, delta_q: int) -> void:
 		if stage != null and stage.has_method("trigger_ingredient_drop_vfx"):
 			stage.trigger_ingredient_drop_vfx(ing_id)
 	_refresh_ingredient_cards()
+	_refresh_emergency_bait_btn()
 	_refresh_proven_recipe_banner()
 	_evaluate_live_preview()
 
@@ -561,6 +576,7 @@ func apply_recipe_preset(preset: Dictionary) -> void:
 	_has_mixed_current = false
 	mix_changed.emit()
 	_refresh_ingredient_cards()
+	_refresh_emergency_bait_btn()
 	_refresh_proven_recipe_banner()
 	_evaluate_live_preview()
 
@@ -914,7 +930,24 @@ func _apply_proven_pond_recipe() -> void:
 	mix_changed.emit()
 
 
+func _refresh_emergency_bait_btn() -> void:
+	if _emerg_bait_btn == null:
+		return
+	var is_online := RoomManager.current_mode != RoomManager.GameMode.SINGLEPLAYER_PRACTICE
+	_emerg_bait_btn.visible = is_online
+	if not is_online:
+		return
+	var rem := InventoryController.get_ad_remaining("emergency_bait_pack")
+	var cap := int(InventoryController.ad_ticket_status.get("emergency_bait_cap", 3))
+	_emerg_bait_btn.disabled = (rem <= 0)
+	if LocalizationManager != null:
+		_emerg_bait_btn.text = LocalizationManager.t("ad_emerg_bait_cap") if rem <= 0 else LocalizationManager.t("ad_emerg_bait_btn_fmt", [rem, cap])
+	else:
+		_emerg_bait_btn.text = "Jatah Bahan Gratis Habis" if rem <= 0 else ("🎬 +4 Bahan Umpan Darurat Gratis (%d/%d)" % [rem, cap])
+
+
 func _apply_racik_localization() -> void:
+	_refresh_emergency_bait_btn()
 	if LocalizationManager == null:
 		return
 	if _help_lbl != null:

@@ -1799,6 +1799,17 @@ func _add_equipment_visual_card(parent: GridContainer, eq: Dictionary, owned_set
 			InventoryController.repair_equipment(eq_id)
 		)
 		cta_row.add_child(rep_btn)
+		if InventoryController.get_ad_remaining("free_rod_repair") > 0:
+			var ad_rep_btn := Button.new()
+			ad_rep_btn.text = LocalizationManager.t("ad_shop_free_repair_btn") if LocalizationManager != null else "🎬 Gratis"
+			ad_rep_btn.custom_minimum_size = Vector2(88, 32)
+			ad_rep_btn.add_theme_font_size_override("font_size", 11)
+			ad_rep_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.10, 0.34, 0.22, 0.96), 10, Color(0.42, 0.96, 0.64, 0.86), 1))
+			ad_rep_btn.pressed.connect(func():
+				AudioManager.play_ui_tap()
+				InventoryController.watch_rewarded_ad("free_rod_repair", eq_id)
+			)
+			cta_row.add_child(ad_rep_btn)
 
 
 func _add_stat_bar(parent: VBoxContainer, stat_name: String, val_text: String, ratio: float, fill_col: Color) -> void:
@@ -2440,6 +2451,40 @@ func _rebuild_quests_tab() -> void:
 		var raw_rl := String(d.get("label", ""))
 		rl.text = LocalizationManager.translate_checkin_label(raw_rl) if (LocalizationManager != null and LocalizationManager.has_method("translate_checkin_label")) else raw_rl
 		dv.add_child(rl)
+
+	# 1B. Rewarded 2x Daily Bonus Gold Banner (+150 Gold, up to 4x/day)
+	var rem_daily_ad: int = InventoryController.get_ad_remaining("double_daily_reward")
+	var cap_daily_ad: int = int(InventoryController.ad_ticket_status.get("double_daily_cap", 4))
+	var daily_ad_card := PanelContainer.new()
+	daily_ad_card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.24, 0.17, 0.04, 0.95), 14, Color(1.0, 0.84, 0.28, 0.78), 1))
+	_quests_box.add_child(daily_ad_card)
+	var da_row := HBoxContainer.new()
+	da_row.add_theme_constant_override("separation", 10)
+	daily_ad_card.add_child(da_row)
+	var da_v := VBoxContainer.new()
+	da_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	da_v.add_theme_constant_override("separation", 2)
+	da_row.add_child(da_v)
+	var da_t := Label.new()
+	da_t.add_theme_font_size_override("font_size", 13)
+	da_t.modulate = Color(1.0, 0.92, 0.45)
+	da_t.text = LocalizationManager.t("ad_double_daily_title") if LocalizationManager != null else "🎬 Bonus 2× Hadiah Harian (+150 Gold)"
+	da_v.add_child(da_t)
+	var da_s := Label.new()
+	da_s.add_theme_font_size_override("font_size", 11)
+	da_s.modulate = Color(0.92, 0.95, 0.88)
+	da_s.text = LocalizationManager.t("ad_double_daily_sub_fmt", [rem_daily_ad, cap_daily_ad]) if LocalizationManager != null else ("Tonton 1 iklan singkat untuk klaim tambahan +150 Gold hari ini · Sisa: %d/%d" % [rem_daily_ad, cap_daily_ad])
+	da_v.add_child(da_s)
+	var da_btn := Button.new()
+	da_btn.custom_minimum_size = Vector2(170, 34)
+	da_btn.disabled = (rem_daily_ad <= 0)
+	da_btn.text = (LocalizationManager.t("ad_ticket_cap") if rem_daily_ad <= 0 else LocalizationManager.t("ad_double_daily_btn")) if LocalizationManager != null else ("Batas Harian" if rem_daily_ad <= 0 else "🎬 Klaim 2× (+150G)")
+	Style.primary(da_btn)
+	da_btn.pressed.connect(func():
+		AudioManager.play_ui_tap()
+		InventoryController.watch_rewarded_ad("double_daily_reward")
+	)
+	da_row.add_child(da_btn)
 
 	# 2. Daily Fishing Quests
 	var qh := Label.new()

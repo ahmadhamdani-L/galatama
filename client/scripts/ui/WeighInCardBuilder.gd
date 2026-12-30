@@ -6,7 +6,7 @@ const Widgets := preload("res://scripts/ui/PremiumWidgets.gd")
 const Style := preload("res://scripts/ui/GalatamaStyle.gd")
 
 
-static func build(host: Control, on_photo: Callable, on_release: Callable) -> Dictionary:
+static func build(host: Control, on_photo: Callable, on_release: Callable, on_double_gold: Callable = Callable()) -> Dictionary:
 	var weigh_card := PanelContainer.new()
 	var card_sb := Widgets.make_glass_pill(Color(0.05, 0.09, 0.13, 0.96), 20, Color(0.96, 0.78, 0.22, 0.88), 2)
 	card_sb.content_margin_left = 18
@@ -78,13 +78,29 @@ static func build(host: Control, on_photo: Callable, on_release: Callable) -> Di
 	spin_hint_lbl.text = LocalizationManager.t("weigh_spin_hint") if LocalizationManager != null else "Geser area kiri 360° untuk putar ikan 3D"
 	wv.add_child(spin_hint_lbl)
 
+	var action_row := HBoxContainer.new()
+	action_row.add_theme_constant_override("separation", 8)
+	wv.add_child(action_row)
+
 	var photo_btn := Button.new()
-	photo_btn.custom_minimum_size = Vector2(0, 34)
+	photo_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	photo_btn.custom_minimum_size = Vector2(0, 36)
 	photo_btn.add_theme_font_size_override("font_size", 12)
 	photo_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.10, 0.24, 0.34, 0.94), 14, Color(0.42, 0.90, 1.0, 0.78), 1))
 	photo_btn.text = LocalizationManager.t("weigh_photo_btn") if LocalizationManager != null else "Simpan Foto Babon"
 	photo_btn.pressed.connect(on_photo)
-	wv.add_child(photo_btn)
+	action_row.add_child(photo_btn)
+
+	var double_gold_btn := Button.new()
+	double_gold_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	double_gold_btn.custom_minimum_size = Vector2(0, 36)
+	double_gold_btn.add_theme_font_size_override("font_size", 12)
+	double_gold_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.42, 0.28, 0.04, 0.96), 14, Color(1.0, 0.84, 0.26, 0.92), 2))
+	double_gold_btn.text = LocalizationManager.t("ad_double_catch_btn_fmt", [100]) if LocalizationManager != null else "🎬 2× Gold (+100G)"
+	double_gold_btn.visible = false
+	if on_double_gold.is_valid():
+		double_gold_btn.pressed.connect(on_double_gold)
+	action_row.add_child(double_gold_btn)
 
 	var rel_btn := Button.new()
 	rel_btn.custom_minimum_size = Vector2(0, 38)
@@ -112,6 +128,7 @@ static func build(host: Control, on_photo: Callable, on_release: Callable) -> Di
 		"notes_lbl": notes_lbl,
 		"spin_hint_lbl": spin_hint_lbl,
 		"photo_btn": photo_btn,
+		"double_gold_btn": double_gold_btn,
 		"release_btn": rel_btn,
 		"shutter_flash": shutter_flash,
 	}

@@ -172,6 +172,11 @@ var _last_back_press_ms: int = 0
 var _selected_mode_id: String = "public"
 var _prefer_night_session: bool = false
 var _auto_draw_on_join: bool = false
+var _zero_ticket_modal: Control = null
+var _zero_ticket_title_lbl: Label = null
+var _zero_ticket_body_lbl: Label = null
+var _zero_ticket_ad_btn: Button = null
+var _zero_ticket_shop_btn: Button = null
 var _mode_pill_buttons: Dictionary = {}
 var _lobby_gold_lbl: Label
 var _lobby_tix_lbl: Label
@@ -2218,6 +2223,8 @@ func _build_venue_browser() -> void:
 			var msg_wait := LocalizationManager.t("event_not_started_fmt", [_event_title_str, wait_hms]) if LocalizationManager != null else ("⏰ %s belum dimulai — tunggu %s lagi (tiket aman)." % [_event_title_str, wait_hms])
 			_show_trophy_toast(msg_wait)
 			return
+		if not _ensure_ticket_or_show_popup("tournament"):
+			return
 		_auto_draw_on_join = true
 		RoomManager.join_quickplay(_event_pond_id, "tournament", _event_id)
 	)
@@ -2575,6 +2582,7 @@ func _apply_localized_ui_texts() -> void:
 	else:
 		_populate_live_lb_rows([])
 	_refresh_busiest_cta({})
+	_refresh_zero_ticket_modal()
 
 
 func _on_auth_succeeded(profile: Dictionary) -> void:
@@ -2629,8 +2637,104 @@ func _on_ws_authenticated(payload: Dictionary) -> void:
 
 
 func _on_quickplay_pressed() -> void:
+	var rtype := _selected_room_type()
+	if not _ensure_ticket_or_show_popup(rtype):
+		return
 	_lobby_info_lbl.text = LocalizationManager.t("ui_searching_room") if LocalizationManager != null else "Mencari kolam aktif dengan slot tersedia..."
-	RoomManager.join_quickplay(_selected_pond_id(), _selected_room_type())
+	RoomManager.join_quickplay(_selected_pond_id(), rtype)
+
+
+func _ensure_ticket_or_show_popup(room_type: String) -> bool:
+	if room_type != "tournament":
+		return true
+	if EconomyController != null and EconomyController.ticket_balance > 0:
+		return true
+	_open_zero_ticket_modal()
+	return false
+
+
+func _open_zero_ticket_modal() -> void:
+	if _zero_ticket_modal == null:
+		_zero_ticket_modal = ColorRect.new()
+		_zero_ticket_modal.color = Color(0.01, 0.06, 0.09, 0.80)
+		_zero_ticket_modal.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_zero_ticket_modal.theme = _auth_panel.theme
+		add_child(_zero_ticket_modal)
+
+		var card := PanelContainer.new()
+		card.set_anchors_preset(Control.PRESET_CENTER)
+		card.offset_left = -255
+		card.offset_right = 255
+		card.offset_top = -150
+		card.offset_bottom = 150
+		card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.05, 0.13, 0.17, 0.98), 20, Art.GOLD, 2))
+		_zero_ticket_modal.add_child(card)
+
+		var vb := VBoxContainer.new()
+		vb.add_theme_constant_override("separation", 12)
+		card.add_child(vb)
+
+		var top_r := HBoxContainer.new()
+		vb.add_child(top_r)
+		_zero_ticket_title_lbl = Art.heading(top_r, "🎫 Tiket Turnamen Habis!", 20, Art.GOLD)
+		_zero_ticket_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_zero_ticket_title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		var close_x := Button.new()
+		close_x.text = "✕"
+		close_x.custom_minimum_size = Vector2(36, 36)
+		close_x.pressed.connect(func(): _zero_ticket_modal.visible = false)
+		top_r.add_child(close_x)
+
+		_zero_ticket_body_lbl = Label.new()
+		_zero_ticket_body_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_zero_ticket_body_lbl.add_theme_font_size_override("font_size", 14)
+		_zero_ticket_body_lbl.modulate = Color(0.88, 0.96, 0.94)
+		vb.add_child(_zero_ticket_body_lbl)
+
+		_zero_ticket_ad_btn = Button.new()
+		_zero_ticket_ad_btn.custom_minimum_size = Vector2(0, 44)
+		Art.primary(_zero_ticket_ad_btn)
+		_zero_ticket_ad_btn.pressed.connect(func():
+			AudioManager.play_ui_tap()
+			InventoryController.watch_rewarded_ad_for_ticket()
+			_refresh_zero_ticket_modal()
+		)
+		vb.add_child(_zero_ticket_ad_btn)
+
+		_zero_ticket_shop_btn = Button.new()
+		_zero_ticket_shop_btn.custom_minimum_size = Vector2(0, 40)
+		_zero_ticket_shop_btn.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.11, 0.22, 0.30, 0.95), 14, Color(0.45, 0.85, 0.98, 0.72), 1))
+		_zero_ticket_shop_btn.pressed.connect(func():
+			AudioManager.play_ui_tap()
+			_zero_ticket_modal.visible = false
+			if _drawer_modal != null and _drawer_modal.has_method("open_tab"):
+				_drawer_modal.open_tab("shop")
+		)
+		vb.add_child(_zero_ticket_shop_btn)
+
+		InventoryController.retention_updated.connect(func(_r, _a): _refresh_zero_ticket_modal())
+
+	_refresh_zero_ticket_modal()
+	_zero_ticket_modal.visible = true
+
+
+func _refresh_zero_ticket_modal() -> void:
+	if _zero_ticket_modal == null:
+		return
+	var ad_st: Dictionary = InventoryController.ad_ticket_status
+	var watched: int = int(ad_st.get("ads_watched_toward_next", 0))
+	var req_ads: int = maxi(1, int(ad_st.get("ads_required_per_ticket", 2)))
+	var rem_tix: int = int(ad_st.get("remaining_tickets_today", 6))
+	var cap_tix: int = int(ad_st.get("daily_ticket_cap", 6))
+	if _zero_ticket_title_lbl != null:
+		_zero_ticket_title_lbl.text = LocalizationManager.t("ad_zero_tix_title") if LocalizationManager != null else "🎫 Tiket Turnamen Habis!"
+	if _zero_ticket_body_lbl != null:
+		_zero_ticket_body_lbl.text = LocalizationManager.t("ad_zero_tix_body_fmt", [watched, req_ads, rem_tix, cap_tix]) if LocalizationManager != null else ("Kamu butuh 1 Tiket untuk masuk Turnamen Resmi. Tonton 2 iklan singkat untuk dapat 1 Tiket GRATIS (Progres: %d/%d · Sisa jatah: %d/%d hari ini), atau beli satuan di Toko!" % [watched, req_ads, rem_tix, cap_tix])
+	if _zero_ticket_ad_btn != null:
+		_zero_ticket_ad_btn.disabled = (rem_tix <= 0)
+		_zero_ticket_ad_btn.text = (LocalizationManager.t("ad_ticket_cap") if rem_tix <= 0 else LocalizationManager.t("ad_ticket_btn_fmt", [watched, req_ads])) if LocalizationManager != null else ("Tonton Iklan (%d/%d → +1 Tiket)" % [watched, req_ads])
+	if _zero_ticket_shop_btn != null:
+		_zero_ticket_shop_btn.text = LocalizationManager.t("ad_zero_tix_shop_btn") if LocalizationManager != null else "🛒 Beli Tiket di Toko (Gold / Berlian)"
 
 
 func _on_join_busiest_pressed() -> void:
@@ -3461,6 +3565,7 @@ func _on_station_btn_pressed() -> void:
 
 
 func _on_leave_pressed() -> void:
+	var leaving_from_podium := is_instance_valid(_results) and _results.visible
 	_stop_spectating()
 	if _clan_war_hud_pill != null:
 		_clan_war_hud_pill.visible = false
@@ -3474,6 +3579,8 @@ func _on_leave_pressed() -> void:
 		_auth_panel.visible = true
 	else:
 		RoomManager.leave_online_room()
+	if leaving_from_podium and InventoryController != null:
+		InventoryController.maybe_show_polite_interstitial("post_podium_lobby")
 
 
 func _refresh_identity_labels() -> void:
@@ -3662,6 +3769,9 @@ func _apply_ui_text_scale(scale_val: float) -> void:
 
 
 func _handle_android_back_button() -> void:
+	if _zero_ticket_modal != null and _zero_ticket_modal.visible:
+		_zero_ticket_modal.visible = false
+		return
 	if _sched_modal != null and _sched_modal.visible:
 		_close_tournament_schedule_modal()
 		return

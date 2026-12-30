@@ -24,7 +24,7 @@ func TestDuel1v1SeasonResetAdminDashboardAndLiveOps(t *testing.T) {
 		JWTSecret:      "unit-test-super-secret-32-bytes-minimum!!",
 		AdminAPIKey:    adminKey,
 		AdMobSecret:    "admob-unit-test-secret",
-		AdMobAdUnitID:  "ca-app-pub-6953774620667597/8029475623",
+		AdMobAdUnitID:  "ca-app-pub-6953774620667597/8029475623,ca-app-pub-6953774620667597/1063083340",
 		TickRateHz:     15,
 		ReconnectGrace: 10 * time.Second,
 		BiteDelayScale: 0.05,
@@ -255,4 +255,10 @@ func TestDuel1v1SeasonResetAdminDashboardAndLiveOps(t *testing.T) {
 		t.Fatalf("expected 200 on matching AdMob unit suffix 8029475623, err=%v status=%v", err, respGoodUnit)
 	}
 	respGoodUnit.Body.Close()
+	validSig2 := signAdMobTest("admob-unit-test-secret", idA, "tx_unit_ok_2", "double_catch_gold")
+	respGoodUnit2, err := http.Get(ts.URL + "/api/v1/ads/admob/ssv?ad_unit=1063083340&transaction_id=tx_unit_ok_2&user_id=" + idA + "&custom_data=double_catch_gold&signature=" + validSig2)
+	if err != nil || respGoodUnit2.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on second comma-separated AdMob unit suffix 1063083340, err=%v status=%v", err, respGoodUnit2)
+	}
+	respGoodUnit2.Body.Close()
 }

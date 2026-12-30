@@ -622,16 +622,28 @@ func (inst *Instance) handleAdMobSSV(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	if q.Get("transaction_id") != "" && q.Get("signature") != "" {
-		if expectedUnit := strings.TrimSpace(inst.AdMobAdUnitID); expectedUnit != "" {
+		if expectedUnitsRaw := strings.TrimSpace(inst.AdMobAdUnitID); expectedUnitsRaw != "" {
 			gotUnit := strings.TrimSpace(q.Get("ad_unit"))
-			// Google AdMob SSV sends numeric unit suffix (e.g. "8029475623") or full unit ID
-			unitSuffix := expectedUnit
-			if slash := strings.LastIndex(expectedUnit, "/"); slash >= 0 && slash+1 < len(expectedUnit) {
-				unitSuffix = expectedUnit[slash+1:]
-			}
-			if gotUnit != "" && gotUnit != expectedUnit && gotUnit != unitSuffix {
-				writeError(w, http.StatusUnauthorized, "ERR_ADMOB_UNIT_MISMATCH", "unexpected AdMob ad_unit in SSV callback")
-				return
+			if gotUnit != "" {
+				matched := false
+				for _, part := range strings.Split(expectedUnitsRaw, ",") {
+					expectedUnit := strings.TrimSpace(part)
+					if expectedUnit == "" {
+						continue
+					}
+					unitSuffix := expectedUnit
+					if slash := strings.LastIndex(expectedUnit, "/"); slash >= 0 && slash+1 < len(expectedUnit) {
+						unitSuffix = expectedUnit[slash+1:]
+					}
+					if gotUnit == expectedUnit || gotUnit == unitSuffix {
+						matched = true
+						break
+					}
+				}
+				if !matched {
+					writeError(w, http.StatusUnauthorized, "ERR_ADMOB_UNIT_MISMATCH", "unexpected AdMob ad_unit in SSV callback")
+					return
+				}
 			}
 		}
 		req.UserID = q.Get("user_id")
@@ -655,18 +667,21 @@ func (inst *Instance) handleAdMobSSV(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, shop.ErrAdDailyCapReached) {
 			status = http.StatusTooManyRequests
 			code = "ERR_AD_DAILY_CAP"
+		} else if errors.Is(err, shop.ErrAdCatchAlreadyDoubled) {
+			status = http.StatusConflict
+			code = "ERR_AD_CATCH_ALREADY_DOUBLED"
 		}
 		writeError(w, status, code, err.Error())
 		return
 	}
-	resp := map[string]any{
-		"purchase":   pur,
-		"currencies": curr,
-	}
+	adSt := inst.Monetization.GetAdTicketStatus(req.UserID)
 	if req.RewardType == "ticket_progress" {
-		adSt := inst.Monetization.GetAdTicketStatus(req.UserID)
 		adSt.TicketGrantedNow = (adSt.AdsWatchedTowardNext == 0 && adSt.TicketsEarnedToday > 0)
-		resp["ad_ticket_status"] = adSt
+	}
+	resp := map[string]any{
+		"purchase":         pur,
+		"currencies":       curr,
+		"ad_ticket_status": adSt,
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

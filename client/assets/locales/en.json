@@ -933,5 +933,20 @@
   "barter_decline_ok": "↺ Barter cancelled & escrowed stock refunded.",
   "barter_need_friend": "Select a friend first to gift or barter bait.",
   "sched_future_safe_fmt": "⏰ %s starts at %02d:%02d WIB — switched to Free Public mode so your ticket stays safe.",
-  "android_back_exit_hint": "Press Back again to exit the game."
+  "android_back_exit_hint": "Press Back again to exit the game.",
+  "ad_daily_cap_reached": "Daily ad limit reached for this reward. Come back tomorrow!",
+  "ad_reward_playing": "🎬 Playing AdMob Rewarded ad... Watch until the end to claim your reward!",
+  "ad_reward_android_only": "AdMob ads run on Android builds with the Google Mobile Ads plugin enabled.",
+  "ad_double_catch_btn_fmt": "🎬 2× Gold (+%dG)",
+  "ad_double_catch_watching": "🎬 Playing Ad...",
+  "ad_free_repair_btn": "🎬 Free Repair",
+  "ad_shop_free_repair_btn": "🎬 Free",
+  "ad_double_daily_title": "🎬 2× Daily Reward Bonus (+150 Gold)",
+  "ad_double_daily_sub_fmt": "Watch 1 short ad to claim an extra +150 Gold today · Remaining: %d/%d",
+  "ad_double_daily_btn": "🎬 Claim 2× (+150G)",
+  "ad_emerg_bait_btn_fmt": "🎬 +4 Free Emergency Bait Pack (%d/%d)",
+  "ad_emerg_bait_cap": "Daily Free Bait Limit Reached",
+  "ad_zero_tix_title": "🎫 Out of Tournament Tickets!",
+  "ad_zero_tix_body_fmt": "You need 1 Ticket to enter Official Tournaments. Watch 2 short ads for 1 FREE Ticket (Progress: %d/%d · Daily remaining: %d/%d), or buy single tickets in the Shop!",
+  "ad_zero_tix_shop_btn": "🛒 Buy Tickets in Shop (Gold / Diamonds)"
 }

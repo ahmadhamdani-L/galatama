@@ -933,5 +933,20 @@
   "barter_decline_ok": "↺ Barter dibatalkan & stok dikembalikan.",
   "barter_need_friend": "Pilih teman terlebih dahulu untuk mengirim atau menukar umpan.",
   "sched_future_safe_fmt": "⏰ %s dimulai pukul %02d:%02d WIB — kolam dialihkan ke Umum (gratis) agar tiketmu aman.",
-  "android_back_exit_hint": "Tekan Kembali sekali lagi untuk keluar dari game."
+  "android_back_exit_hint": "Tekan Kembali sekali lagi untuk keluar dari game.",
+  "ad_daily_cap_reached": "Batas iklan harian untuk hadiah ini sudah tercapai. Kembali lagi besok!",
+  "ad_reward_playing": "🎬 Memutar iklan Rewarded AdMob... Tonton sampai selesai untuk klaim hadiah!",
+  "ad_reward_android_only": "Iklan AdMob aktif pada build Android dengan plugin Google Mobile Ads terpasang.",
+  "ad_double_catch_btn_fmt": "🎬 2× Gold (+%dG)",
+  "ad_double_catch_watching": "🎬 Memutar Iklan...",
+  "ad_free_repair_btn": "🎬 Servis Gratis",
+  "ad_shop_free_repair_btn": "🎬 Gratis",
+  "ad_double_daily_title": "🎬 Bonus 2× Hadiah Harian (+150 Gold)",
+  "ad_double_daily_sub_fmt": "Tonton 1 iklan singkat untuk klaim tambahan +150 Gold hari ini · Sisa: %d/%d",
+  "ad_double_daily_btn": "🎬 Klaim 2× (+150G)",
+  "ad_emerg_bait_btn_fmt": "🎬 +4 Bahan Umpan Darurat Gratis (%d/%d)",
+  "ad_emerg_bait_cap": "Jatah Bahan Gratis Habis",
+  "ad_zero_tix_title": "🎫 Tiket Turnamen Habis!",
+  "ad_zero_tix_body_fmt": "Kamu butuh 1 Tiket untuk masuk Turnamen Resmi. Tonton 2 iklan singkat untuk dapat 1 Tiket GRATIS (Progres: %d/%d · Sisa jatah: %d/%d hari ini), atau beli satuan di Toko!",
+  "ad_zero_tix_shop_btn": "🛒 Beli Tiket di Toko (Gold / Berlian)"
 }

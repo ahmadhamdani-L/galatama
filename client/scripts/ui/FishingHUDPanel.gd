@@ -83,8 +83,14 @@ var _rule_warning_msg: Label
 var _rule_warning_timer: float = 0.0
 var _event_alert_body: Label
 var _event_alert_btn: Button
+var _event_alert_btn2: Button
 var _event_alert_timer: float = 0.0
 var _event_alert_action: Callable = Callable()
+var _event_alert_action2: Callable = Callable()
+var _double_gold_btn: Button
+var _last_catch_id: String = ""
+var _last_catch_gold: int = 0
+var _double_gold_claimed_catch_id: String = ""
 const FAILURE_BAIT_LOCK_SEC: float = 3.0
 var _bait_lock_timer: float = 0.0
 var _bait_lock_last_sec: int = 0
@@ -951,8 +957,21 @@ func _build_strike_duel_and_alert_ui() -> void:
 	)
 	ea_right.add_child(_event_alert_btn)
 
+	_event_alert_btn2 = Button.new()
+	_event_alert_btn2.custom_minimum_size = Vector2(130, 32)
+	_event_alert_btn2.add_theme_font_size_override("font_size", 12)
+	_event_alert_btn2.add_theme_stylebox_override("normal", Widgets.make_glass_pill(Color(0.10, 0.36, 0.24, 0.96), 12, Color(0.42, 0.98, 0.66, 0.92), 1))
+	_event_alert_btn2.visible = false
+	_event_alert_btn2.pressed.connect(func():
+		_event_alert_card.visible = false
+		_event_alert_timer = 0.0
+		if _event_alert_action2.is_valid():
+			_event_alert_action2.call()
+	)
+	ea_right.add_child(_event_alert_btn2)
 
-func _show_event_alert(title: String, body: String, accent: Color, duration_sec: float = 6.2, action_text: String = "", action_cb: Callable = Callable()) -> void:
+
+func _show_event_alert(title: String, body: String, accent: Color, duration_sec: float = 6.2, action_text: String = "", action_cb: Callable = Callable(), action2_text: String = "", action2_cb: Callable = Callable()) -> void:
 	if _event_alert_card == null:
 		return
 	var sb := Widgets.make_glass_pill(Color(0.05, 0.09, 0.14, 0.96), 16, accent, 2)
@@ -965,11 +984,18 @@ func _show_event_alert(title: String, body: String, accent: Color, duration_sec:
 	_event_alert_title.modulate = accent.lightened(0.24)
 	_event_alert_body.text = body
 	_event_alert_action = action_cb
+	_event_alert_action2 = action2_cb
 	if not action_text.is_empty() and action_cb.is_valid():
 		_event_alert_btn.text = action_text
 		_event_alert_btn.visible = true
 	else:
 		_event_alert_btn.visible = false
+	if _event_alert_btn2 != null:
+		if not action2_text.is_empty() and action2_cb.is_valid():
+			_event_alert_btn2.text = action2_text
+			_event_alert_btn2.visible = true
+		else:
+			_event_alert_btn2.visible = false
 	_event_alert_card.visible = true
 	_coach_pill.hide()
 	_wait_top_pill.hide()
@@ -1016,7 +1042,7 @@ func show_demo_event_alert(kind: String) -> void:
 
 
 func _build_judge_weigh_card() -> void:
-	var built: Dictionary = preload("res://scripts/ui/WeighInCardBuilder.gd").build(self, _on_save_trophy_photo_pressed, _dismiss_weigh_card)
+	var built: Dictionary = preload("res://scripts/ui/WeighInCardBuilder.gd").build(self, _on_save_trophy_photo_pressed, _dismiss_weigh_card, _on_double_catch_gold_pressed)
 	_weigh_card = built["card"]
 	_weigh_verdict_pill = built["verdict_pill"]
 	_weigh_header_lbl = built["header_lbl"]
@@ -1028,8 +1054,21 @@ func _build_judge_weigh_card() -> void:
 	_weigh_notes_lbl = built["notes_lbl"]
 	_weigh_spin_hint_lbl = built["spin_hint_lbl"]
 	_photo_btn = built["photo_btn"]
+	_double_gold_btn = built["double_gold_btn"]
 	_release_btn = built["release_btn"]
 	_shutter_flash = built["shutter_flash"]
+
+
+func _on_double_catch_gold_pressed() -> void:
+	AudioManager.play_ui_tap()
+	if _last_catch_gold <= 0 or _double_gold_btn == null:
+		return
+	var cid := _last_catch_id if not _last_catch_id.is_empty() else ("catch_%d" % Time.get_ticks_msec())
+	_double_gold_claimed_catch_id = cid
+	_double_gold_btn.disabled = true
+	_double_gold_btn.text = LocalizationManager.t("ad_double_catch_watching") if LocalizationManager != null else "🎬 Memutar Iklan..."
+	_weigh_timer = maxf(_weigh_timer, 12.0)
+	InventoryController.watch_rewarded_ad("double_catch_gold", cid)
 
 
 func _apply_hud_localization() -> void:
@@ -2102,13 +2141,18 @@ func _on_fight_event(ev: String, payload: Dictionary) -> void:
 			_wait_bottom_lbl.text = LocalizationManager.t("hud_err_rod_snap", [dur_txt]) if LocalizationManager != null else ("KRAK! JORAN PATAH%s — Perbaiki atau upgrade joran!" % dur_txt)
 			if rem_dur >= 0:
 				_update_rod_durability_visual(rem_dur)
+			var can_ad_repair := (RoomManager.current_mode != RoomManager.GameMode.SINGLEPLAYER_PRACTICE) and InventoryController.get_ad_remaining("free_rod_repair") > 0
+			var ad_rep_txt := (LocalizationManager.t("ad_free_repair_btn") if LocalizationManager != null else "🎬 Servis Gratis") if can_ad_repair else ""
+			var ad_rep_cb := Callable(self, "_on_hud_free_rod_repair_ad_pressed") if can_ad_repair else Callable()
 			_show_event_alert(
 				LocalizationManager.t("alert_rod_snap_title") if LocalizationManager != null else "💥 JORAN PATAH!",
 				LocalizationManager.t("alert_rod_snap_body_fmt", [drag_pct, rod_kg]) if LocalizationManager != null else ("Beban tarikan melebihi kapasitas joran (Drag %d%%, Joran %.1f kg). Turunkan drag atau perbaiki joran!" % [drag_pct, rod_kg]),
 				Color(1.0, 0.26, 0.24, 0.98),
-				7.5,
+				8.0,
 				LocalizationManager.t("hud_rod_broken") if LocalizationManager != null else "🔧 Perbaiki",
-				_on_hud_rod_repair_pressed
+				_on_hud_rod_repair_pressed,
+				ad_rep_txt,
+				ad_rep_cb
 			)
 		elif ev == "line_snapped" and reason == "bawal_teeth_cut":
 			_wait_bottom_lbl.text = LocalizationManager.t("hud_err_bawal_cut") if LocalizationManager != null else "PUTUS DIGIGIT BAWAL! Gunakan senar PE / Fluorocarbon / Neklin!"
@@ -2168,6 +2212,12 @@ func _refresh_rod_durability_badge() -> void:
 	if _rod_dur_lbl == null or _rod_dur_pill == null:
 		return
 	_update_rod_durability_visual(InventoryController.get_equipped_rod_durability_pct())
+
+
+func _on_hud_free_rod_repair_ad_pressed() -> void:
+	AudioManager.play_ui_tap()
+	var rod_id := String(InventoryController.equipped_loadout.get("rod_id", "rod_bamboo_starter"))
+	InventoryController.watch_rewarded_ad("free_rod_repair", rod_id)
 
 
 func _on_hud_rod_repair_pressed() -> void:
@@ -2330,6 +2380,15 @@ func _on_landing_completed(payload: Dictionary) -> void:
 		_weigh_notes_lbl.text = notes
 	if _photo_btn != null and LocalizationManager != null:
 		_photo_btn.text = LocalizationManager.t("weigh_photo_btn")
+	_last_catch_id = String(payload.get("catch_id", payload.get("encounter_id", "")))
+	_last_catch_gold = gold_a
+	if _double_gold_btn != null:
+		var can_double := is_valid and gold_a > 0 and pid != "offline_local" and InventoryController.get_ad_remaining("double_catch_gold") > 0 and (_last_catch_id.is_empty() or _last_catch_id != _double_gold_claimed_catch_id)
+		_double_gold_btn.visible = can_double
+		_double_gold_btn.disabled = false
+		if can_double:
+			var bonus_preview := clampi(gold_a, 40, 600)
+			_double_gold_btn.text = LocalizationManager.t("ad_double_catch_btn_fmt", [bonus_preview]) if LocalizationManager != null else ("🎬 2× Gold (+%dG)" % bonus_preview)
 	_weigh_card.visible = true
 	_event_alert_card.hide()
 	_event_alert_timer = 0.0

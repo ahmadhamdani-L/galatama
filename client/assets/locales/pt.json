@@ -933,5 +933,20 @@
   "barter_decline_ok": "↺ Troca cancelada e estoque devolvido.",
   "barter_need_friend": "Selecione um amigo primeiro para enviar ou trocar iscas.",
   "sched_future_safe_fmt": "⏰ %s começa às %02d:%02d WIB — alterado para modo Público gratuito para proteger seu ingresso.",
-  "android_back_exit_hint": "Pressione Voltar novamente para sair do jogo."
+  "android_back_exit_hint": "Pressione Voltar novamente para sair do jogo.",
+  "ad_daily_cap_reached": "Limite diário de anúncios atingido para esta recompensa. Volte amanhã!",
+  "ad_reward_playing": "🎬 Reproduzindo anúncio premiado AdMob... Assista até o fim para receber!",
+  "ad_reward_android_only": "Os anúncios AdMob funcionam na versão Android com o plugin Google Mobile Ads ativo.",
+  "ad_double_catch_btn_fmt": "🎬 2× Ouro (+%dG)",
+  "ad_double_catch_watching": "🎬 Assistindo...",
+  "ad_free_repair_btn": "🎬 Reparo Grátis",
+  "ad_shop_free_repair_btn": "🎬 Grátis",
+  "ad_double_daily_title": "🎬 Bônus Diário 2× (+150 Ouro)",
+  "ad_double_daily_sub_fmt": "Assista 1 anúncio curto para ganhar +150 Ouro hoje · Restantes: %d/%d",
+  "ad_double_daily_btn": "🎬 Resgatar 2× (+150G)",
+  "ad_emerg_bait_btn_fmt": "🎬 +4 Ingredientes de Isca Grátis (%d/%d)",
+  "ad_emerg_bait_cap": "Limite Diário de Isca Grátis Atingido",
+  "ad_zero_tix_title": "🎫 Sem Ingressos de Torneio!",
+  "ad_zero_tix_body_fmt": "Você precisa de 1 Ingresso para entrar no Torneio Oficial. Assista 2 anúncios curtos para ganhar 1 Ingresso GRÁTIS (Progresso: %d/%d · Restantes hoje: %d/%d) ou compre na Loja!",
+  "ad_zero_tix_shop_btn": "🛒 Comprar Ingressos na Loja (Ouro / Diamantes)"
 }

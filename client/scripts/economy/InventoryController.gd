@@ -13,9 +13,12 @@ signal season_pass_updated(season_pass: Dictionary)
 signal season_info_updated(season_info: Dictionary, pending_rewards: Array)
 signal pond_presets_updated()
 signal clan_war_updated(entries: Array)
+signal ad_reward_requested(placement: String, custom_data: String)
+signal interstitial_shown(reason: String)
 
 const PRESET_SAVE_PATH := "user://pond_loadout_presets.cfg"
 const LAST_RECIPE_SAVE_PATH := "user://last_bait_recipe.cfg"
+const AD_PACING_SAVE_PATH := "user://galatama_ads.cfg"
 const AdMobCfg := preload("res://scripts/monetization/AdMobConfig.gd")
 
 var shop_catalog: Dictionary = {}
@@ -36,7 +39,18 @@ var ad_ticket_status: Dictionary = {
 	"tickets_earned_today": 0,
 	"daily_ticket_cap": 6,
 	"remaining_tickets_today": 6,
+	"double_catch_used_today": 0,
+	"double_catch_cap": 6,
+	"free_repair_used_today": 0,
+	"free_repair_cap": 5,
+	"double_daily_used_today": 0,
+	"double_daily_cap": 4,
+	"emergency_bait_used_today": 0,
+	"emergency_bait_cap": 3,
+	"vip_ad_free": false,
 }
+var ad_session_count: int = 1
+var _last_interstitial_unix: float = 0.0
 var equipped_loadout: Dictionary = {
 	"rod_id": "rod_bamboo_starter",
 	"reel_id": "reel_spin_1000",
@@ -86,6 +100,7 @@ func _ready() -> void:
 	_http_ret.request_completed.connect(_on_ret_completed)
 	_load_pond_loadout_presets()
 	_load_last_crafted_recipe()
+	_load_ad_pacing_state()
 	_init_native_mobile_plugins()
 
 
@@ -107,7 +122,28 @@ func _init_native_mobile_plugins() -> void:
 			_admob_plugin.connect("on_user_earned_reward", _on_admob_reward_earned)
 		if _admob_plugin.has_signal("on_rewarded_ad_closed"):
 			_admob_plugin.connect("on_rewarded_ad_closed", _on_admob_ad_closed)
+		if _admob_plugin.has_signal("on_interstitial_ad_closed"):
+			_admob_plugin.connect("on_interstitial_ad_closed", _on_admob_interstitial_closed)
 		call_deferred("_preload_rewarded_ad")
+		call_deferred("_preload_interstitial_ad")
+
+
+func _load_ad_pacing_state() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(AD_PACING_SAVE_PATH) == OK:
+		ad_session_count = maxi(0, int(cfg.get_value("ads", "session_count", 0))) + 1
+		_last_interstitial_unix = float(cfg.get_value("ads", "last_interstitial_unix", 0.0))
+	else:
+		ad_session_count = 1
+		_last_interstitial_unix = 0.0
+	_save_ad_pacing_state()
+
+
+func _save_ad_pacing_state() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("ads", "session_count", ad_session_count)
+	cfg.set_value("ads", "last_interstitial_unix", _last_interstitial_unix)
+	cfg.save(AD_PACING_SAVE_PATH)
 
 
 func has_native_google_play_billing() -> bool:
@@ -122,18 +158,55 @@ func get_admob_app_id() -> String:
 	return AdMobCfg.get_app_id()
 
 
-func get_active_rewarded_unit_id(force_production: bool = false) -> String:
-	return AdMobCfg.get_active_rewarded_unit_id(force_production)
+func get_active_rewarded_unit_id(force_production: bool = false, placement: String = "ticket_progress") -> String:
+	return AdMobCfg.get_active_rewarded_unit_id(force_production, placement)
 
 
-func _preload_rewarded_ad() -> void:
+func get_active_interstitial_unit_id(force_production: bool = false) -> String:
+	return AdMobCfg.get_active_interstitial_unit_id(force_production)
+
+
+func is_vip_ad_free() -> bool:
+	if bool(ad_ticket_status.get("vip_ad_free", false)):
+		return true
+	if AuthenticationManager != null and typeof(AuthenticationManager.profile_data) == TYPE_DICTIONARY:
+		return int(AuthenticationManager.profile_data.get("vip_tier", 0)) > 0
+	return false
+
+
+func get_ad_remaining(placement: String) -> int:
+	match placement:
+		AdMobCfg.PLACEMENT_TICKET:
+			return maxi(0, int(ad_ticket_status.get("remaining_tickets_today", 6)))
+		AdMobCfg.PLACEMENT_DOUBLE_CATCH:
+			return maxi(0, int(ad_ticket_status.get("double_catch_cap", 6)) - int(ad_ticket_status.get("double_catch_used_today", 0)))
+		AdMobCfg.PLACEMENT_FREE_REPAIR:
+			return maxi(0, int(ad_ticket_status.get("free_repair_cap", 5)) - int(ad_ticket_status.get("free_repair_used_today", 0)))
+		AdMobCfg.PLACEMENT_DOUBLE_DAILY:
+			return maxi(0, int(ad_ticket_status.get("double_daily_cap", 4)) - int(ad_ticket_status.get("double_daily_used_today", 0)))
+		AdMobCfg.PLACEMENT_EMERGENCY_BAIT:
+			return maxi(0, int(ad_ticket_status.get("emergency_bait_cap", 3)) - int(ad_ticket_status.get("emergency_bait_used_today", 0)))
+	return 1
+
+
+func _preload_rewarded_ad(placement: String = "ticket_progress") -> void:
 	if _admob_plugin == null:
 		return
-	var unit_id := AdMobCfg.get_active_rewarded_unit_id()
+	var unit_id := AdMobCfg.get_active_rewarded_unit_id(false, placement)
 	if _admob_plugin.has_method("load_rewarded_ad"):
 		_admob_plugin.call("load_rewarded_ad", unit_id)
 	elif _admob_plugin.has_method("load_rewarded"):
 		_admob_plugin.call("load_rewarded", unit_id)
+
+
+func _preload_interstitial_ad() -> void:
+	if _admob_plugin == null or is_vip_ad_free() or not AdMobCfg.is_interstitial_configured():
+		return
+	var unit_id := AdMobCfg.get_active_interstitial_unit_id()
+	if _admob_plugin.has_method("load_interstitial_ad"):
+		_admob_plugin.call("load_interstitial_ad", unit_id)
+	elif _admob_plugin.has_method("load_interstitial"):
+		_admob_plugin.call("load_interstitial", unit_id)
 
 
 func _on_admob_reward_earned(_reward_type = "", _reward_amount = 1) -> void:
@@ -144,24 +217,68 @@ func _on_admob_reward_earned(_reward_type = "", _reward_amount = 1) -> void:
 
 func _on_admob_ad_closed() -> void:
 	fetch_retention_status()
+	fetch_inventory()
 	call_deferred("_preload_rewarded_ad")
 
 
-func watch_rewarded_ad_for_ticket() -> void:
-	var unit_id := AdMobCfg.get_active_rewarded_unit_id()
+func _on_admob_interstitial_closed() -> void:
+	call_deferred("_preload_interstitial_ad")
+
+
+func watch_rewarded_ad_for_ticket() -> bool:
+	return watch_rewarded_ad(AdMobCfg.PLACEMENT_TICKET)
+
+
+func watch_rewarded_ad(placement: String, param: String = "") -> bool:
+	if get_ad_remaining(placement) <= 0:
+		action_feedback.emit(LocalizationManager.t("ad_daily_cap_reached") if LocalizationManager != null else "Batas iklan harian untuk hadiah ini sudah tercapai. Kembali lagi besok!")
+		return false
+	var custom_data := placement if param.strip_edges().is_empty() else ("%s:%s" % [placement, param.strip_edges()])
+	var unit_id := AdMobCfg.get_active_rewarded_unit_id(false, placement)
 	var uid := AuthenticationManager.player_id if AuthenticationManager != null else ""
+	ad_reward_requested.emit(placement, custom_data)
 	if _admob_plugin != null:
 		if _admob_plugin.has_method("set_server_side_verification_options"):
-			_admob_plugin.call("set_server_side_verification_options", uid, AdMobCfg.REWARDED_CUSTOM_DATA)
+			_admob_plugin.call("set_server_side_verification_options", uid, custom_data)
 		if _admob_plugin.has_method("show_rewarded_ad"):
 			_admob_plugin.call("show_rewarded_ad", unit_id)
-			action_feedback.emit(LocalizationManager.t("ctrl_admob_playing") if LocalizationManager != null else "Memutar iklan rewarded AdMob (2x iklan = 1 Tiket Turnamen)...")
-			return
+			action_feedback.emit(LocalizationManager.t("ad_reward_playing") if LocalizationManager != null else "🎬 Memutar iklan Rewarded AdMob... Tonton sampai selesai untuk klaim hadiah!")
+			return true
 		elif _admob_plugin.has_method("show_rewarded"):
 			_admob_plugin.call("show_rewarded")
-			action_feedback.emit(LocalizationManager.t("ctrl_admob_playing") if LocalizationManager != null else "Memutar iklan rewarded AdMob (2x iklan = 1 Tiket Turnamen)...")
-			return
-	action_feedback.emit(LocalizationManager.t("ctrl_admob_android") if LocalizationManager != null else "Iklan AdMob aktif di perangkat Android. Tonton 2 iklan untuk 1 Tiket gratis (maks 6/hari)!")
+			action_feedback.emit(LocalizationManager.t("ad_reward_playing") if LocalizationManager != null else "🎬 Memutar iklan Rewarded AdMob... Tonton sampai selesai untuk klaim hadiah!")
+			return true
+	action_feedback.emit(LocalizationManager.t("ad_reward_android_only") if LocalizationManager != null else "Iklan AdMob aktif pada build Android dengan plugin Google Mobile Ads terpasang.")
+	return false
+
+
+func can_show_polite_interstitial(now_unix: float = -1.0) -> bool:
+	if is_vip_ad_free():
+		return false
+	if ad_session_count < AdMobCfg.INTERSTITIAL_MIN_SESSIONS:
+		return false
+	if not AdMobCfg.is_interstitial_configured():
+		return false
+	var ts := now_unix if now_unix >= 0.0 else Time.get_unix_time_from_system()
+	if _last_interstitial_unix > 0.0 and (ts - _last_interstitial_unix) < AdMobCfg.INTERSTITIAL_COOLDOWN_SEC:
+		return false
+	return true
+
+
+func maybe_show_polite_interstitial(reason: String = "post_podium_lobby", now_unix: float = -1.0) -> bool:
+	if not can_show_polite_interstitial(now_unix):
+		return false
+	var ts := now_unix if now_unix >= 0.0 else Time.get_unix_time_from_system()
+	_last_interstitial_unix = ts
+	_save_ad_pacing_state()
+	if _admob_plugin != null:
+		var unit_id := AdMobCfg.get_active_interstitial_unit_id()
+		if _admob_plugin.has_method("show_interstitial_ad"):
+			_admob_plugin.call("show_interstitial_ad", unit_id)
+		elif _admob_plugin.has_method("show_interstitial"):
+			_admob_plugin.call("show_interstitial")
+	interstitial_shown.emit(reason)
+	return true
 
 
 func get_equipped_rod_durability_pct() -> int:

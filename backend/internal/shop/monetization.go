@@ -29,22 +29,36 @@ var (
 	ErrUnknownIAPSKU       = errors.New("unknown google play product sku")
 	ErrReceiptVerification = errors.New("receipt signature or store verification failed")
 	ErrInvalidAdMobReward  = errors.New("invalid admob ssv signature or transaction")
-	ErrAdDailyCapReached   = errors.New("daily rewarded ad ticket limit reached")
+	ErrAdDailyCapReached   = errors.New("daily rewarded ad limit reached")
+	ErrAdCatchAlreadyDoubled = errors.New("catch gold already doubled via rewarded ad")
 )
 
 const (
-	AdsRequiredPerTicket = 2
-	DailyMaxAdTickets    = 6 // Max 6 ad-earned tickets (12 ads) per UTC day to protect economy
+	AdsRequiredPerTicket  = 2
+	DailyMaxAdTickets     = 6 // Max 6 ad-earned tickets (12 ads) per UTC day to protect economy
+	DailyMaxDoubleCatch   = 6 // Max 6x 2x-catch-gold rewarded videos per UTC day
+	DailyMaxFreeRepair    = 5 // Max 5x free 100% rod/gear repairs per UTC day
+	DailyMaxDoubleDaily   = 4 // Max 4x daily check-in/quest 2x bonus claims per UTC day
+	DailyMaxEmergencyBait = 3 // Max 3x emergency bait ingredient packs per UTC day
 )
 
 type AdTicketStatus struct {
-	UTCDate               string `json:"utc_date"`
-	AdsWatchedTowardNext  int    `json:"ads_watched_toward_next"`
-	AdsRequiredPerTicket  int    `json:"ads_required_per_ticket"`
-	TicketsEarnedToday    int    `json:"tickets_earned_today"`
-	DailyTicketCap        int    `json:"daily_ticket_cap"`
-	RemainingTicketsToday int    `json:"remaining_tickets_today"`
-	TicketGrantedNow      bool   `json:"ticket_granted_now,omitempty"`
+	UTCDate                string `json:"utc_date"`
+	AdsWatchedTowardNext   int    `json:"ads_watched_toward_next"`
+	AdsRequiredPerTicket   int    `json:"ads_required_per_ticket"`
+	TicketsEarnedToday     int    `json:"tickets_earned_today"`
+	DailyTicketCap         int    `json:"daily_ticket_cap"`
+	RemainingTicketsToday  int    `json:"remaining_tickets_today"`
+	TicketGrantedNow       bool   `json:"ticket_granted_now,omitempty"`
+	DoubleCatchUsedToday   int    `json:"double_catch_used_today"`
+	DoubleCatchCap         int    `json:"double_catch_cap"`
+	FreeRepairUsedToday    int    `json:"free_repair_used_today"`
+	FreeRepairCap          int    `json:"free_repair_cap"`
+	DoubleDailyUsedToday   int    `json:"double_daily_used_today"`
+	DoubleDailyCap         int    `json:"double_daily_cap"`
+	EmergencyBaitUsedToday int    `json:"emergency_bait_used_today"`
+	EmergencyBaitCap       int    `json:"emergency_bait_cap"`
+	VIPAdFree              bool   `json:"vip_ad_free"`
 }
 
 type IAPProduct struct {
@@ -305,9 +319,13 @@ func (g *GooglePlayAndroidPublisherVerifier) VerifyGooglePlayPurchase(ctx contex
 }
 
 type adUserDaily struct {
-	utcDate            string
-	watchedTowardNext  int
-	ticketsEarnedToday int
+	utcDate                string
+	watchedTowardNext      int
+	ticketsEarnedToday     int
+	doubleCatchUsedToday   int
+	freeRepairUsedToday    int
+	doubleDailyUsedToday   int
+	emergencyBaitUsedToday int
 }
 
 type MonetizationService struct {
@@ -318,6 +336,7 @@ type MonetizationService struct {
 	adMu            sync.Mutex
 	adDaily         map[string]*adUserDaily
 	seenAdTx        map[string]bool
+	doubledCatches  map[string]bool
 }
 
 func NewMonetizationService(store database.Store, verifier ReceiptVerifier, admobSecret string) *MonetizationService {
@@ -330,6 +349,7 @@ func NewMonetizationService(store database.Store, verifier ReceiptVerifier, admo
 		admobSecret:     admobSecret,
 		adDaily:         make(map[string]*adUserDaily),
 		seenAdTx:        make(map[string]bool),
+		doubledCatches:  make(map[string]bool),
 	}
 }
 
@@ -352,12 +372,26 @@ func (m *MonetizationService) getOrLoadAdDailyLocked(userID, today string) *adUs
 		st.utcDate = today
 		st.watchedTowardNext = 0
 		st.ticketsEarnedToday = 0
+		st.doubleCatchUsedToday = 0
+		st.freeRepairUsedToday = 0
+		st.doubleDailyUsedToday = 0
+		st.emergencyBaitUsedToday = 0
 	}
 	return st
 }
 
 func (m *MonetizationService) GetAdTicketStatus(userID string) AdTicketStatus {
 	today := time.Now().UTC().Format("2006-01-02")
+	vipAdFree := false
+	if m.store != nil && strings.TrimSpace(userID) != "" {
+		lctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		if prof, _, err := m.store.GetProfileAndCurrencies(lctx, userID); err == nil && prof != nil && prof.VIPTier > 0 {
+			if prof.VIPExpiresAt == nil || prof.VIPExpiresAt.After(time.Now().UTC()) {
+				vipAdFree = true
+			}
+		}
+		cancel()
+	}
 	m.adMu.Lock()
 	defer m.adMu.Unlock()
 	st := m.getOrLoadAdDailyLocked(userID, today)
@@ -366,12 +400,21 @@ func (m *MonetizationService) GetAdTicketStatus(userID string) AdTicketStatus {
 		rem = 0
 	}
 	return AdTicketStatus{
-		UTCDate:               today,
-		AdsWatchedTowardNext:  st.watchedTowardNext,
-		AdsRequiredPerTicket:  AdsRequiredPerTicket,
-		TicketsEarnedToday:    st.ticketsEarnedToday,
-		DailyTicketCap:        DailyMaxAdTickets,
-		RemainingTicketsToday: rem,
+		UTCDate:                today,
+		AdsWatchedTowardNext:   st.watchedTowardNext,
+		AdsRequiredPerTicket:   AdsRequiredPerTicket,
+		TicketsEarnedToday:     st.ticketsEarnedToday,
+		DailyTicketCap:         DailyMaxAdTickets,
+		RemainingTicketsToday:  rem,
+		DoubleCatchUsedToday:   st.doubleCatchUsedToday,
+		DoubleCatchCap:         DailyMaxDoubleCatch,
+		FreeRepairUsedToday:    st.freeRepairUsedToday,
+		FreeRepairCap:          DailyMaxFreeRepair,
+		DoubleDailyUsedToday:   st.doubleDailyUsedToday,
+		DoubleDailyCap:         DailyMaxDoubleDaily,
+		EmergencyBaitUsedToday: st.emergencyBaitUsedToday,
+		EmergencyBaitCap:       DailyMaxEmergencyBait,
+		VIPAdFree:              vipAdFree,
 	}
 }
 
@@ -557,12 +600,35 @@ func (m *MonetizationService) VerifyAndFulfillAdMobSSVWithQuery(
 		return nil, nil, ErrInvalidAdMobReward
 	}
 
-	// New 2x Rewarded Ad -> 1 Tournament Ticket flow with daily anti-abuse cap!
-	if rewardType == "ticket_progress" {
-		today := time.Now().UTC().Format("2006-01-02")
-		orderID := "admob:" + transactionID
-		tokSum := sha256.Sum256([]byte(orderID + ":" + signature))
+	baseRewardType := strings.TrimSpace(rewardType)
+	rewardParam := ""
+	if idx := strings.IndexByte(baseRewardType, ':'); idx > 0 {
+		rewardParam = strings.TrimSpace(baseRewardType[idx+1:])
+		baseRewardType = strings.TrimSpace(baseRewardType[:idx])
+	}
 
+	today := time.Now().UTC().Format("2006-01-02")
+	orderID := "admob:" + transactionID
+	tokSum := sha256.Sum256([]byte(orderID + ":" + signature))
+
+	// Helper check for idempotent replay before mutating daily caps
+	isAlreadySeen := func() bool {
+		m.adMu.Lock()
+		defer m.adMu.Unlock()
+		if m.seenAdTx[orderID] {
+			return true
+		}
+		if m.store != nil {
+			if exists, errEx := m.store.HasPurchaseOrder(ctx, orderID); errEx == nil && exists {
+				m.seenAdTx[orderID] = true
+				return true
+			}
+		}
+		return false
+	}
+
+	// 1. 2x Rewarded Ad -> 1 Tournament Ticket flow with daily anti-abuse cap
+	if baseRewardType == "ticket_progress" {
 		m.adMu.Lock()
 		seen := m.seenAdTx[orderID]
 		if !seen && m.store != nil {
@@ -575,10 +641,11 @@ func (m *MonetizationService) VerifyAndFulfillAdMobSSVWithQuery(
 			m.adMu.Unlock()
 			_, curr, _ := m.store.GetProfileAndCurrencies(ctx, userID)
 			return &database.PurchaseRecord{
-				UserID:          userID,
-				StoreProvider:   "admob_ssv",
-				ProductSKU:      "admob_reward_ticket_progress",
-				ExternalOrderID: orderID,
+				UserID:           userID,
+				StoreProvider:    "admob_ssv",
+				ProductSKU:       "admob_reward_ticket_progress",
+				ExternalOrderID:  orderID,
+				IdempotentReplay: true,
 			}, curr, nil
 		}
 		st := m.getOrLoadAdDailyLocked(userID, today)
@@ -629,15 +696,224 @@ func (m *MonetizationService) VerifyAndFulfillAdMobSSVWithQuery(
 		}, grantMut)
 	}
 
+	// 2. 2x Catch Gold on Weigh-In Card (server-authoritative based on player's verified catch)
+	if baseRewardType == "double_catch_gold" {
+		if isAlreadySeen() {
+			_, curr, _ := m.store.GetProfileAndCurrencies(ctx, userID)
+			return &database.PurchaseRecord{
+				UserID:           userID,
+				StoreProvider:    "admob_ssv",
+				ProductSKU:       "admob_reward_double_catch_gold",
+				ExternalOrderID:  orderID,
+				IdempotentReplay: true,
+			}, curr, nil
+		}
+		m.adMu.Lock()
+		if rewardParam != "" && m.doubledCatches[userID+":"+rewardParam] {
+			m.adMu.Unlock()
+			return nil, nil, ErrAdCatchAlreadyDoubled
+		}
+		st := m.getOrLoadAdDailyLocked(userID, today)
+		if st.doubleCatchUsedToday >= DailyMaxDoubleCatch {
+			m.adMu.Unlock()
+			return nil, nil, ErrAdDailyCapReached
+		}
+		m.seenAdTx[orderID] = true
+		if rewardParam != "" {
+			m.doubledCatches[userID+":"+rewardParam] = true
+		}
+		st.doubleCatchUsedToday++
+		m.adMu.Unlock()
+
+		var bonusGold int64 = 100
+		if catches, errC := m.store.ListRecentCatches(ctx, userID, 8); errC == nil {
+			for _, c := range catches {
+				if !c.IsValidCatch {
+					continue
+				}
+				if rewardParam == "" || c.ID == rewardParam || c.EncounterID == rewardParam {
+					if c.GoldAwarded > 0 {
+						bonusGold = c.GoldAwarded
+					}
+					break
+				}
+			}
+		}
+		if bonusGold < 40 {
+			bonusGold = 40
+		}
+		if bonusGold > 600 {
+			bonusGold = 600
+		}
+		grantMut := &database.CurrencyMutation{
+			UserID:         userID,
+			IdempotencyKey: orderID,
+			Currency:       database.CurrencyGold,
+			Delta:          bonusGold,
+			Reason:         "admob_double_catch_gold",
+			ReferenceType:  "admob_tx",
+			ReferenceID:    transactionID,
+		}
+		return m.store.RecordVerifiedPurchase(ctx, database.PurchaseRecord{
+			UserID:            userID,
+			StoreProvider:     "admob_ssv",
+			ProductSKU:        "admob_reward_double_catch_gold",
+			ExternalOrderID:   orderID,
+			PurchaseTokenHash: hex.EncodeToString(tokSum[:]),
+			AmountMinorUnits:  0,
+			CurrencyCode:      "IDR",
+		}, grantMut)
+	}
+
+	// 3. Free 100% Rod / Tackle Repair via Rewarded Video
+	if baseRewardType == "free_rod_repair" {
+		if isAlreadySeen() {
+			_, curr, _ := m.store.GetProfileAndCurrencies(ctx, userID)
+			return &database.PurchaseRecord{
+				UserID:           userID,
+				StoreProvider:    "admob_ssv",
+				ProductSKU:       "admob_reward_free_rod_repair",
+				ExternalOrderID:  orderID,
+				IdempotentReplay: true,
+			}, curr, nil
+		}
+		m.adMu.Lock()
+		st := m.getOrLoadAdDailyLocked(userID, today)
+		if st.freeRepairUsedToday >= DailyMaxFreeRepair {
+			m.adMu.Unlock()
+			return nil, nil, ErrAdDailyCapReached
+		}
+		m.seenAdTx[orderID] = true
+		st.freeRepairUsedToday++
+		m.adMu.Unlock()
+
+		targetEqID := rewardParam
+		if targetEqID == "" {
+			if prof, _, errP := m.store.GetProfileAndCurrencies(ctx, userID); errP == nil && prof != nil {
+				targetEqID = prof.EquippedRodID
+			}
+		}
+		if targetEqID != "" {
+			if catalog, errCat := m.store.ListEquipmentCatalog(ctx); errCat == nil {
+				maxDur := 100
+				for _, item := range catalog {
+					if item.ID == targetEqID {
+						maxDur = item.DurabilityMax
+						break
+					}
+				}
+				if owned, errOwn := m.store.ListOwnedEquipment(ctx, userID); errOwn == nil {
+					for _, o := range owned {
+						if o.EquipmentID == targetEqID && o.DurabilityCurrent < maxDur {
+							_, _ = m.store.AdjustEquipmentDurability(ctx, userID, targetEqID, maxDur-o.DurabilityCurrent)
+							break
+						}
+					}
+				}
+			}
+		}
+		return m.store.RecordVerifiedPurchase(ctx, database.PurchaseRecord{
+			UserID:            userID,
+			StoreProvider:     "admob_ssv",
+			ProductSKU:        "admob_reward_free_rod_repair",
+			ExternalOrderID:   orderID,
+			PurchaseTokenHash: hex.EncodeToString(tokSum[:]),
+			AmountMinorUnits:  0,
+			CurrencyCode:      "IDR",
+		}, nil)
+	}
+
+	// 4. 2x Daily Check-In / Quest Bonus Gold
+	if baseRewardType == "double_daily_reward" {
+		if isAlreadySeen() {
+			_, curr, _ := m.store.GetProfileAndCurrencies(ctx, userID)
+			return &database.PurchaseRecord{
+				UserID:           userID,
+				StoreProvider:    "admob_ssv",
+				ProductSKU:       "admob_reward_double_daily_reward",
+				ExternalOrderID:  orderID,
+				IdempotentReplay: true,
+			}, curr, nil
+		}
+		m.adMu.Lock()
+		st := m.getOrLoadAdDailyLocked(userID, today)
+		if st.doubleDailyUsedToday >= DailyMaxDoubleDaily {
+			m.adMu.Unlock()
+			return nil, nil, ErrAdDailyCapReached
+		}
+		m.seenAdTx[orderID] = true
+		st.doubleDailyUsedToday++
+		m.adMu.Unlock()
+
+		grantMut := &database.CurrencyMutation{
+			UserID:         userID,
+			IdempotencyKey: orderID,
+			Currency:       database.CurrencyGold,
+			Delta:          150,
+			Reason:         "admob_double_daily_reward",
+			ReferenceType:  "admob_tx",
+			ReferenceID:    transactionID,
+		}
+		return m.store.RecordVerifiedPurchase(ctx, database.PurchaseRecord{
+			UserID:            userID,
+			StoreProvider:     "admob_ssv",
+			ProductSKU:        "admob_reward_double_daily_reward",
+			ExternalOrderID:   orderID,
+			PurchaseTokenHash: hex.EncodeToString(tokSum[:]),
+			AmountMinorUnits:  0,
+			CurrencyCode:      "IDR",
+		}, grantMut)
+	}
+
+	// 5. Emergency Bait Ingredients Pack (+2 Pelet, +1 Tepung, +1 Essen Lele)
+	if baseRewardType == "emergency_bait_pack" {
+		if isAlreadySeen() {
+			_, curr, _ := m.store.GetProfileAndCurrencies(ctx, userID)
+			return &database.PurchaseRecord{
+				UserID:           userID,
+				StoreProvider:    "admob_ssv",
+				ProductSKU:       "admob_reward_emergency_bait_pack",
+				ExternalOrderID:  orderID,
+				IdempotentReplay: true,
+			}, curr, nil
+		}
+		m.adMu.Lock()
+		st := m.getOrLoadAdDailyLocked(userID, today)
+		if st.emergencyBaitUsedToday >= DailyMaxEmergencyBait {
+			m.adMu.Unlock()
+			return nil, nil, ErrAdDailyCapReached
+		}
+		m.seenAdTx[orderID] = true
+		st.emergencyBaitUsedToday++
+		m.adMu.Unlock()
+
+		pur, curr, err := m.store.RecordVerifiedPurchase(ctx, database.PurchaseRecord{
+			UserID:            userID,
+			StoreProvider:     "admob_ssv",
+			ProductSKU:        "admob_reward_emergency_bait_pack",
+			ExternalOrderID:   orderID,
+			PurchaseTokenHash: hex.EncodeToString(tokSum[:]),
+			AmountMinorUnits:  0,
+			CurrencyCode:      "IDR",
+		}, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !pur.IdempotentReplay {
+			_, _ = m.store.AdjustInventoryItem(ctx, userID, "bait_ingredient", "ing_pelet_halus", 2, nil)
+			_, _ = m.store.AdjustInventoryItem(ctx, userID, "bait_ingredient", "ing_tepung_pengikat", 1, nil)
+			_, _ = m.store.AdjustInventoryItem(ctx, userID, "bait_ingredient", "ing_essen_lele", 1, nil)
+		}
+		return pur, curr, nil
+	}
+
 	curType := database.CurrencyGold
 	var delta int64 = 75
-	if rewardType == "ticket" {
+	if baseRewardType == "ticket" {
 		curType = database.CurrencyTicket
 		delta = 1
 	}
 
-	orderID := "admob:" + transactionID
-	tokSum := sha256.Sum256([]byte(orderID + ":" + signature))
 	grantMut := &database.CurrencyMutation{
 		UserID:         userID,
 		IdempotencyKey: orderID,
@@ -651,7 +927,7 @@ func (m *MonetizationService) VerifyAndFulfillAdMobSSVWithQuery(
 	return m.store.RecordVerifiedPurchase(ctx, database.PurchaseRecord{
 		UserID:            userID,
 		StoreProvider:     "admob_ssv",
-		ProductSKU:        "admob_reward_" + rewardType,
+		ProductSKU:        "admob_reward_" + baseRewardType,
 		ExternalOrderID:   orderID,
 		PurchaseTokenHash: hex.EncodeToString(tokSum[:]),
 		AmountMinorUnits:  0,
