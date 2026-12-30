@@ -14,8 +14,11 @@ const CLIENT_VERSION: String = "0.5.0"
 const PING_INTERVAL_SEC: float = 3.0
 const MAX_RECONNECT_DELAY_SEC: float = 12.0
 
-var http_base_url: String = "http://127.0.0.1:8080"
-var ws_url: String = "ws://127.0.0.1:8080/ws"
+const PRODUCTION_HTTP_URL: String = "https://31-56-43-121.sslip.io"
+const PRODUCTION_WS_URL: String = "wss://31-56-43-121.sslip.io/ws"
+
+var http_base_url: String = PRODUCTION_HTTP_URL
+var ws_url: String = PRODUCTION_WS_URL
 
 var _socket: WebSocketPeer = WebSocketPeer.new()
 var _was_open: bool = false

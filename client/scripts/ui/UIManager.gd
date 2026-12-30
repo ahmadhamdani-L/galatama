@@ -1896,7 +1896,7 @@ func _build_auth_and_lobby_panels() -> void:
 
 	_server_input = LineEdit.new()
 	_server_input.text = NetworkManager.http_base_url
-	_server_input.placeholder_text = "Server URL (http://127.0.0.1:8080)"
+	_server_input.placeholder_text = "Server URL (https://31-56-43-121.sslip.io)"
 	_server_input.visible = false
 
 	_name_input = LineEdit.new()

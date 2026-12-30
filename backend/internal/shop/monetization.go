@@ -420,7 +420,7 @@ func (m *MonetizationService) GetAdTicketStatus(userID string) AdTicketStatus {
 
 // SetAdMobECDSAPublicKeyPEM configures production Google AdMob Server-Side Verification (ECDSA P-256 SHA-256).
 func (m *MonetizationService) SetAdMobECDSAPublicKeyPEM(pemBytes string) error {
-	trimmed := strings.TrimSpace(pemBytes)
+	trimmed := strings.TrimSpace(strings.ReplaceAll(pemBytes, "\\n", "\n"))
 	if trimmed == "" {
 		return nil
 	}

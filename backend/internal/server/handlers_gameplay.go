@@ -656,6 +656,16 @@ func (inst *Instance) handleAdMobSSV(w http.ResponseWriter, r *http.Request) {
 			req.RewardType = q.Get("reward_type")
 		}
 		req.Signature = q.Get("signature")
+		// Google AdMob Console "Verify URL" button sends an ECDSA-signed synthetic probe without user_id.
+		// Verify its cryptographic ECDSA signature strictly and return 200 without granting any reward.
+		if strings.TrimSpace(req.UserID) == "" {
+			if err := inst.Monetization.VerifyAdMobQueryURL(r.URL.RawQuery); err != nil {
+				writeError(w, http.StatusUnauthorized, "ERR_ADMOB_SSV", err.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"status": "verified"})
+			return
+		}
 	} else if err := decodeJSONBody(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "ERR_BAD_JSON", err.Error())
 		return
