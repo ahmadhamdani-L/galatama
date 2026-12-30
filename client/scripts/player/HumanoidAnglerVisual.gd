@@ -521,14 +521,18 @@ func set_lod_tier(tier: int, is_low_preset: bool = false) -> void:
 		reel_grip.active = false
 		reel_grip.influence = 0.0
 	if _anim_player != null:
-		var should_freeze := (tier >= 2 or (is_low_preset and tier >= 1)) and _one_shot_timer <= 0.0 and _current_anim in ["idle_standing", "sitting_lapak", "waiting_bite", "rod_holding"]
+		var should_freeze := (tier >= 1) and _one_shot_timer <= 0.0 and _current_anim in ["idle_standing", "sitting_lapak", "waiting_bite", "rod_holding"]
 		if should_freeze:
 			if _remote_idle_freeze_timer > 0.35:
 				_anim_player.active = false
+				if _anim_tree != null:
+					_anim_tree.active = false
 		else:
 			_remote_idle_freeze_timer = 0.0
 			if not _anim_player.active:
 				_anim_player.active = true
+			if _anim_tree != null and not _anim_tree.active:
+				_anim_tree.active = true
 
 
 func play_emote(emote_id: String, duration_sec: float = 1.65) -> void:

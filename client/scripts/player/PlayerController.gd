@@ -102,6 +102,14 @@ func apply_cosmetics_and_bobber_from_snapshot(snap: Dictionary) -> void:
 	var line_id := String(eq.get("line_id", InventoryController.equipped_loadout.get("line_id", "line_mono_8lb")))
 	if _humanoid != null:
 		_humanoid.apply_appearance(skin, "", false)
+		if app.has("gender") or app.has("hairstyle") or app.has("skin_tone"):
+			_humanoid.apply_character_customization(
+				String(app.get("gender", "male")),
+				String(app.get("hairstyle", "short")),
+				String(app.get("hair_color", "jet_black")),
+				String(app.get("skin_tone", "sawo_matang")),
+				bool(app.get("wear_cap", true))
+			)
 		_humanoid.apply_rod_tier_visual(rod_id)
 		if _humanoid.has_method("apply_reel_tier_visual"):
 			_humanoid.apply_reel_tier_visual(reel_id)
@@ -460,6 +468,15 @@ func _unhandled_input(event: InputEvent) -> void:
 				RoomManager.request_sit_station(near_id)
 	elif event.is_action_pressed("toggle_rod"):
 		toggle_equip_rod()
+	elif event is InputEventJoypadButton and event.pressed:
+		if event.button_index == JOY_BUTTON_X and seated_station_id == 0:
+			var near_id := RoomManager.find_nearest_free_station(global_position)
+			if near_id > 0:
+				RoomManager.request_sit_station(near_id)
+		elif event.button_index == JOY_BUTTON_Y and seated_station_id == 0:
+			toggle_equip_rod()
+		elif event.button_index == JOY_BUTTON_LEFT_STICK and seated_station_id > 0:
+			RoomManager.request_stand_station()
 	elif event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_1:
@@ -543,6 +560,11 @@ func _physics_process(delta: float) -> void:
 	var input_dir := Vector2.ZERO
 	if not controls_blocked and not (get_viewport().gui_get_focus_owner() is LineEdit):
 		input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+		var jx := Input.get_joy_axis(0, JOY_AXIS_LEFT_X)
+		var jy := Input.get_joy_axis(0, JOY_AXIS_LEFT_Y)
+		var jvec := Vector2(jx if absf(jx) > 0.16 else 0.0, jy if absf(jy) > 0.16 else 0.0)
+		if jvec.length_squared() > input_dir.length_squared():
+			input_dir = jvec.limit_length(1.0)
 	if not controls_blocked and mobile_input_vector.length_squared() > 0.01:
 		input_dir = mobile_input_vector
 

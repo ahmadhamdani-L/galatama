@@ -1223,6 +1223,8 @@ func _rebuild_venue_3d_architecture(pond: String) -> void:
 		style = "subang_traditional"
 	elif pond == "pond_bogor_vip":
 		style = "vip_resort"
+	elif pond == "pond_bekasi":
+		style = "bekasi_monster"
 	if _active_venue_style == style and _venue_variant_root != null:
 		return
 	_active_venue_style = style
@@ -1466,8 +1468,56 @@ func _rebuild_venue_3d_architecture(pond: String) -> void:
 			spray.scale_amount_max = 1.35
 			spray.emitting = true
 			_venue_variant_root.add_child(spray)
+	elif style == "bekasi_monster":
+		# Master Monster Bekasi: dark industrial steel gantries, glowing crimson/amber neon pond rim strips & overhead floodlight bars!
+		var slate_mat := StandardMaterial3D.new()
+		slate_mat.albedo_color = Color(0.16, 0.17, 0.20)
+		slate_mat.metallic = 0.35
+		slate_mat.roughness = 0.58
+		var neon_amber := StandardMaterial3D.new()
+		neon_amber.albedo_color = Color(1.0, 0.56, 0.18)
+		neon_amber.emission_enabled = true
+		neon_amber.emission = Color(1.0, 0.45, 0.12)
+		neon_amber.emission_energy_multiplier = 2.1
+		var neon_cyan := StandardMaterial3D.new()
+		neon_cyan.albedo_color = Color(0.28, 0.88, 1.0)
+		neon_cyan.emission_enabled = true
+		neon_cyan.emission = Color(0.20, 0.78, 0.98)
+		neon_cyan.emission_energy_multiplier = 1.65
+		for side_z in [-11.88, 11.88]:
+			var rim := MeshInstance3D.new()
+			var rb := BoxMesh.new()
+			rb.size = Vector3(56.4, 0.09, 0.82)
+			rim.mesh = rb
+			rim.material_override = slate_mat
+			rim.position = Vector3(0.0, 0.46, side_z)
+			_venue_variant_root.add_child(rim)
+			var strip := MeshInstance3D.new()
+			var sb := BoxMesh.new()
+			sb.size = Vector3(54.0, 0.06, 0.08)
+			strip.mesh = sb
+			strip.material_override = neon_amber if side_z < 0.0 else neon_cyan
+			strip.position = Vector3(0.0, 0.41, side_z + (0.43 if side_z < 0.0 else -0.43))
+			_venue_variant_root.add_child(strip)
+		for bi in range(6):
+			var bx := -22.5 + float(bi) * 9.0
+			for side_z in [-17.2, 17.2]:
+				var tower := MeshInstance3D.new()
+				var tb := BoxMesh.new()
+				tb.size = Vector3(0.32, 6.8, 0.32)
+				tower.mesh = tb
+				tower.material_override = slate_mat
+				tower.position = Vector3(bx, 3.4, side_z)
+				_venue_variant_root.add_child(tower)
+				var bar := MeshInstance3D.new()
+				var bb := BoxMesh.new()
+				bb.size = Vector3(1.8, 0.22, 0.28)
+				bar.mesh = bb
+				bar.material_override = neon_amber
+				bar.position = Vector3(bx, 6.75, side_z + (0.35 if side_z < 0.0 else -0.35))
+				_venue_variant_root.add_child(bar)
 	else:
-		# Urban Concrete Galatama (Jakarta / Bekasi): stadium truss gantries along far perimeter
+		# Urban Concrete Galatama (Jakarta): stadium truss gantries along far perimeter
 		var steel_mat := StandardMaterial3D.new()
 		steel_mat.albedo_color = Color(0.24, 0.28, 0.34)
 		steel_mat.metallic = 0.55

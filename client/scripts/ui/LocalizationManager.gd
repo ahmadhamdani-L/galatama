@@ -468,3 +468,39 @@ func translate_pond_rules_summary(r: Dictionary) -> String:
 			return "Venue: %s\nMax Hooks: %d | Max Line: %.1f kg\nTrophy Babon: >= %.1f kg | Jackpot: >= %.1f kg (+%dG)\n\n• 1 active rod & barbless hook • %s%s\n• MANDATORY MOUTH-HOOKED — Body/tail/fin foul-hooks = 0 pts\n• Official Digital Scale & Mandatory Catch & Release" % [vname, max_h, max_t, babon_kg, jp_kg, jp_gold, c_en, b_en]
 		_:
 			return ""
+
+
+func translate_server_error(code: String, fallback: String, args: Array = []) -> String:
+	var key := "srv_" + code.to_lower()
+	var tr := t(key, args)
+	if tr != key:
+		return tr
+	return fallback
+
+
+func translate_rule_violation(verdict: Dictionary) -> String:
+	var fallback := String(verdict.get("message", "Rule Violation"))
+	var mcode := String(verdict.get("message_code", ""))
+	var raw_args: Array = verdict.get("message_args", []) if typeof(verdict.get("message_args")) == TYPE_ARRAY else []
+	var fmt_args: Array = []
+	for a in raw_args:
+		var sa := String(a)
+		if mcode == "srv_viol_foul_hook":
+			fmt_args.append(translate_hook_location(sa, sa))
+		else:
+			fmt_args.append(sa)
+	if not mcode.is_empty():
+		var tr := t(mcode, fmt_args)
+		if tr != mcode:
+			if bool(verdict.get("disqualified", false)) and mcode != "srv_viol_disqualified":
+				return tr + " " + t("srv_viol_dq_suffix")
+			return tr
+	var vtype := String(verdict.get("violation", ""))
+	if not vtype.is_empty():
+		var vkey := "srv_viol_" + vtype
+		var vtr := t(vkey, fmt_args)
+		if vtr != vkey:
+			if bool(verdict.get("disqualified", false)):
+				return vtr + " " + t("srv_viol_dq_suffix")
+			return vtr
+	return fallback

@@ -194,6 +194,38 @@ func update_profile_display(new_name: String, avatar_id: String = "") -> void:
 	)
 
 
+func update_character_appearance(cfg: Dictionary) -> void:
+	if access_token.is_empty():
+		return
+	var req := HTTPRequest.new()
+	add_child(req)
+	var headers := PackedStringArray([
+		"Content-Type: application/json",
+		"Authorization: Bearer " + access_token,
+	])
+	var body := {
+		"gender": String(cfg.get("gender", "male")),
+		"hairstyle": String(cfg.get("hairstyle", "short")),
+		"hair_color": String(cfg.get("hair_color", "jet_black")),
+		"skin_tone": String(cfg.get("skin_tone", "sawo_matang")),
+		"wear_cap": bool(cfg.get("wear_cap", true)),
+	}
+	req.request_completed.connect(func(_r: int, code: int, _h: PackedStringArray, raw: PackedByteArray):
+		req.queue_free()
+		if code >= 200 and code < 300:
+			var parsed: Variant = JSON.parse_string(raw.get_string_from_utf8())
+			if typeof(parsed) == TYPE_DICTIONARY and typeof(parsed.get("profile")) == TYPE_DICTIONARY:
+				profile_data = parsed["profile"]
+				profile_updated.emit(profile_data)
+	)
+	req.request(
+		NetworkManager.http_base_url + "/api/v1/profile/appearance",
+		headers,
+		HTTPClient.METHOD_PUT,
+		JSON.stringify(body)
+	)
+
+
 func refresh_session() -> void:
 	if refresh_token.is_empty() or _http.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
 		return
@@ -309,6 +341,16 @@ func _on_http_completed(_result: int, response_code: int, _headers: PackedString
 	profile_data = data.get("profile", {})
 	player_id = String(user_data.get("id", ""))
 	display_name = String(profile_data.get("display_name", "Angler"))
+	if profile_data.has("gender") and not String(profile_data.get("gender", "")).is_empty():
+		var h_cls = load("res://scripts/player/HumanoidAnglerVisual.gd")
+		if h_cls != null:
+			h_cls.save_local_customization({
+				"gender": String(profile_data.get("gender", "male")),
+				"hairstyle": String(profile_data.get("hairstyle", "short")),
+				"hair_color": String(profile_data.get("hair_color", "jet_black")),
+				"skin_tone": String(profile_data.get("skin_tone", "sawo_matang")),
+				"wear_cap": bool(profile_data.get("wear_cap", true)),
+			})
 
 	var currencies: Dictionary = data.get("currencies", {})
 	if not currencies.is_empty():

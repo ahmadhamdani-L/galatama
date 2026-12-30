@@ -53,6 +53,14 @@ var _active_bite_style: String = "catfish_slide" # carp_lift | catfish_slide | b
 var _bite_elapsed: float = 0.0
 
 var _wave_time: float = 0.0
+var _underwater_shadow_root: Node3D
+var _shadow_tail: MeshInstance3D
+var _shadow_mat: StandardMaterial3D
+var _shadow_orbit_angle: float = 0.0
+var _shadow_radius: float = 1.65
+var _tangle_warn_timer: float = 0.0
+var _tangle_ring: MeshInstance3D
+var _tangle_ring_mat: StandardMaterial3D
 
 
 func _ready() -> void:
@@ -207,6 +215,56 @@ func _ready() -> void:
 	_aim_arc_instance.material_override = arc_material
 	add_child(_aim_arc_instance)
 
+	# Underwater Approaching Fish Silhouette (subtle dark shadow circling & lunging toward bobber before bite!)
+	_underwater_shadow_root = Node3D.new()
+	_underwater_shadow_root.name = "UnderwaterFishShadow"
+	_underwater_shadow_root.visible = false
+	add_child(_underwater_shadow_root)
+
+	_shadow_mat = StandardMaterial3D.new()
+	_shadow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_shadow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_shadow_mat.albedo_color = Color(0.03, 0.06, 0.05, 0.42)
+	_shadow_mat.no_depth_test = false
+
+	var body_mi := MeshInstance3D.new()
+	var body_sph := SphereMesh.new()
+	body_sph.radius = 0.14
+	body_sph.height = 0.62
+	body_sph.radial_segments = 10
+	body_sph.rings = 6
+	body_mi.mesh = body_sph
+	body_mi.material_override = _shadow_mat
+	body_mi.rotation_degrees.x = 90.0
+	body_mi.scale = Vector3(0.95, 1.0, 0.36)
+	_underwater_shadow_root.add_child(body_mi)
+
+	_shadow_tail = MeshInstance3D.new()
+	var tail_prism := PrismMesh.new()
+	tail_prism.size = Vector3(0.24, 0.24, 0.05)
+	_shadow_tail.mesh = tail_prism
+	_shadow_tail.material_override = _shadow_mat
+	_shadow_tail.rotation_degrees = Vector3(90.0, 0.0, 180.0)
+	_shadow_tail.position = Vector3(0.0, 0.0, 0.34)
+	_underwater_shadow_root.add_child(_shadow_tail)
+
+	# Visual Neighbor-Line Tangle Warning Ring (flashes bright crimson-amber when fish crosses into adjacent peg lane!)
+	_tangle_ring_mat = StandardMaterial3D.new()
+	_tangle_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_tangle_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_tangle_ring_mat.albedo_color = Color(1.0, 0.22, 0.12, 0.85)
+	var t_torus := TorusMesh.new()
+	t_torus.inner_radius = 0.48
+	t_torus.outer_radius = 0.62
+	t_torus.rings = 20
+	t_torus.ring_segments = 6
+	t_torus.material = _tangle_ring_mat
+	_tangle_ring = MeshInstance3D.new()
+	_tangle_ring.name = "NeighborTangleRing"
+	_tangle_ring.mesh = t_torus
+	_tangle_ring.visible = false
+	add_child(_tangle_ring)
+
 
 func show_aim_preview(rod_tip_world: Vector3, predicted_landing: Vector3, zone_name: String) -> void:
 	_aim_marker_root.visible = true
@@ -258,8 +316,13 @@ func trigger_feeding_nibble(cue: String, bite_style: String = "") -> void:
 	if not bite_style.is_empty():
 		_active_bite_style = bite_style
 	_feeding_nibble_timer = 0.75
+	_shadow_radius = 0.42 if cue != "fish_rejected_bait" else 1.85
 	if cue in ["water_ripple", "subtle_nibble", "fish_rejected_bait"]:
 		_notify_arena_splash(current_bobber_world, 0.42)
+
+
+func trigger_tangle_warning(duration_sec: float = 2.8) -> void:
+	_tangle_warn_timer = maxf(_tangle_warn_timer, duration_sec)
 
 
 func set_rig_type(rt: String) -> void:
@@ -475,6 +538,12 @@ func clear_cast() -> void:
 		_dist_pill_lbl.visible = false
 	if _line_im != null:
 		_line_im.clear_surfaces()
+	if _underwater_shadow_root != null:
+		_underwater_shadow_root.visible = false
+	if _tangle_ring != null:
+		_tangle_ring.visible = false
+	_tangle_warn_timer = 0.0
+	_shadow_radius = 1.65
 
 
 func _notify_arena_splash(pos: Vector3, strength: float) -> void:
@@ -587,6 +656,37 @@ func update_frame(delta: float, rod_tip_world: Vector3) -> void:
 		_ripple_mesh.visible = (not is_glosor) or is_biting or is_fighting or (_feeding_nibble_timer > 0.0)
 		_ripple_mesh.scale = Vector3(rip_scale, 1.0, rip_scale)
 
+		# Update underwater approaching fish silhouette (circles closer on nibbles, lunges in on bite!)
+		if _underwater_shadow_root != null:
+			var show_shadow := (not is_fighting) and (not is_in_flight) and _retrieve_time <= 0.0
+			_underwater_shadow_root.visible = show_shadow
+			if show_shadow:
+				var tgt_r := 0.14 if is_biting else (0.48 if _feeding_nibble_timer > 0.0 else 1.25)
+				_shadow_radius = lerpf(_shadow_radius, tgt_r, minf(1.0, delta * 2.8))
+				var orbit_spd := 4.8 if is_biting else (2.4 if _feeding_nibble_timer > 0.0 else 0.95)
+				_shadow_orbit_angle += delta * orbit_spd
+				var sx := current_bobber_world.x + cos(_shadow_orbit_angle) * _shadow_radius
+				var sz := current_bobber_world.z + sin(_shadow_orbit_angle) * _shadow_radius
+				_underwater_shadow_root.position = Vector3(sx, -0.09 if is_biting else -0.15, sz)
+				_underwater_shadow_root.rotation.y = -_shadow_orbit_angle + (PI * 0.5 if not is_biting else 0.0)
+				if _shadow_tail != null:
+					_shadow_tail.rotation_degrees.y = sin(_wave_time * (18.0 if is_biting else 8.0)) * 22.0
+				if _shadow_mat != null:
+					_shadow_mat.albedo_color.a = 0.56 if is_biting else (0.44 if _feeding_nibble_timer > 0.0 else 0.28)
+
+		# Update visual neighbor-line tangle warning ring
+		if _tangle_ring != null:
+			if _tangle_warn_timer > 0.0 and is_fighting:
+				_tangle_warn_timer = maxf(0.0, _tangle_warn_timer - delta)
+				_tangle_ring.visible = true
+				_tangle_ring.position = Vector3(current_bobber_world.x, 0.05, current_bobber_world.z)
+				var pulse := 1.0 + sin(_wave_time * 16.0) * 0.24
+				_tangle_ring.scale = Vector3(pulse, 1.0, pulse)
+				if _tangle_ring_mat != null:
+					_tangle_ring_mat.albedo_color.a = 0.55 + absf(sin(_wave_time * 12.0)) * 0.40
+			else:
+				_tangle_ring.visible = false
+
 	# Color & transparency for realistic monofilament/PE fishing line with reflective glint & dynamic tension vibration!
 	_line_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_line_mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
@@ -594,7 +694,11 @@ func update_frame(delta: float, rod_tip_world: Vector3) -> void:
 	_line_mat.metallic = 0.25
 	_line_mat.emission_enabled = is_fighting or starlight_enabled
 	if is_fighting:
-		if line_tension > 0.80:
+		if _tangle_warn_timer > 0.0 and int(_wave_time * 12.0) % 2 == 0:
+			_line_mat.albedo_color = Color(1.0, 0.14, 0.08, 0.96)
+			_line_mat.emission = Color(1.0, 0.16, 0.08)
+			_line_mat.emission_energy_multiplier = 2.0
+		elif line_tension > 0.80:
 			_line_mat.albedo_color = Color(1.0, 0.30, 0.20, 0.86)
 			_line_mat.emission = Color(1.0, 0.28, 0.16)
 			_line_mat.emission_energy_multiplier = 1.35

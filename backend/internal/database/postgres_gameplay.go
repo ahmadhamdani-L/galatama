@@ -1026,6 +1026,24 @@ func (s *PostgresStore) UpdatePlayerProfileDisplay(ctx context.Context, userID, 
 	return p, err
 }
 
+func (s *PostgresStore) UpdateCharacterAppearance(ctx context.Context, userID, gender, hairstyle, hairColor, skinTone string, wearCap bool) (*PlayerProfile, error) {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE player_profiles
+		SET gender     = CASE WHEN $2 <> '' THEN $2 ELSE gender END,
+		    hairstyle  = CASE WHEN $3 <> '' THEN $3 ELSE hairstyle END,
+		    hair_color = CASE WHEN $4 <> '' THEN $4 ELSE hair_color END,
+		    skin_tone  = CASE WHEN $5 <> '' THEN $5 ELSE skin_tone END,
+		    wear_cap   = $6,
+		    updated_at = NOW()
+		WHERE user_id = $1
+	`, userID, gender, hairstyle, hairColor, skinTone, wearCap)
+	if err != nil {
+		return nil, mapPgError(err)
+	}
+	p, _, err := s.GetProfileAndCurrencies(ctx, userID)
+	return p, err
+}
+
 func (s *PostgresStore) ListGlobalLeaderboard(ctx context.Context, limit int) ([]GlobalRankEntry, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 50

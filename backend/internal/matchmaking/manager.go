@@ -40,13 +40,17 @@ var SupportedPonds = map[string]string{
 }
 
 type CreateRoomSpec struct {
-	PondID          string
-	RoomType        room.RoomType
-	OwnerPlayerID   string
-	Password        string
-	MaxPlayers      int
-	RankingMode     string
-	DurationSeconds int
+	PondID           string
+	RoomType         room.RoomType
+	OwnerPlayerID    string
+	Password         string
+	MaxPlayers       int
+	RankingMode      string
+	DurationSeconds  int
+	BracketMode      bool
+	QualifierSeconds int
+	FinalistCut      int
+	ClanWar          *room.ClanWarConfig
 }
 
 type Manager struct {
@@ -246,8 +250,14 @@ func (m *Manager) CreateRoom(ctx context.Context, spec CreateRoomSpec) (*room.Ro
 	if spec.RoomType == "" {
 		spec.RoomType = room.TypePublic
 	}
+	if spec.RoomType == "bracket_tournament" {
+		spec.RoomType = room.TypeTournament
+		spec.BracketMode = true
+	}
 	if spec.RoomType == room.TypeDuel {
 		spec.MaxPlayers = 2
+	} else if spec.RoomType == room.TypeClanWar {
+		spec.MaxPlayers = 10
 	} else if spec.MaxPlayers <= 0 || spec.MaxPlayers > 50 {
 		spec.MaxPlayers = 50
 	}
@@ -279,10 +289,14 @@ func (m *Manager) CreateRoom(ctx context.Context, spec CreateRoomSpec) (*room.Ro
 				dur = 180
 			}
 		} else {
-			if dur < 10 {
+			minDur := 10
+			if spec.BracketMode && spec.QualifierSeconds > 0 {
+				minDur = 4
+			}
+			if dur < minDur {
 				dur = pondRule.TournamentDurationSec
 			}
-			if dur < 10 {
+			if dur < minDur {
 				dur = 900
 			}
 		}
@@ -293,13 +307,18 @@ func (m *Manager) CreateRoom(ctx context.Context, spec CreateRoomSpec) (*room.Ro
 		if spec.RoomType == room.TypeDuel {
 			titlePrefix = "Duel 1v1 "
 			entryCost = 0
+		} else if spec.BracketMode {
+			titlePrefix = "Kejuaraan Penyisihan→Final "
 		}
 		tournCfg = &room.TournamentConfig{
-			TournamentID:    tID,
-			Title:           titlePrefix + SupportedPonds[spec.PondID],
-			RankingMode:     mode,
-			DurationSeconds: dur,
-			EntryTicketCost: entryCost,
+			TournamentID:     tID,
+			Title:            titlePrefix + SupportedPonds[spec.PondID],
+			RankingMode:      mode,
+			DurationSeconds:  dur,
+			EntryTicketCost:  entryCost,
+			BracketMode:      spec.BracketMode,
+			QualifierSeconds: spec.QualifierSeconds,
+			FinalistCut:      spec.FinalistCut,
 		}
 		tournRec = &database.TournamentRecord{
 			ID:              tID,
@@ -336,6 +355,7 @@ func (m *Manager) CreateRoom(ctx context.Context, spec CreateRoomSpec) (*room.Ro
 		HallOfFame:     m.hallOfFame,
 		BaitLookup:     m.baitLookup,
 		Tournament:     tournCfg,
+		ClanWar:        spec.ClanWar,
 		OnValidCatch:   m.onValidCatch,
 		OnPlayerEvicted: func(rID, pID string) {
 			m.clearPlayerMapping(pID, rID)
@@ -398,13 +418,24 @@ func (m *Manager) AllocateQuickPlayRoom(ctx context.Context, pondID string, room
 	if roomType == "" || roomType == room.TypePrivate {
 		roomType = room.TypePublic
 	}
+	wantBracket := (roomType == "bracket_tournament")
+	actualType := roomType
+	if wantBracket {
+		actualType = room.TypeTournament
+	}
 
 	m.mu.RLock()
 	var best *room.Room
 	bestCount := -1
 	for _, rm := range m.rooms {
 		sum := rm.GetSummary()
-		if sum.PondID != pondID || sum.RoomType != roomType || sum.HasPassword {
+		if sum.PondID != pondID || sum.RoomType != actualType || sum.HasPassword {
+			continue
+		}
+		if sum.BracketMode != wantBracket {
+			continue
+		}
+		if wantBracket && sum.BracketStage != "" && sum.BracketStage != "QUALIFIER" {
 			continue
 		}
 		if (sum.State == room.StateWaiting || sum.State == room.StateActive) && sum.CurrentPlayers < sum.MaxPlayers {
@@ -420,14 +451,32 @@ func (m *Manager) AllocateQuickPlayRoom(ctx context.Context, pondID string, room
 		return best, nil
 	}
 	maxP := 50
-	if roomType == room.TypeDuel {
+	if actualType == room.TypeDuel {
 		maxP = 2
 	}
 	return m.CreateRoom(ctx, CreateRoomSpec{
-		PondID:     pondID,
-		RoomType:   roomType,
-		MaxPlayers: maxP,
+		PondID:      pondID,
+		RoomType:    actualType,
+		MaxPlayers:  maxP,
+		BracketMode: wantBracket,
 	})
+}
+
+// ListClanWarRooms returns active or open 5v5 Clan War match rooms.
+func (m *Manager) ListClanWarRooms() []room.Summary {
+	m.mu.RLock()
+	out := make([]room.Summary, 0)
+	for _, rm := range m.rooms {
+		sum := rm.GetSummary()
+		if sum.RoomType == room.TypeClanWar && (sum.State == room.StateWaiting || sum.State == room.StateActive) {
+			out = append(out, sum)
+		}
+	}
+	m.mu.RUnlock()
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].CurrentPlayers > out[j].CurrentPlayers
+	})
+	return out
 }
 
 // ListAllRooms returns summaries of all currently live rooms (including private & duel rooms) for admin observability.

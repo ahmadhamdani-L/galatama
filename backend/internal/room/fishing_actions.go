@@ -156,6 +156,7 @@ func (r *Room) stepFishingEncounters(acc *roomStateAccess, dtSec float64) {
 				Violation:   rules.ViolationInvalidZone,
 				Penalty:     rules.PenaltyWarning,
 				Message:     "Ikan melintas ke jalur lapak sebelah! Arahkan joran berlawanan (Counter-Steer) agar senar tidak kusut!",
+				MessageCode: "srv_viol_neighbor_tangle",
 				StrikeCount: slot.data.RuleStrikes,
 			})
 			acc.broadcast("FIGHT_EVENT", map[string]any{
@@ -189,6 +190,13 @@ func (r *Room) HandleAttachBait(playerID, reqID, baitID, baitSize string) {
 			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
 				"code":    "ERR_DISQUALIFIED",
 				"message": "Anda telah didiskualifikasi dari sesi turnamen ini akibat pelanggaran aturan.",
+			})
+			return
+		}
+		if acc.bracket != nil && acc.bracket.Enabled && acc.bracket.Stage == "FINAL" && !acc.bracket.FinalistIDs[playerID] {
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_NOT_FINALIST",
+				"message": ErrNotFinalist.Error(),
 			})
 			return
 		}
@@ -316,11 +324,14 @@ func (r *Room) HandleChumRequest(playerID, reqID string, power, dirX, dirZ float
 				Violation:   rules.ViolationIllegalBait,
 				Penalty:     rules.PenaltyWarning,
 				Message:     "Aturan " + pr.VenueName + " melarang Ngebom/Boman Umpan!",
+				MessageCode: "srv_viol_chum_forbidden",
+				MessageArgs: []string{pr.VenueName},
 				StrikeCount: slot.data.RuleStrikes,
 			})
 			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
-				"code":    "ERR_CHUM_FORBIDDEN",
-				"message": "Aturan " + pr.VenueName + " melarang Ngebom/Boman Umpan.",
+				"code":         "ERR_CHUM_FORBIDDEN",
+				"message":      "Aturan " + pr.VenueName + " melarang Ngebom/Boman Umpan.",
+				"message_args": []string{pr.VenueName},
 			})
 			return
 		}
@@ -445,6 +456,13 @@ func (r *Room) HandleCastRequestFull(playerID, reqID string, power, dirX, dirZ, 
 			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
 				"code":    "ERR_DISQUALIFIED",
 				"message": "Anda telah didiskualifikasi dari sesi turnamen ini akibat pelanggaran aturan.",
+			})
+			return
+		}
+		if acc.bracket != nil && acc.bracket.Enabled && acc.bracket.Stage == "FINAL" && !acc.bracket.FinalistIDs[playerID] {
+			acc.sendDirect(slot.sub, reqID, "ERROR", map[string]any{
+				"code":    "ERR_NOT_FINALIST",
+				"message": ErrNotFinalist.Error(),
 			})
 			return
 		}
@@ -1010,6 +1028,11 @@ func (r *Room) HandleLandingRequest(playerID, reqID, encounterID string) {
 				finalized.HasJackpotRibbon,
 				now.UTC(),
 			)
+			if acc.clanWar != nil {
+				acc.clanWar.recordValidCatch(slot.data.ClanTag, finalized.WeightKg)
+				acc.clanWar.recountTeams(acc.members)
+				acc.broadcast("CLAN_WAR_STATE", *acc.clanWar, "")
+			}
 			if r.cfg.HallOfFame != nil {
 				newPondRecord, _ = r.cfg.HallOfFame.ObserveValidCatch(
 					r.cfg.PondID,
@@ -1161,11 +1184,17 @@ func (r *Room) RefreshPlayerProfile(playerID string, prof *database.PlayerProfil
 		slot.data.ClanTag = prof.ClanTag
 		slot.data.VIPTier = prof.VIPTier
 		slot.data.VIPActive = prof.IsVIPActive(time.Now().UTC())
+		wc := prof.WearCap
 		slot.data.Appearance = player.Appearance{
 			AvatarID:          prof.AvatarID,
 			CharacterSkin:     prof.CharacterSkin,
 			HatCosmetic:       prof.HatCosmetic,
 			StarlightCosmetic: prof.StarlightCosmetic,
+			Gender:            prof.Gender,
+			Hairstyle:         prof.Hairstyle,
+			HairColor:         prof.HairColor,
+			SkinTone:          prof.SkinTone,
+			WearCap:           &wc,
 		}
 		slot.data.Equipment = player.EquipmentConfig{
 			RodID:  prof.EquippedRodID,

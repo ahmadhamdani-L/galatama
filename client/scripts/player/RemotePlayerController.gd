@@ -31,6 +31,7 @@ var _lod_frame_counter: int = 0
 var _current_lod_tier: int = 0
 var _lod_stagger_offset: int = 0
 var _distant: MeshInstance3D
+var _distant_mesh_key: int = -1
 var _appearance := {}
 var _equipment := {}
 var _bobber := Vector3.ZERO
@@ -50,8 +51,14 @@ func _ready() -> void:
 func _refresh_distant() -> void:
 	if _distant.visible:
 		_distant.rotation.y = _heading
-		_distant.mesh = preload("res://scripts/player/DistantAngler.gd").seated(
-				absi(player_id.hash()) % 4, is_fighting_remote, rod_equipped or _has_line)
+		var is_stand := (station_id == 0) or _standing_cast
+		var variant := absi(player_id.hash()) % 4
+		var has_rod := rod_equipped or _has_line
+		var next_key := (100 if is_stand else 0) + variant * 4 + int(is_fighting_remote) * 2 + int(has_rod)
+		if next_key != _distant_mesh_key:
+			_distant_mesh_key = next_key
+			var da = preload("res://scripts/player/DistantAngler.gd")
+			_distant.mesh = da.standing(variant, is_fighting_remote, has_rod) if is_stand else da.seated(variant, is_fighting_remote, has_rod)
 
 
 func _update_lod(snapshot := false) -> void:
@@ -59,10 +66,11 @@ func _update_lod(snapshot := false) -> void:
 	var reference := camera.global_position if camera else global_position
 	var dist := global_position.distance_to(reference)
 	var preset := GraphicsSettingsManager.current_preset
-	var limit := float([9.0, 12.0, 16.0][preset])
+	# Keeps immediate left & right neighboring lapaks in full 27-bone rig while collapsing far crowd (both seated & standing!) to 1-draw-call proxies
+	var limit := float([4.2, 5.0, 6.8][preset])
 	# Hysteresis avoids rebuilding the rig repeatedly at the boundary.
-	var far := station_id > 0 and not _standing_cast and dist > limit + (1.5 if _humanoid != null else 0.0)
-	_name_label.visible = not far and dist < 14.0
+	var far := dist > limit + (1.4 if _humanoid != null else 0.0)
+	_name_label.visible = not far and dist < 12.0
 	if _remote_collider != null:
 		_remote_collider.disabled = (station_id > 0) or far
 	if far:
@@ -90,6 +98,14 @@ func _update_lod(snapshot := false) -> void:
 		_humanoid.set_stance(station_id > 0 and _standing_cast)
 		_humanoid.apply_appearance(String(_appearance.get("character_skin", "angler_jacket_blue")),
 				String(_appearance.get("hat_cosmetic", "cap_galatama")), true, player_id + "_" + display_name + "_" + str(station_id))
+		if _appearance.has("gender") or _appearance.has("hairstyle") or _appearance.has("skin_tone"):
+			_humanoid.apply_character_customization(
+				String(_appearance.get("gender", "male")),
+				String(_appearance.get("hairstyle", "short")),
+				String(_appearance.get("hair_color", "jet_black")),
+				String(_appearance.get("skin_tone", "sawo_matang")),
+				bool(_appearance.get("wear_cap", true))
+			)
 		_humanoid.apply_rod_tier_visual(String(_equipment.get("rod_id", "rod_bamboo_starter")))
 		_humanoid.set_rod_visible(rod_equipped or _has_line)
 		_fishing_rig.set_starlight_style(String(_appearance.get("starlight_cosmetic", "starlight_green")))
@@ -102,7 +118,7 @@ func _update_lod(snapshot := false) -> void:
 		else:
 			_fishing_rig.clear_cast()
 			_sync_locomotion_anim()
-	_current_lod_tier = 0 if dist < limit * 0.55 else 1
+	_current_lod_tier = 0 if dist < minf(3.6, limit * 0.55) else 1
 	_humanoid.set_lod_tier(_current_lod_tier, preset <= 1)
 
 
@@ -346,6 +362,9 @@ func _process(delta: float) -> void:
 		global_position = p0.lerp(p1, alpha)
 		if _humanoid != null:
 			_humanoid.rotation.y = lerp_angle(float(s0["yaw"]), float(s1["yaw"]), alpha)
+		elif _distant != null and _distant.visible:
+			_heading = lerp_angle(float(s0["yaw"]), float(s1["yaw"]), alpha)
+			_distant.rotation.y = _heading
 		anim_state = String(s1["anim"])
 	else:
 		var latest: Dictionary = _snapshots[_snapshots.size() - 1]
@@ -353,6 +372,9 @@ func _process(delta: float) -> void:
 		global_position = global_position.lerp(target_pos, minf(1.0, delta * 15.0))
 		if _humanoid != null:
 			_humanoid.rotation.y = lerp_angle(_humanoid.rotation.y, float(latest["yaw"]), minf(1.0, delta * 15.0))
+		elif _distant != null and _distant.visible:
+			_heading = lerp_angle(_heading, float(latest["yaw"]), minf(1.0, delta * 15.0))
+			_distant.rotation.y = _heading
 		anim_state = String(latest["anim"])
 
 	if not is_fighting_remote and not (_fishing_rig != null and _fishing_rig.has_bobber):

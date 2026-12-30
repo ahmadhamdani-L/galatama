@@ -195,9 +195,12 @@ func _handle_inbound_frame(raw_text: String) -> void:
 			var err_code := String(payload.get("code", "ERR_UNKNOWN"))
 			if err_code == "ERR_AUTH_FAILED" and not AuthenticationManager.refresh_token.is_empty():
 				AuthenticationManager.refresh_session()
+			var raw_msg := String(payload.get("message", "unknown protocol error"))
+			var m_args: Array = payload.get("message_args", []) if typeof(payload.get("message_args")) == TYPE_ARRAY else []
+			var loc_msg := LocalizationManager.translate_server_error(err_code, raw_msg, m_args) if (LocalizationManager != null and LocalizationManager.has_method("translate_server_error")) else raw_msg
 			protocol_error.emit(
 				err_code,
-				String(payload.get("message", "unknown protocol error")),
+				loc_msg,
 				req_id
 			)
 		_:

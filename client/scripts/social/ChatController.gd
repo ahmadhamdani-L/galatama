@@ -5,13 +5,19 @@ signal chat_message_received(sender_id: String, display_name: String, clan_tag: 
 signal room_invitation_received(invite_payload: Dictionary)
 signal friends_updated(friends: Array)
 signal clans_updated(clans: Array)
+signal bait_trades_updated(trades: Array)
+signal clan_war_matches_updated(matches: Array)
 signal social_feedback(message: String)
 
 var friends_list: Array = []
 var clans_list: Array = []
+var bait_trades: Array = []
+var clan_war_matches: Array = []
 
 var _http_friends: HTTPRequest
 var _http_clans: HTTPRequest
+var _http_trades: HTTPRequest
+var _http_cw_matches: HTTPRequest
 var _http_action: HTTPRequest
 var _social_queue: Array[Dictionary] = []
 var _social_inflight: bool = false
@@ -20,12 +26,18 @@ var _social_inflight: bool = false
 func _ready() -> void:
 	_http_friends = HTTPRequest.new()
 	_http_clans = HTTPRequest.new()
+	_http_trades = HTTPRequest.new()
+	_http_cw_matches = HTTPRequest.new()
 	_http_action = HTTPRequest.new()
 	add_child(_http_friends)
 	add_child(_http_clans)
+	add_child(_http_trades)
+	add_child(_http_cw_matches)
 	add_child(_http_action)
 	_http_friends.request_completed.connect(_on_friends_loaded)
 	_http_clans.request_completed.connect(_on_clans_loaded)
+	_http_trades.request_completed.connect(_on_trades_loaded)
+	_http_cw_matches.request_completed.connect(_on_cw_matches_loaded)
 	_http_action.request_completed.connect(_on_social_action_done)
 	NetworkManager.message_received.connect(_on_ws_message)
 
@@ -114,6 +126,56 @@ func leave_clan() -> void:
 	_post_social("/api/v1/clans/leave", {})
 
 
+func fetch_bait_trades() -> void:
+	if AuthenticationManager.access_token.is_empty() or _http_trades.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
+		return
+	_http_trades.request(NetworkManager.http_base_url + "/api/v1/social/bait-trades", _auth_headers())
+
+
+func gift_bait(target_user_id: String, item_id: String, qty: int = 1, item_type: String = "bait_ingredient", note: String = "") -> void:
+	_post_social("/api/v1/social/bait-gift", {
+		"target_user_id": target_user_id.strip_edges(),
+		"item_type": item_type,
+		"item_id": item_id,
+		"quantity": clampi(qty, 1, 20),
+		"note": note,
+	})
+
+
+func create_bait_barter(target_user_id: String, offer_id: String, offer_qty: int, req_id: String, req_qty: int, offer_type: String = "bait_ingredient", req_type: String = "bait_ingredient") -> void:
+	_post_social("/api/v1/social/bait-trade", {
+		"target_user_id": target_user_id.strip_edges(),
+		"offer_item_type": offer_type,
+		"offer_item_id": offer_id,
+		"offer_qty": clampi(offer_qty, 1, 20),
+		"request_item_type": req_type,
+		"request_item_id": req_id,
+		"request_qty": clampi(req_qty, 1, 20),
+	})
+
+
+func accept_bait_barter(trade_id: String) -> void:
+	_post_social("/api/v1/social/bait-trade/%s/accept" % trade_id, {})
+
+
+func decline_bait_barter(trade_id: String) -> void:
+	_post_social("/api/v1/social/bait-trade/%s/decline" % trade_id, {})
+
+
+func fetch_clan_war_matches() -> void:
+	if _http_cw_matches.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
+		return
+	_http_cw_matches.request(NetworkManager.http_base_url + "/api/v1/clans/war/matches")
+
+
+func create_clan_war_5v5(pond_id: String = "pond_bogor_vip", opponent_tag: String = "", duration_sec: int = 300) -> void:
+	_post_social("/api/v1/clans/war/match", {
+		"pond_id": pond_id,
+		"opponent_clan_tag": opponent_tag.strip_edges().to_upper(),
+		"duration_seconds": duration_sec,
+	})
+
+
 func _post_social(path: String, body: Dictionary) -> void:
 	if AuthenticationManager.access_token.is_empty():
 		return
@@ -170,17 +232,51 @@ func _on_clans_loaded(_res: int, code: int, _hdrs: PackedStringArray, body: Pack
 		clans_updated.emit(clans_list)
 
 
+func _on_trades_loaded(_res: int, code: int, _hdrs: PackedStringArray, body: PackedByteArray) -> void:
+	if code != 200:
+		return
+	var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
+	if typeof(parsed) == TYPE_DICTIONARY:
+		bait_trades = parsed.get("trades", [])
+		bait_trades_updated.emit(bait_trades)
+
+
+func _on_cw_matches_loaded(_res: int, code: int, _hdrs: PackedStringArray, body: PackedByteArray) -> void:
+	if code != 200:
+		return
+	var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
+	if typeof(parsed) == TYPE_DICTIONARY:
+		clan_war_matches = parsed.get("matches", [])
+		clan_war_matches_updated.emit(clan_war_matches)
+
+
 func _on_social_action_done(_res: int, code: int, _hdrs: PackedStringArray, body: PackedByteArray) -> void:
 	_social_inflight = false
 	var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
 	var d: Dictionary = parsed if typeof(parsed) == TYPE_DICTIONARY else {}
 	if code < 200 or code >= 300:
 		var err_obj: Dictionary = d.get("error", {}) if typeof(d.get("error")) == TYPE_DICTIONARY else {}
-		var emsg := String(err_obj.get("message", "HTTP %d" % code))
+		var err_code := String(err_obj.get("code", ""))
+		var raw_msg := String(err_obj.get("message", "HTTP %d" % code))
+		var emsg := LocalizationManager.translate_server_error(err_code, raw_msg) if (LocalizationManager != null and not err_code.is_empty()) else raw_msg
 		social_feedback.emit(LocalizationManager.t("ctrl_http_fail_fmt", [emsg]) if LocalizationManager != null else ("Gagal: " + emsg))
 		call_deferred("_pump_social_queue")
 		return
-	social_feedback.emit(LocalizationManager.t("soc_action_ok") if LocalizationManager != null else "Aksi sosial berhasil!")
+	if typeof(d.get("room")) == TYPE_DICTIONARY and String(d["room"].get("room_type", "")) == "clan_war_5v5":
+		var rid := String(d["room"].get("room_id", ""))
+		if not rid.is_empty():
+			RoomManager.join_direct_room(rid)
+	if typeof(d.get("trade")) == TYPE_DICTIONARY:
+		var tr: Dictionary = d["trade"]
+		var st := String(tr.get("status", ""))
+		var tt := String(tr.get("trade_type", ""))
+		var fb_key := "barter_gift_ok" if tt == "gift" else ("barter_offer_ok" if st == "pending" else ("barter_accept_ok" if st == "completed" else "barter_decline_ok"))
+		social_feedback.emit(LocalizationManager.t(fb_key) if LocalizationManager != null else "Berhasil!")
+		InventoryController.fetch_inventory()
+	else:
+		social_feedback.emit(LocalizationManager.t("soc_action_ok") if LocalizationManager != null else "Aksi sosial berhasil!")
 	fetch_friends()
 	fetch_clans()
+	fetch_bait_trades()
+	fetch_clan_war_matches()
 	call_deferred("_pump_social_queue")

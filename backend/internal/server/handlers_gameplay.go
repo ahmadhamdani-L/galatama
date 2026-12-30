@@ -775,6 +775,54 @@ func (inst *Instance) handleUpdateMyProfile(w http.ResponseWriter, r *http.Reque
 	})
 }
 
+func (inst *Instance) handleUpdateCharacterAppearance(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	var req struct {
+		Gender    string `json:"gender"`
+		Hairstyle string `json:"hairstyle"`
+		HairColor string `json:"hair_color"`
+		SkinTone  string `json:"skin_tone"`
+		WearCap   *bool  `json:"wear_cap"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "ERR_BAD_JSON", err.Error())
+		return
+	}
+	allowedGender := map[string]bool{"male": true, "female": true}
+	allowedHair := map[string]bool{"short": true, "side_part": true, "ponytail": true, "bob": true}
+	allowedColor := map[string]bool{"jet_black": true, "dark_brown": true, "chestnut": true, "burgundy": true, "ash_silver": true}
+	allowedSkin := map[string]bool{"sawo_matang": true, "cerah": true, "kuning_langsat": true, "eksotis": true}
+	gender := strings.TrimSpace(req.Gender)
+	hair := strings.TrimSpace(req.Hairstyle)
+	hcol := strings.TrimSpace(req.HairColor)
+	skin := strings.TrimSpace(req.SkinTone)
+	if !allowedGender[gender] {
+		gender = "male"
+	}
+	if !allowedHair[hair] {
+		hair = "short"
+	}
+	if !allowedColor[hcol] {
+		hcol = "jet_black"
+	}
+	if !allowedSkin[skin] {
+		skin = "sawo_matang"
+	}
+	wearCap := true
+	if req.WearCap != nil {
+		wearCap = *req.WearCap
+	}
+	prof, err := inst.Store.UpdateCharacterAppearance(r.Context(), claims.Subject, gender, hair, hcol, skin, wearCap)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "ERR_APPEARANCE_UPDATE", err.Error())
+		return
+	}
+	inst.Matchmaking.SyncPlayerProfileInRoom(claims.Subject, prof)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"profile": prof,
+	})
+}
+
 func (inst *Instance) handleDeleteMyAccount(w http.ResponseWriter, r *http.Request) {
 	claims, _ := auth.ClaimsFromContext(r.Context())
 	if roomID := inst.Matchmaking.ResumableRoomForPlayer(claims.Subject); roomID != "" {

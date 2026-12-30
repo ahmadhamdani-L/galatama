@@ -45,6 +45,7 @@ type MemoryStore struct {
 	adTicketStates   map[string]*AdTicketStateRecord
 	seasonPassClaims map[string]bool
 	payoutOutbox     map[string]TournamentPayoutOutboxItem
+	baitTrades       map[string]*BaitTradeRecord
 }
 
 func NewMemoryStore() *MemoryStore {
@@ -87,6 +88,7 @@ func NewMemoryStore() *MemoryStore {
 		adTicketStates:   make(map[string]*AdTicketStateRecord),
 		seasonPassClaims: make(map[string]bool),
 		payoutOutbox:     make(map[string]TournamentPayoutOutboxItem),
+		baitTrades:       make(map[string]*BaitTradeRecord),
 	}
 }
 
@@ -102,6 +104,11 @@ func defaultProfile(userID, displayName string, now time.Time) *PlayerProfile {
 		CharacterSkin:     "angler_jacket_blue",
 		HatCosmetic:       "cap_galatama",
 		StarlightCosmetic: "starlight_green",
+		Gender:            "male",
+		Hairstyle:         "short",
+		HairColor:         "jet_black",
+		SkinTone:          "sawo_matang",
+		WearCap:           true,
 		Level:          1,
 		XP:             0,
 		VIPTier:        0,

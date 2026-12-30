@@ -143,6 +143,47 @@ func NewBoard(mode RankingMode) *Board {
 	}
 }
 
+// Reset clears round entries cleanly (used when transitioning from Qualifier to Grand Final).
+func (b *Board) Reset() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.entries = make(map[string]*Entry)
+}
+
+// DualAwards holds the two official Galatama championship winners in Grand Final:
+// Total Weight Champion ("Juara Total Berat") and Heaviest Babon Champion ("Juara Indukan Terberat").
+type DualAwards struct {
+	TotalWeightChampion   *Entry `json:"total_weight_champion,omitempty"`
+	HeaviestBabonChampion *Entry `json:"heaviest_babon_champion,omitempty"`
+}
+
+func (b *Board) DualAwardsSnapshot() DualAwards {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	var bestTotal *Entry
+	var bestSingle *Entry
+	for _, e := range b.entries {
+		if e.TotalCatchCount <= 0 {
+			continue
+		}
+		cp := *e
+		if bestTotal == nil || cp.TotalWeightKg > bestTotal.TotalWeightKg ||
+			(cp.TotalWeightKg == bestTotal.TotalWeightKg && cp.PlayerID < bestTotal.PlayerID) {
+			t := cp
+			bestTotal = &t
+		}
+		if bestSingle == nil || cp.BestFishKg > bestSingle.BestFishKg ||
+			(cp.BestFishKg == bestSingle.BestFishKg && cp.PlayerID < bestSingle.PlayerID) {
+			s := cp
+			bestSingle = &s
+		}
+	}
+	return DualAwards{
+		TotalWeightChampion:   bestTotal,
+		HeaviestBabonChampion: bestSingle,
+	}
+}
+
 func (b *Board) RecordCatch(playerID, displayName, avatarID, species string, weightKg float64, caughtAt time.Time) {
 	b.RecordCatchWithMeta(playerID, displayName, avatarID, species, weightKg, 0, false, caughtAt)
 }
