@@ -153,6 +153,11 @@ static func get_offline_pond_rules(pond_id: String) -> Dictionary:
 		return presets[pond_id]
 	var fallback: Dictionary = presets["pond_jakarta_lele"].duplicate(true)
 	fallback["pond_id"] = pond_id
+	fallback["venue_name"] = {
+		"pond_bogor_vip": "Telaga Babon Bogor VIP",
+		"pond_cikole": "Pemancingan Cikole Asri",
+		"pond_bekasi": "Arena Master Monster Bekasi",
+	}.get(pond_id, pond_id)
 	fallback["prohibited_ingredients"] = []
 	if pond_id == "pond_bogor_vip":
 		fallback["allow_chumming_boman"] = false

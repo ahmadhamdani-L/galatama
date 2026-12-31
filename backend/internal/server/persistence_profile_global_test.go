@@ -82,6 +82,38 @@ func runPersistenceAndGlobalRankSuite(t *testing.T, store database.Store, coord 
 	}
 	adRes.Body.Close()
 
+	// Record a real 14.2 kg trophy catch so this player ranks deterministically in Top 50 even on a populated Postgres DB,
+	// and also verifies Achievements + Public Player Profile inspection across server restarts.
+	encID := "enc_persist_" + uid
+	_, _, _, _, err := store.RecordLandedCatch(context.Background(), database.FishingAttempt{
+		EncounterID:     encID,
+		UserID:          uid,
+		PondID:          "pond_jakarta_lele",
+		StationNumber:   14,
+		RodID:           "rod_bambu_basic",
+		Outcome:         "landed",
+		SpeciesID:       "lele_master",
+		WeightKg:        14.20,
+		FightDurationMs: 12400,
+	}, database.CatchRecord{
+		EncounterID:  encID,
+		UserID:       uid,
+		PondID:       "pond_jakarta_lele",
+		SpeciesID:    "lele_master",
+		SpeciesName:  "Lele Galatama Sangkuriang",
+		IsValidCatch: true,
+		HookLocation: "mouth",
+		Rarity:       "rare",
+		WeightKg:     14.20,
+		LengthCm:     88.0,
+		IsTrophy:     true,
+		GoldAwarded:  560,
+		XPAwarded:    120,
+	}, "idemp_catch_"+uid)
+	if err != nil {
+		t.Fatalf("RecordLandedCatch failed: %v", err)
+	}
+
 	// Shut down Instance 1 -> simulate full server restart with fresh in-memory RetentionService & MonetizationService!
 	ts1.Close()
 
@@ -112,35 +144,6 @@ func runPersistenceAndGlobalRankSuite(t *testing.T, store database.Store, coord 
 	decodeBody(t, stResp, &adStOut)
 	if adStOut.AdTicketStatus.AdsWatchedTowardNext != 1 {
 		t.Fatalf("expected watched_toward_next=1 persisted after restart, got %+v", adStOut.AdTicketStatus)
-	}
-
-	// Record a real 14.2 kg trophy catch so this player ranks deterministically in Top 50 even on a populated Postgres DB,
-	// and also verifies Achievements + Public Player Profile inspection across server restarts.
-	encID := "enc_persist_" + uid
-	_, _, _, _, err = store.RecordLandedCatch(context.Background(), database.FishingAttempt{
-		EncounterID:     encID,
-		UserID:          uid,
-		PondID:          "pond_jakarta_lele",
-		StationNumber:   14,
-		RodID:           "rod_bambu_basic",
-		Outcome:         "landed",
-		SpeciesID:       "lele_master",
-		WeightKg:        14.20,
-		FightDurationMs: 12400,
-	}, database.CatchRecord{
-		EncounterID: encID,
-		UserID:      uid,
-		PondID:      "pond_jakarta_lele",
-		SpeciesID:   "lele_master",
-		Rarity:      "rare",
-		WeightKg:    14.20,
-		LengthCm:    88.0,
-		IsTrophy:    true,
-		GoldAwarded: 560,
-		XPAwarded:   120,
-	}, "idemp_catch_"+uid)
-	if err != nil {
-		t.Fatalf("RecordLandedCatch failed: %v", err)
 	}
 
 	// Verify GET /api/v1/leaderboard/global returns our renamed player & valid RankTier
@@ -175,14 +178,23 @@ func runPersistenceAndGlobalRankSuite(t *testing.T, store database.Store, coord 
 	}
 	var recOut struct {
 		Records []struct {
-			PondID     string  `json:"pond_id"`
-			HolderName string  `json:"holder_name"`
-			WeightKg   float64 `json:"weight_kg"`
+			PondID      string  `json:"pond_id"`
+			HolderName  string  `json:"holder_name"`
+			StationID   int     `json:"station_id"`
+			SpeciesName string  `json:"species_name"`
+			WeightKg    float64 `json:"weight_kg"`
 		} `json:"records"`
 	}
 	decodeBody(t, recResp, &recOut)
-	if len(recOut.Records) < 5 {
-		t.Fatalf("expected >=5 pond records from HallOfFame, got %d", len(recOut.Records))
+	found = false
+	for _, record := range recOut.Records {
+		if record.PondID == "pond_jakarta_lele" && record.HolderName == "JuraganSubang" &&
+			record.WeightKg == 14.20 && record.StationID == 14 && record.SpeciesName == "Lele Galatama Sangkuriang" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("missing persisted Jakarta catch after restart: %+v", recOut.Records)
 	}
 
 	// Security regression test: WS EQUIP_STATE MUST NOT allow spoofing unowned rod_id or cosmetics!

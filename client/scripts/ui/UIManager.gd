@@ -455,7 +455,7 @@ func _process(delta: float) -> void:
 		if _location_pill.visible != show_location:
 			_location_pill.visible = show_location
 		if _solo_cup_widget != null and RoomManager.current_mode == RoomManager.GameMode.SINGLEPLAYER_PRACTICE:
-			var hide_solo: bool = (_tutorial_overlay != null and _tutorial_overlay.visible) or (_fishing_panel._phase_mode in ["biting", "fighting"])
+			var hide_solo: bool = _fishing_panel._weigh_card.visible or (_tutorial_overlay != null and _tutorial_overlay.visible) or (_fishing_panel._phase_mode in ["biting", "fighting"])
 			var target_vis: bool = (not hide_solo) and _ingame_hud_root.visible
 			if _solo_cup_widget.visible != target_vis:
 				_solo_cup_widget.visible = target_vis
@@ -2700,7 +2700,7 @@ func _open_zero_ticket_modal() -> void:
 			AudioManager.play_ui_tap()
 			_zero_ticket_modal.visible = false
 			if _drawer_modal != null and _drawer_modal.has_method("open_tab"):
-				_drawer_modal.open_tab("shop")
+				_drawer_modal.open_tab(2)
 		)
 		vb.add_child(_zero_ticket_shop_btn)
 
@@ -3777,7 +3777,8 @@ func _handle_android_back_button() -> void:
 		_close_rules_modal()
 		return
 	if _drawer_modal != null and _drawer_modal.visible:
-		_drawer_modal.visible = false
+		if not _drawer_modal.close_photo_preview():
+			_drawer_modal.visible = false
 		return
 	if _racik_overlay != null and _racik_overlay.visible:
 		_racik_overlay.visible = false
@@ -3841,7 +3842,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_close_rules_modal()
 				get_viewport().set_input_as_handled()
 			elif _drawer_modal != null and _drawer_modal.visible:
-				_drawer_modal.visible = false
+				if not _drawer_modal.close_photo_preview():
+					_drawer_modal.visible = false
 				get_viewport().set_input_as_handled()
 			elif _racik_overlay != null and _racik_overlay.visible:
 				_racik_overlay.visible = false

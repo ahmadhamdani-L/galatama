@@ -121,6 +121,8 @@ func _ready() -> void:
 func _init_native_mobile_plugins() -> void:
 	if not Engine.has_singleton("Galatama"):
 		return
+	# Android's Java singleton dispatches @UsedByGodot calls dynamically.
+	# Object.has_method() returns false even for registered plugin methods.
 	_native = Engine.get_singleton("Galatama")
 	_native.connect("mobile_event", _on_mobile_event)
 	AuthenticationManager.auth_succeeded.connect(func(_p):
@@ -199,6 +201,8 @@ func show_ad_privacy_options() -> void:
 func _on_mobile_event(kind: String, a: String, b: String, c: String) -> void:
 	var uid := AuthenticationManager.player_id
 	match kind:
+		"share_failed":
+			action_feedback.emit(LocalizationManager.t("album_share_failed"))
 		"google":
 			if a == "link" and uid == _google_link_uid and not uid.is_empty():
 				AuthenticationManager.link_guest_to_google(b)
@@ -313,10 +317,7 @@ func _preload_interstitial_ad() -> void:
 	if _admob_plugin == null or is_vip_ad_free() or not AdMobCfg.is_interstitial_configured():
 		return
 	var unit_id := AdMobCfg.get_active_interstitial_unit_id()
-	if _admob_plugin.has_method("load_interstitial_ad"):
-		_admob_plugin.call("load_interstitial_ad", unit_id)
-	elif _admob_plugin.has_method("load_interstitial"):
-		_admob_plugin.call("load_interstitial", unit_id)
+	_admob_plugin.call("load_interstitial_ad", unit_id)
 
 
 func watch_rewarded_ad_for_ticket() -> bool:
@@ -360,10 +361,7 @@ func maybe_show_polite_interstitial(reason: String = "post_podium_lobby", now_un
 	_save_ad_pacing_state()
 	if _admob_plugin != null:
 		var unit_id := AdMobCfg.get_active_interstitial_unit_id()
-		if _admob_plugin.has_method("show_interstitial_ad"):
-			_admob_plugin.call("show_interstitial_ad", unit_id)
-		elif _admob_plugin.has_method("show_interstitial"):
-			_admob_plugin.call("show_interstitial")
+		_admob_plugin.call("show_interstitial_ad", unit_id)
 	interstitial_shown.emit(reason)
 	return true
 
@@ -618,7 +616,7 @@ func _on_ret_completed(_res: int, code: int, _hdrs: PackedStringArray, body: Pac
 
 
 func purchase_google_play_sku(product_sku: String) -> void:
-	if _billing_plugin != null and _billing_plugin.has_method("purchase"):
+	if _billing_plugin != null:
 		_billing_plugin.call("purchase", product_sku)
 		action_feedback.emit(LocalizationManager.t("ctrl_billing_opening", [product_sku]) if LocalizationManager != null else ("Membuka Google Play Billing (%s)..." % product_sku))
 	else:

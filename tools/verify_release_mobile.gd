@@ -3,9 +3,25 @@ extends SceneTree
 
 class BillingStub extends RefCounted:
 	var consumed: Array[String] = []
+	var purchased_skus: Array[String] = []
+	var loaded_interstitials: Array[String] = []
+	var shown_interstitials: Array[String] = []
+	var reward_calls: Array[Dictionary] = []
 
 	func consume(token: String) -> void:
 		consumed.append(token)
+
+	func purchase(sku: String) -> void:
+		purchased_skus.append(sku)
+
+	func load_interstitial_ad(unit: String) -> void:
+		loaded_interstitials.append(unit)
+
+	func show_interstitial_ad(unit: String) -> void:
+		shown_interstitials.append(unit)
+
+	func reward(unit: String, uid: String, data: String) -> void:
+		reward_calls.append({"unit": unit, "uid": uid, "data": data})
 
 
 var checks := 0
@@ -71,6 +87,19 @@ func _run() -> void:
 		inventory._on_mut_completed(0, 200, PackedStringArray(), JSON.stringify({"purchase": receipt}).to_utf8_buffer())
 		_check(billing.consumed.size() == (1 if status == "fulfilled" else 0), "consumption after " + status)
 	_check(billing.consumed == ["qa-token"], "correct token consumed")
+	# Simulate direct Android plugin calls (purchase, interstitial load/show, rewarded ad)
+	inventory.purchase_google_play_sku(sku)
+	_check(billing.purchased_skus == [sku], "purchase calls native plugin directly")
+	inventory._admob_plugin = billing
+	inventory.ad_ticket_status["vip_ad_free"] = false
+	inventory.ad_session_count = 3
+	inventory._last_interstitial_unix = 0.0
+	inventory._preload_interstitial_ad()
+	_check(billing.loaded_interstitials.size() == 1, "interstitial preload calls native plugin directly")
+	_check(inventory.maybe_show_polite_interstitial("qa_podium", 20000.0) and billing.shown_interstitials.size() == 1, "interstitial show calls native plugin directly")
+	_check(inventory.watch_rewarded_ad("double_catch_gold", "catch_sim_1") and billing.reward_calls.size() == 1 and billing.reward_calls[0]["data"] == "double_catch_gold:catch_sim_1", "rewarded ad calls native plugin directly with SSV custom_data")
+	inventory._billing_plugin = null
+	inventory._admob_plugin = null
 	audio.set_process(false)
 	for stream in audio.find_children("*", "AudioStreamPlayer", true, false):
 		stream.stop()

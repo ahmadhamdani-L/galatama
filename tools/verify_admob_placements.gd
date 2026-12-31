@@ -156,6 +156,10 @@ func _run() -> void:
 	_check(not joined and ui._zero_ticket_modal != null and ui._zero_ticket_modal.visible, "Zero-ticket tournament tap opens Quick Ad/Shop modal instead of failing silently")
 	ui._handle_android_back_button()
 	_check(not ui._zero_ticket_modal.visible, "Android Back button cleanly closes Zero-Ticket modal")
+	ui._ensure_ticket_or_show_popup("tournament")
+	ui._zero_ticket_shop_btn.pressed.emit()
+	_check(ui._drawer_modal.visible and ui._drawer_modal._active_tab == 2, "Empty ticket popup opens the shop tab")
+	ui._handle_android_back_button()
 	econ.ticket_balance = 2
 	_check(ui._ensure_ticket_or_show_popup("tournament"), "Tournament join proceeds normally when ticket_balance > 0")
 

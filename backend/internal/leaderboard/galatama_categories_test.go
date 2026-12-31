@@ -39,15 +39,22 @@ func TestGalatamaCategoriesAndHallOfFame(t *testing.T) {
 	}
 
 	hof := NewHallOfFame()
+	if len(hof.ListRecords()) != 0 {
+		t.Fatal("an empty pond must not have a record holder")
+	}
+	hof.RestoreRecord(PondRecordEntry{PondID: "pond_jakarta_lele", HolderName: "Ayu", WeightKg: 9.840, UpdatedUnix: 1234})
 	broken, rec := hof.ObserveValidCatch("pond_jakarta_lele", "Budi", "Lele Galatama Sangkuriang", 6.200, 12)
-	if broken {
+	if broken || rec.HolderName != "Ayu" || rec.UpdatedUnix != 1234 {
 		t.Fatalf("6.200 kg should not break historic 9.840 kg Jakarta record")
 	}
 	broken, rec = hof.ObserveValidCatch("pond_jakarta_lele", "Lelouch", "Lele Galatama Sangkuriang", 10.425, 23)
 	if !broken || rec.HolderName != "Lelouch" || rec.WeightKg != 10.425 {
 		t.Fatalf("expected 10.425 kg to set new Jakarta Hall of Fame record, got broken=%v rec=%+v", broken, rec)
 	}
-	if len(hof.ListRecords()) < 5 {
-		t.Fatalf("expected all 5 venues in Hall of Fame list")
+	if rows := hof.ListRecords(); len(rows) != 1 || rows[0].VenueName != "Kolam Utama Galatama Lele Jakarta" {
+		t.Fatalf("expected only the recorded venue, got %+v", rows)
+	}
+	if ok, _ := hof.ObserveValidCatch("pond_subang", "Budi", "Ikan Mas", 2.4, 9); !ok {
+		t.Fatal("first valid catch should set the record even at 2.4 kg")
 	}
 }

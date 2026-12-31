@@ -1,7 +1,11 @@
 package com.godot.game;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.Intent;
+import android.net.Uri;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 import androidx.credentials.*;
 import androidx.credentials.exceptions.GetCredentialException;
 import com.android.billingclient.api.*;
@@ -12,6 +16,7 @@ import com.google.android.libraries.identity.googleid.*;
 import com.google.android.ump.*;
 import org.godotengine.godot.Godot;
 import org.godotengine.godot.plugin.*;
+import java.io.File;
 import java.util.*;
 
 /** Android-only operations. The Go server owns all purchases and rewarded credits. */
@@ -25,6 +30,33 @@ public final class Galatama extends GodotPlugin {
         runOnRenderThread(() -> emitSignal("mobile_event", kind, a, b, c));
     }
     private void error(String msg) { event("error", msg, "", ""); }
+
+    @UsedByGodot public void share_trophy(String filename, String caption) {
+        runOnUiThread(() -> {
+            Activity host = getActivity();
+            if (host == null || !filename.matches("galatama_babon_[0-9]+\\.png")) {
+                event("share_failed", "", "", "");
+                return;
+            }
+            // Godot's manifest already registers a FileProvider for app-private files.
+            File photo = new File(new File(host.getFilesDir(), "babon_photos"), filename);
+            try {
+                if (!photo.isFile()) {
+                    event("share_failed", "", "", "");
+                    return;
+                }
+                Uri uri = FileProvider.getUriForFile(host, host.getPackageName() + ".fileprovider", photo);
+                Intent share = new Intent(Intent.ACTION_SEND).setType("image/png")
+                    .putExtra(Intent.EXTRA_STREAM, uri)
+                    .putExtra(Intent.EXTRA_TEXT, caption)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                share.setClipData(ClipData.newUri(host.getContentResolver(), filename, uri));
+                host.startActivity(Intent.createChooser(share, null));
+            } catch (RuntimeException e) {
+                event("share_failed", "", "", "");
+            }
+        });
+    }
 
     @UsedByGodot public void google(String webClient, String purpose) {
         runOnUiThread(() -> {

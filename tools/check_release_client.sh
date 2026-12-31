@@ -42,6 +42,7 @@ run_test verify_all_upgrades_e2e PASS_ALL_UPGRADES_E2E
 run_test verify_mobile_fishing FISHING_QA
 run_test verify_new_features NEW_FEATURES_QA
 run_test verify_release_mobile RELEASE_MOBILE_QA
+run_test verify_trophy_album TROPHY_ALBUM_QA
 
 env -i PATH="$PATH" SERVER_ADDR="$host" APP_ENV=development "$qa/server" >"$qa/server.log" 2>&1 &
 pid=$!

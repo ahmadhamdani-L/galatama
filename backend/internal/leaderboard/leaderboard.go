@@ -5,6 +5,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"galatama/backend/internal/rules"
 )
 
 type RankingMode string
@@ -62,44 +64,41 @@ type HallOfFame struct {
 }
 
 func NewHallOfFame() *HallOfFame {
-	nowU := time.Now().Unix()
-	return &HallOfFame{
-		records: map[string]PondRecordEntry{
-			"pond_jakarta_lele": {PondID: "pond_jakarta_lele", VenueName: "Kolam Utama Galatama Lele Jakarta", HolderName: "H. Ridwan Kemayoran", SpeciesName: "Lele Galatama Sangkuriang", WeightKg: 9.840, StationID: 12, UpdatedUnix: nowU},
-			"pond_subang":       {PondID: "pond_subang", VenueName: "Kolam Galatama Subang Jaya", HolderName: "Kang Asep Subang", SpeciesName: "Ikan Mas Indukan Babon", WeightKg: 8.920, StationID: 7, UpdatedUnix: nowU},
-			"pond_bogor_vip":    {PondID: "pond_bogor_vip", VenueName: "Telaga Babon Bogor VIP", HolderName: "Koh Hendra Pajajaran", SpeciesName: "Ikan Patin Sungai Master", WeightKg: 11.450, StationID: 21, UpdatedUnix: nowU},
-			"pond_cikole":       {PondID: "pond_cikole", VenueName: "Pemancingan Cikole Asri", HolderName: "Mang Deden Lembang", SpeciesName: "Ikan Mas Indukan Babon", WeightKg: 9.310, StationID: 34, UpdatedUnix: nowU},
-			"pond_bekasi":       {PondID: "pond_bekasi", VenueName: "Arena Master Monster Bekasi", HolderName: "Bang Baim Patriot", SpeciesName: "Lele Galatama Sangkuriang", WeightKg: 10.680, StationID: 44, UpdatedUnix: nowU},
-		},
-	}
+	return &HallOfFame{records: make(map[string]PondRecordEntry)}
 }
 
-func (h *HallOfFame) ObserveValidCatch(pondID, holderName, speciesName string, weightKg float64, stationID int) (broken bool, rec PondRecordEntry) {
-	if h == nil || pondID == "" || weightKg <= 0 {
+// RestoreRecord keeps the catch time from storage instead of dating old catches at startup.
+func (h *HallOfFame) RestoreRecord(rec PondRecordEntry) {
+	h.observe(rec)
+}
+
+func (h *HallOfFame) ObserveValidCatch(pondID, holderName, speciesName string, weightKg float64, stationID int) (bool, PondRecordEntry) {
+	return h.observe(PondRecordEntry{
+		PondID: pondID, HolderName: holderName, SpeciesName: speciesName,
+		WeightKg: weightKg, StationID: stationID, UpdatedUnix: time.Now().Unix(),
+	})
+}
+
+func (h *HallOfFame) observe(next PondRecordEntry) (bool, PondRecordEntry) {
+	next.WeightKg = math.Round(next.WeightKg*1000) / 1000
+	if h == nil || next.PondID == "" || next.WeightKg <= 0 {
 		return false, PondRecordEntry{}
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	cur, ok := h.records[pondID]
-	wRound := math.Round(weightKg*1000) / 1000
-	if !ok || wRound > cur.WeightKg {
-		venue := cur.VenueName
-		if venue == "" {
-			venue = pondID
-		}
-		next := PondRecordEntry{
-			PondID:      pondID,
-			VenueName:   venue,
-			HolderName:  holderName,
-			SpeciesName: speciesName,
-			WeightKg:    wRound,
-			StationID:   stationID,
-			UpdatedUnix: time.Now().Unix(),
-		}
-		h.records[pondID] = next
-		return true, next
+	cur, ok := h.records[next.PondID]
+	if ok && next.WeightKg <= cur.WeightKg {
+		return false, cur
 	}
-	return false, cur
+	next.VenueName = cur.VenueName
+	if next.VenueName == "" {
+		next.VenueName = rules.DefaultPondRulePresets()[next.PondID].VenueName
+		if next.VenueName == "" {
+			next.VenueName = next.PondID
+		}
+	}
+	h.records[next.PondID] = next
+	return true, next
 }
 
 func (h *HallOfFame) ListRecords() []PondRecordEntry {

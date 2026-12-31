@@ -961,12 +961,16 @@ func (m *MemoryStore) ListPondBestCatches(_ context.Context) ([]PondRecordRow, e
 			if p, pok := m.profiles[c.UserID]; pok && p.DisplayName != "" {
 				holder = p.DisplayName
 			}
+			station := 0
+			if attempt := m.attempts[c.EncounterID]; attempt != nil {
+				station = attempt.StationNumber
+			}
 			best[c.PondID] = PondRecordRow{
 				PondID:      c.PondID,
 				HolderName:  holder,
 				SpeciesName: c.SpeciesName,
 				WeightKg:    math.Round(c.WeightKg*1000) / 1000,
-				StationID:   0,
+				StationID:   station,
 				UpdatedUnix: c.CaughtAt.Unix(),
 			}
 		}

@@ -93,7 +93,10 @@ func NewManager(
 		hydCtx, cancel := context.WithTimeout(rootCtx, 3*time.Second)
 		if rows, err := store.ListPondBestCatches(hydCtx); err == nil {
 			for _, row := range rows {
-				hof.ObserveValidCatch(row.PondID, row.HolderName, row.SpeciesName, row.WeightKg, row.StationID)
+				hof.RestoreRecord(leaderboard.PondRecordEntry{
+					PondID: row.PondID, HolderName: row.HolderName, SpeciesName: row.SpeciesName,
+					WeightKg: row.WeightKg, StationID: row.StationID, UpdatedUnix: row.UpdatedUnix,
+				})
 			}
 		} else if logger != nil {
 			logger.Warn("hall_of_fame_hydrate_failed", "error", err)

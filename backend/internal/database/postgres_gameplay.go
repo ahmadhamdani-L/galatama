@@ -1097,9 +1097,10 @@ func (s *PostgresStore) ListPondBestCatches(ctx context.Context) ([]PondRecordRo
 			COALESCE(pp.display_name, 'Pemancing'),
 			cr.species_name,
 			cr.weight_kg::float8,
-			0,
+			COALESCE(fh.station_number, 0),
 			EXTRACT(EPOCH FROM cr.caught_at)::bigint
 		FROM catch_records cr
+		LEFT JOIN fishing_history fh ON fh.encounter_id = cr.encounter_id
 		LEFT JOIN player_profiles pp ON pp.user_id = cr.user_id
 		WHERE cr.is_valid_catch = TRUE AND cr.pond_id <> ''
 		ORDER BY cr.pond_id, cr.weight_kg DESC, cr.caught_at ASC

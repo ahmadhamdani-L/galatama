@@ -849,7 +849,7 @@ func request_landing() -> void:
 				}]
 				_lb_ctrl.leaderboard_updated.emit("heaviest_single", _lb_ctrl.entries)
 			elif not is_valid:
-				rule_violation_received.emit({"violated": true, "violation": "foul_hook", "penalty": "invalid_catch", "message": notes})
+				rule_violation_received.emit({"violated": true, "violation": "foul_hook", "penalty": "invalid_catch", "message": notes, "message_code": "srv_viol_foul_hook", "message_args": [h_loc]})
 			landing_completed.emit(payload)
 			line_cleared.emit("offline_local", "landed")
 		return

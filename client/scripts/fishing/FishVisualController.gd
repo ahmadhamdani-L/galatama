@@ -214,7 +214,7 @@ static func apply_fish_morphology(fish_instance: Node3D, size_tier: String, weig
 			skel.set_bone_pose_scale(head_idx, Vector3(head_broad, 1.0, 1.0))
 
 
-static func resolve_species_key(species_or_family: String) -> String:
+static func resolve_species_key(species_or_family: String, fallback := "lele") -> String:
 	var low := species_or_family.to_lower()
 	if "arapaima" in low:
 		return "arapaima"
@@ -222,15 +222,15 @@ static func resolve_species_key(species_or_family: String) -> String:
 		return "gurame"
 	if "nila" in low or "tilapia" in low:
 		return "nila"
+	if "patin" in low or "jambal" in low or "pangasius" in low:
+		return "patin"
 	if "lele" in low or "catfish" in low:
 		return "lele"
-	if "patin" in low:
-		return "patin"
 	if "bawal" in low or "pacu" in low:
 		return "bawal"
-	if "ikan_mas" in low or "carp" in low or low == "mas":
+	if "ikan_mas" in low or "ikan mas" in low or "carp" in low or low == "mas":
 		return "carp"
-	return "lele"
+	return fallback
 
 
 static func scene_for_species(species_key: String) -> PackedScene:
@@ -292,6 +292,8 @@ static func apply_lifelike_wet_shader(fish_instance: Node3D, species_spec: Varia
 				sh.set_shader_parameter("albedo_tex", sp_tex)
 			if "Fin" in rname:
 				sh.set_shader_parameter("species_kind", 2)
+				if bmat is BaseMaterial3D:
+					sh.set_shader_parameter("primary_tint", bmat.albedo_color)
 			elif skey == "carp":
 				sh.set_shader_parameter("species_kind", 1)
 			elif skey == "patin":
@@ -422,7 +424,9 @@ func show_landed_fish_inspection(cam: Camera3D, payload: Dictionary) -> void:
 		hide_active_fight_fish()
 		return
 
-	var sp_id := String(payload.get("species_id", "lele_master"))
+	var sp_id := String(payload.get("species_id", ""))
+	if sp_id.is_empty():
+		sp_id = String(payload.get("species_name", ""))
 	var size_tier := String(payload.get("size_tier", "large"))
 	var weight_kg := float(payload.get("weight_kg", 4.8))
 	var hook_loc := String(payload.get("hook_location", "mouth"))
@@ -514,7 +518,9 @@ func show_landed_fish_inspection(cam: Camera3D, payload: Dictionary) -> void:
 	_inspect_user_yaw = 0.0
 	if _inspect_turntable != null:
 		_inspect_turntable.rotation = Vector3.ZERO
-	active_model.position = Vector3(0.015, 0.068 + 0.052 * active_model.scale.y, 0.46)
+	var mesh := active_model.find_child("*Mesh", true, false) as MeshInstance3D
+	var center_z := -mesh.get_aabb().get_center().z * active_model.scale.z
+	active_model.position = Vector3(0.015, 0.068 + 0.052 * active_model.scale.y, center_z)
 	active_model.rotation_degrees = Vector3(0.0, 0.0, -8.0)
 	_inspect_hook_pin.position += active_model.position
 	if _inspect_ribbon_tag != null and _inspect_ribbon_tag.visible:
@@ -530,7 +536,14 @@ func show_landed_fish_inspection(cam: Camera3D, payload: Dictionary) -> void:
 	_inspect_root.global_position = st_pos + Vector3(1.10, 1.02, -1.60).rotated(Vector3.UP, yaw)
 	_display.text = LocalizationManager.format_weight_kg(weight_kg, true) if LocalizationManager != null else ("%.2f KG" % weight_kg).replace(".", ",")
 	_inspect_root.visible = true
-	_scale_cam.position = Vector3(1.64, 0.48, 0.16)
+	# Leave the right-hand weigh card clear of the fish, also on narrow tablets.
+	var viewport_size := get_viewport().get_visible_rect().size
+	var free_ratio := maxf(0.45, (viewport_size.x - 456.0) / viewport_size.y)
+	var length_m := mesh.get_aabb().size.z * active_model.scale.z
+	var zoom := maxf(1.0, length_m / (free_ratio * 1.04))
+	var focus := Vector3(0.0, 0.24, -0.44)
+	_scale_cam.position = focus + Vector3(1.64, 0.24, 0.60) * zoom
+	_scale_cam.h_offset = 0.405 * zoom
 	_scale_cam.look_at(_inspect_root.to_global(Vector3(0.0, 0.24, -0.44)), Vector3.UP)
 	_inspect_timer = 6.2
 
@@ -541,6 +554,11 @@ func show_landed_fish_inspection(cam: Camera3D, payload: Dictionary) -> void:
 			RoomManager.set_remote_nameplates_visible(false)
 			_scale_cam.make_current()
 	)
+
+
+func keep_inspection_visible(seconds: float) -> void:
+	if _inspect_timer > 0.0:
+		_inspect_timer = maxf(_inspect_timer, seconds + 0.4)
 
 
 func rotate_inspected_fish_yaw(delta_rad: float) -> void:

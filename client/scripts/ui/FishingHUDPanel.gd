@@ -3,6 +3,8 @@ extends Control
 ## Curved Segmented Power/Tension Arc Gauge ("Power 78%"), Waiting Anticipation Pills
 ## ("Menunggu ikan makan..." & "Perhatikan gerakan pelampung!"), and Official Judge Weigh-In / Hook Validation Card.
 
+const TrophyPhoto := preload("res://scripts/ui/TrophyPhoto.gd")
+const Album := preload("res://scripts/ui/TrophyAlbum.gd")
 const Widgets := preload("res://scripts/ui/PremiumWidgets.gd")
 
 signal open_racik_umpan_requested()
@@ -43,6 +45,7 @@ var _shutter_flash: ColorRect
 var _chum_used_local: int = 0
 var _last_photo_path: String = ""
 var _last_weigh_meta: Dictionary = {}
+var _photo_in_progress := false
 var _strike_sweet_green: ColorRect
 var _strike_sweet_gold: ColorRect
 var _strike_late_red: ColorRect
@@ -1175,53 +1178,38 @@ func _apply_colorblind_palette(enabled: bool) -> void:
 
 
 func _on_save_trophy_photo_pressed() -> void:
-	AudioManager.play_camera_shutter()
-	if _shutter_flash != null:
-		_shutter_flash.visible = true
-		_shutter_flash.color = Color(1.0, 1.0, 1.0, 0.76)
-		var tw := create_tween()
-		tw.tween_property(_shutter_flash, "color:a", 0.0, 0.24)
-		tw.tween_callback(func(): _shutter_flash.visible = false)
-	var dir_abs := ProjectSettings.globalize_path("user://babon_photos")
-	DirAccess.make_dir_recursive_absolute(dir_abs)
-	var ts_ms := Time.get_ticks_msec()
-	var fname := "galatama_babon_%d.png" % ts_ms
-	var full_path := dir_abs.path_join(fname)
-	var img := get_viewport().get_texture().get_image()
-	if img != null:
-		img.save_png(full_path)
-	_last_photo_path = full_path
-	_append_trophy_album_entry(fname, full_path)
-	if _photo_btn != null:
-		_photo_btn.text = LocalizationManager.t("weigh_photo_saved") if LocalizationManager != null else "✓ Foto Tersimpan!"
-	if _weigh_notes_lbl != null:
-		_weigh_notes_lbl.text = LocalizationManager.t("album_saved_toast") if LocalizationManager != null else ("📸 Foto Babon tersimpan (%s)" % fname)
+	if _photo_in_progress or _photo_btn.disabled or not _weigh_card.visible or _last_weigh_meta.is_empty():
+		return
+	_photo_in_progress = true
+	_photo_btn.disabled = true
 	_weigh_timer = maxf(_weigh_timer, 7.5)
-
-
-func _append_trophy_album_entry(fname: String, full_path: String) -> void:
-	var idx_path := ProjectSettings.globalize_path("user://babon_photos/album_index.json")
-	var items: Array = []
-	if FileAccess.file_exists(idx_path):
-		var raw := FileAccess.get_file_as_string(idx_path)
-		var parsed: Variant = JSON.parse_string(raw)
-		if typeof(parsed) == TYPE_ARRAY:
-			items = parsed
-	items.push_front({
-		"file": fname,
-		"path": full_path,
-		"species": String(_last_weigh_meta.get("species", "Lele Galatama")),
-		"weight_kg": float(_last_weigh_meta.get("weight_kg", 0.0)),
-		"pond": String(_last_weigh_meta.get("pond", RoomManager.active_pond_rules.get("venue_name", "Galatama"))),
-		"valid": bool(_last_weigh_meta.get("valid", true)),
-		"saved_at": Time.get_datetime_string_from_system(),
-	})
-	if items.size() > 30:
-		items.resize(30)
-	var f := FileAccess.open(idx_path, FileAccess.WRITE)
-	if f != null:
-		f.store_string(JSON.stringify(items, "  "))
-		f.close()
+	var meta := _last_weigh_meta
+	meta["saved_at"] = Time.get_datetime_string_from_system()
+	var yaw := 0.0
+	if RoomManager._arena_node != null and RoomManager._arena_node.get("fish_visuals") != null:
+		yaw = RoomManager._arena_node.fish_visuals.get_inspected_fish_yaw()
+	var studio := TrophyPhoto.new()
+	add_child(studio)
+	var image := await studio.capture(meta, yaw)
+	studio.queue_free()
+	_photo_in_progress = false
+	var path := Album.save(image, meta)
+	# A different catch may already own the card when rendering finishes.
+	if not is_same(meta, _last_weigh_meta) or not _weigh_card.visible:
+		return
+	if path.is_empty():
+		_photo_btn.disabled = false
+		_weigh_notes_lbl.text = LocalizationManager.t("album_save_failed")
+		return
+	_last_photo_path = path
+	_photo_btn.text = LocalizationManager.t("weigh_photo_saved")
+	_weigh_notes_lbl.text = LocalizationManager.t("album_saved_toast")
+	AudioManager.play_camera_shutter()
+	_shutter_flash.visible = true
+	_shutter_flash.color = Color(1.0, 1.0, 1.0, 0.76)
+	var tw := create_tween()
+	tw.tween_property(_shutter_flash, "color:a", 0.0, 0.24)
+	tw.tween_callback(_shutter_flash.hide)
 
 
 func _input(event: InputEvent) -> void:
@@ -1239,6 +1227,9 @@ func _input(event: InputEvent) -> void:
 	if absf(drag_dx) > 0.01 and RoomManager._arena_node != null and RoomManager._arena_node.get("fish_visuals") != null:
 		RoomManager._arena_node.fish_visuals.rotate_inspected_fish_yaw(drag_dx * 0.012)
 		_weigh_timer = maxf(_weigh_timer, 8.0)
+		if _photo_btn.disabled and not _photo_in_progress:
+			_photo_btn.disabled = false
+			_photo_btn.text = LocalizationManager.t("weigh_photo_btn")
 
 
 func _dismiss_weigh_card() -> void:
@@ -1526,6 +1517,8 @@ func _process(delta: float) -> void:
 		_weigh_timer -= delta
 		if _weigh_timer <= 0.0:
 			_dismiss_weigh_card()
+		elif RoomManager._arena_node != null and RoomManager._arena_node.get("fish_visuals") != null:
+			RoomManager._arena_node.fish_visuals.keep_inspection_visible(_weigh_timer)
 
 	if _event_alert_timer > 0.0:
 		_event_alert_timer -= delta
@@ -2303,15 +2296,25 @@ func _on_landing_completed(payload: Dictionary) -> void:
 
 	# Populate Official Judge Weigh-In & Hook-Location Validation Card!
 	var is_valid := bool(payload.get("is_valid_catch", true))
-	var sp_name := String(payload.get("species_name", "Lele Galatama"))
+	var sp_name := String(payload.get("species_name", ""))
 	var wt := float(payload.get("weight_kg", 0.0))
 	var ln := float(payload.get("length_cm", 0.0))
 	_last_weigh_meta = {
 		"species": sp_name,
+		"species_id": String(payload.get("species_id", "")),
+		"size_tier": String(payload.get("size_tier", "large")),
 		"weight_kg": wt,
-		"pond": String(RoomManager.active_pond_rules.get("venue_name", "Galatama")),
+		"length_cm": ln,
+		"pond_id": RoomManager.current_pond_id,
+		"pond": String(RoomManager.active_pond_rules.get("venue_name", "")),
+		"station_id": RoomManager.local_station_id,
 		"valid": is_valid,
+		"is_babon": bool(payload.get("is_babon", false)),
+		"practice": pid == "offline_local",
 	}
+	_last_photo_path = ""
+	_photo_btn.disabled = false
+	sp_name = Album.species(_last_weigh_meta)
 	var h_loc_code := String(payload.get("hook_location", "mouth"))
 	var h_lbl := String(payload.get("hook_location_label", "Mulut Ikan (SAH)"))
 	if LocalizationManager != null and LocalizationManager.has_method("translate_hook_location"):
@@ -2340,7 +2343,7 @@ func _on_landing_completed(payload: Dictionary) -> void:
 	else:
 		_weigh_header_lbl.text = ("🏆 INDUKAN BABON • SAH DI MULUT" if is_babon else "SAH • KAIL DI MULUT") if is_valid else "DISKUALIFIKASI • FOUL HOOK"
 	_weigh_header_lbl.modulate = Color(1.0, 0.92, 0.42) if is_babon else (Color(0.50, 1.0, 0.72) if is_valid else Color(1.0, 0.45, 0.42))
-	_weigh_species_lbl.text = sp_name + ("  •  %.1f cm" % ln if ln > 0 else "")
+	_weigh_species_lbl.text = sp_name + ("  •  " + Album.length_text(ln) if ln > 0 else "")
 	_weight_value.modulate = Color(1.0, 0.90, 0.38) if is_valid else Color(0.95, 0.52, 0.48)
 	if _weight_roll:
 		_weight_roll.kill()
@@ -2400,6 +2403,9 @@ func _on_landing_completed(payload: Dictionary) -> void:
 			var bonus_preview := clampi(gold_a, 40, 600)
 			_double_gold_btn.text = LocalizationManager.t("ad_double_catch_btn_fmt", [bonus_preview]) if LocalizationManager != null else ("🎬 2× Gold (+%dG)" % bonus_preview)
 	_weigh_card.visible = true
+	# A foul-hook verdict is already shown on this card.
+	_rule_warning_banner.hide()
+	_rule_warning_timer = 0.0
 	_event_alert_card.hide()
 	_event_alert_timer = 0.0
 	_apply_phase_ui()

@@ -5,6 +5,7 @@ extends PanelContainer
 ## 2) Toko & Gear (2-Column Illustrated Tackle/Cosmetic Cards + Comparative Stat Bars + Ingredient/Oplosan Grid)
 ## 3) Komunitas & Akun (Profile ID Card, Friends Online Presence & Room Invite, Clan Directory, Google Link)
 
+const Album := preload("res://scripts/ui/TrophyAlbum.gd")
 const Style := preload("res://scripts/ui/GalatamaStyle.gd")
 const Widgets := preload("res://scripts/ui/PremiumWidgets.gd")
 
@@ -42,6 +43,7 @@ var _feedback_lbl: Label
 var _brand_lbl: Label
 var _close_btn: Button
 
+var _photo_preview: Button
 var _lb_box: VBoxContainer
 var _tourney_lbl: Label
 var _chat_log: VBoxContainer
@@ -67,11 +69,15 @@ func setup(p_chat: Node, p_lb: Node, p_tourney: Node, _card_style: StyleBoxFlat,
 	add_theme_stylebox_override("panel", modal_sb)
 	theme = Style.skin()
 	_build_drawer_layout()
+	visibility_changed.connect(func():
+		if not visible:
+			close_photo_preview()
+	)
 
 	if lb_ctrl != null:
 		lb_ctrl.leaderboard_updated.connect(_on_leaderboard_updated)
 		if lb_ctrl.has_signal("categories_updated"):
-			lb_ctrl.categories_updated.connect(func(_c): _refresh_page0())
+			lb_ctrl.categories_updated.connect(func(_c): if _lb_submode == "standings": _refresh_page0())
 	if fishing_ctrl != null and fishing_ctrl.has_signal("fishdex_updated"):
 		fishing_ctrl.fishdex_updated.connect(func(_e): if _active_tab == 0 and _lb_submode == "fishdex": _refresh_page0())
 	RoomManager.pond_records_updated.connect(func(_r): if _active_tab == 0 and _lb_submode == "hall_of_fame": _refresh_page0())
@@ -135,7 +141,9 @@ func setup(p_chat: Node, p_lb: Node, p_tourney: Node, _card_style: StyleBoxFlat,
 	if LocalizationManager != null:
 		LocalizationManager.language_changed.connect(func(_l):
 			_refresh_nav_tab_labels()
-			if visible and _active_tab == 2:
+			if visible and _active_tab == 0:
+				_refresh_page0()
+			elif visible and _active_tab == 2:
 				_rebuild_shop_tab()
 			elif visible and _active_tab == 3:
 				_rebuild_social_tab()
@@ -1115,13 +1123,10 @@ func _build_hall_of_fame_view() -> void:
 
 	var recs: Array = RoomManager.pond_records
 	if recs.is_empty():
-		recs = [
-			{"pond_id": "pond_jakarta_lele", "venue_name": "Kolam Utama Galatama Lele Jakarta", "holder_name": "H. Ridwan", "species_name": "Lele Galatama Sangkuriang", "weight_kg": 9.45},
-			{"pond_id": "pond_subang", "venue_name": "Kolam Galatama Subang Jaya", "holder_name": "Kang Asep", "species_name": "Ikan Mas Indukan Babon", "weight_kg": 7.62},
-			{"pond_id": "pond_bogor_vip", "venue_name": "Telaga Babon Bogor VIP", "holder_name": "Koh Hendra", "species_name": "Patin Jambal Galatama", "weight_kg": 11.20},
-			{"pond_id": "pond_cikole", "venue_name": "Pemancingan Cikole Asri", "holder_name": "Teh Rina", "species_name": "Ikan Mas Indukan Babon", "weight_kg": 6.85},
-			{"pond_id": "pond_bekasi", "venue_name": "Arena Master Monster Bekasi", "holder_name": "Bang Jampang", "species_name": "Bawal Merah Monster", "weight_kg": 12.40},
-		]
+		var empty := Label.new()
+		empty.text = LocalizationManager.t("rec_empty")
+		_lb_box.add_child(empty)
+		return
 
 	for r_item in recs:
 		if typeof(r_item) != TYPE_DICTIONARY:
@@ -1145,7 +1150,7 @@ func _build_hall_of_fame_view() -> void:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 12)
 		card.add_child(row)
-		row.add_child(Widgets.FishSilhouetteIcon.new(sp_key, true, true, Vector2(96, 60)))
+		row.add_child(Widgets.FishSilhouetteIcon.new(sp_key, true, bool(rec.get("has_jackpot_ribbon", false)), Vector2(96, 60)))
 
 		var info_v := VBoxContainer.new()
 		info_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1270,7 +1275,7 @@ func _build_fishdex_view() -> void:
 
 
 func _on_tourney_state(st: String, rem_sec: int) -> void:
-	if _tourney_lbl != null:
+	if _tourney_lbl != null and _lb_submode == "standings":
 		_tourney_lbl.text = LocalizationManager.t("tourney_hdr_fmt", [st.to_upper(), rem_sec / 60, rem_sec % 60]) if LocalizationManager != null else ("TURNAMEN [%s]  •  Sisa Waktu Ronde: %02d:%02d" % [st.to_upper(), rem_sec / 60, rem_sec % 60])
 
 
@@ -2883,69 +2888,115 @@ func _build_trophy_album_view() -> void:
 	for c in _lb_box.get_children():
 		c.queue_free()
 	_tourney_lbl.text = LocalizationManager.t("album_title") if LocalizationManager != null else "📸 ALBUM FOTO TROFI TANGKAPAN"
-	var idx_path := ProjectSettings.globalize_path("user://babon_photos/album_index.json")
-	var items: Array = []
-	if FileAccess.file_exists(idx_path):
-		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(idx_path))
-		if typeof(parsed) == TYPE_ARRAY:
-			items = parsed
-	if items.is_empty():
-		var el := Label.new()
-		el.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		el.modulate = Color(0.76, 0.85, 0.92)
-		el.text = LocalizationManager.t("album_empty") if LocalizationManager != null else "Belum ada foto tangkapan tersimpan. Ketuk tombol Foto saat timbangan ikan!"
-		_lb_box.add_child(el)
+	var items: Variant = Album.read_entries()
+	if items == null or items.is_empty():
+		var empty := Label.new()
+		empty.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		empty.text = LocalizationManager.t("album_unavailable" if items == null else "album_empty")
+		_lb_box.add_child(empty)
 		return
 	for entry in items:
-		if typeof(entry) != TYPE_DICTIONARY:
-			continue
-		var d: Dictionary = entry
-		var card := PanelContainer.new()
-		card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color(0.07, 0.12, 0.17, 0.92), 14, Color(0.98, 0.82, 0.28, 0.35), 1))
-		_lb_box.add_child(card)
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 12)
-		card.add_child(row)
-		var full_p := String(d.get("path", ""))
-		var tex_rect := TextureRect.new()
-		tex_rect.custom_minimum_size = Vector2(128, 72)
-		tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-		if not full_p.is_empty() and FileAccess.file_exists(full_p):
-			var img := Image.load_from_file(full_p)
-			if img != null and not img.is_empty():
-				tex_rect.texture = ImageTexture.create_from_image(img)
-		row.add_child(tex_rect)
-		var info := VBoxContainer.new()
-		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		info.add_theme_constant_override("separation", 3)
-		row.add_child(info)
-		var sp_raw := String(d.get("species", "Lele Galatama"))
-		var sp_disp: String = String(LocalizationManager.translate_species(sp_raw)) if (LocalizationManager != null and LocalizationManager.has_method("translate_species")) else sp_raw
-		var wt_val := float(d.get("weight_kg", 0.0))
-		var wt_str: String = String(LocalizationManager.format_weight_kg(wt_val, false)) if LocalizationManager != null else ("%.2f kg" % wt_val)
-		var t_lbl := Label.new()
-		t_lbl.add_theme_font_size_override("font_size", 14)
-		t_lbl.modulate = Color(1.0, 0.90, 0.45)
-		t_lbl.text = "%s  •  %s" % [sp_disp, wt_str]
-		info.add_child(t_lbl)
-		var sub_lbl := Label.new()
-		sub_lbl.add_theme_font_size_override("font_size", 11)
-		sub_lbl.modulate = Color(0.76, 0.88, 0.94)
-		sub_lbl.text = "%s  ·  %s" % [String(d.get("pond", "Galatama")), String(d.get("saved_at", ""))]
-		info.add_child(sub_lbl)
-		var sh_btn := Button.new()
-		sh_btn.custom_minimum_size = Vector2(96, 36)
-		sh_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		sh_btn.text = LocalizationManager.t("album_share_btn") if LocalizationManager != null else "Bagikan"
-		Style.primary(sh_btn)
-		sh_btn.pressed.connect(func():
-			AudioManager.play_ui_tap()
-			var share_text := "%s %s - Galatama Indonesia Online" % [sp_disp, wt_str]
-			if OS.get_name() == "Android" and Engine.has_singleton("GodotShare"):
-				Engine.get_singleton("GodotShare").call("sharePic", full_p, "Galatama Indonesia Online", share_text)
-			else:
-				DisplayServer.clipboard_set(full_p if not full_p.is_empty() else share_text)
-			_set_feedback(LocalizationManager.t("album_shared_toast", [String(d.get("file", ""))]) if LocalizationManager != null else ("📤 Foto siap dibagikan: %s" % String(d.get("file", ""))))
-		)
-		row.add_child(sh_btn)
+		_add_trophy(entry)
+
+
+func _add_trophy(entry: Dictionary) -> void:
+	var path := Album.path_for(entry)
+	var texture := Album.load_texture(path, true)
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", Widgets.make_glass_pill(Color("#11202b"), 14, Color("#997942"), 1))
+	_lb_box.add_child(card)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	card.add_child(row)
+	var preview := TextureButton.new()
+	preview.custom_minimum_size = Vector2(144, 81)
+	preview.ignore_texture_size = true
+	preview.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
+	preview.texture_normal = texture
+	preview.disabled = texture == null
+	preview.tooltip_text = LocalizationManager.t("album_view")
+	preview.pressed.connect(_preview_photo.bind(path))
+	row.add_child(preview)
+
+	var info := VBoxContainer.new()
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(info)
+	var weight := LocalizationManager.format_weight_kg(float(entry.get("weight_kg", 0.0)))
+	var caption := Album.species(entry) + "   ·   " + weight
+	if float(entry.get("length_cm", 0)) > 0:
+		caption += "   ·   " + Album.length_text(entry.length_cm)
+	var date := str(entry.get("saved_at", "")).replace("T", " ").left(16)
+	for line in [caption, Album.location(entry), Album.verdict(entry) + "   ·   " + date]:
+		var label := Label.new()
+		label.text = line
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label.add_theme_font_size_override("font_size", 15 if line == caption else 13)
+		label.modulate = Style.GOLD if line == caption else Color("#c2dfe8")
+		info.add_child(label)
+	if texture == null:
+		var missing := Label.new()
+		missing.text = LocalizationManager.t("album_unavailable")
+		row.add_child(missing)
+		return
+	var view := Button.new()
+	view.text = LocalizationManager.t("album_view")
+	view.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	view.pressed.connect(_preview_photo.bind(path))
+	row.add_child(view)
+	var share := Button.new()
+	share.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	share.text = LocalizationManager.t("album_share_btn" if OS.get_name() == "Android" else "album_copy_path")
+	Style.primary(share)
+	share.add_theme_font_size_override("font_size", 15)
+	share.pressed.connect(_share_photo.bind(path, caption))
+	row.add_child(share)
+
+
+func _preview_photo(path: String) -> void:
+	var texture := Album.load_texture(path)
+	if texture == null:
+		_set_feedback(LocalizationManager.t("album_unavailable"))
+		return
+	close_photo_preview()
+	_photo_preview = Button.new()
+	_photo_preview.z_index = 130
+	var background := StyleBoxFlat.new()
+	background.bg_color = Color("#06141a")
+	for state in ["normal", "pressed", "hover", "focus"]:
+		_photo_preview.add_theme_stylebox_override(state, background)
+	get_parent().add_child(_photo_preview)
+	_photo_preview.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_photo_preview.pressed.connect(close_photo_preview)
+	var photo := Style.backdrop(_photo_preview, texture)
+	photo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	var close := Button.new()
+	close.text = "✕"
+	close.custom_minimum_size = Vector2(44, 44)
+	close.pressed.connect(close_photo_preview)
+	_photo_preview.add_child(close)
+	close.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE)
+
+
+func close_photo_preview() -> bool:
+	if not is_instance_valid(_photo_preview):
+		return false
+	_photo_preview.queue_free()
+	_photo_preview = null
+	return true
+
+
+func _share_photo(path: String, caption: String) -> void:
+	AudioManager.play_ui_tap()
+	if not FileAccess.file_exists(path):
+		_set_feedback(LocalizationManager.t("album_unavailable"))
+	elif OS.get_name() == "Android":
+		if Engine.has_singleton("Galatama"):
+			Engine.get_singleton("Galatama").call("share_trophy", path.get_file(), caption + " · Galatama Indonesia Online")
+		else:
+			_set_feedback(LocalizationManager.t("album_share_failed"))
+	elif DisplayServer.has_feature(DisplayServer.FEATURE_CLIPBOARD):
+		DisplayServer.clipboard_set(path)
+		_set_feedback(LocalizationManager.t("album_path_copied"))
+	else:
+		_set_feedback(LocalizationManager.t("album_share_failed"))

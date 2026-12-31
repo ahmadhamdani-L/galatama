@@ -95,9 +95,10 @@ void fragment() {
 			// Translucent rayed fin membrane relief
 			float ray_coord = (v_local_pos.z * 210.0) + (v_local_pos.y * 120.0);
 			float rays = 0.5 + 0.5 * sin(ray_coord);
-			col *= (0.86 + 0.22 * rays);
-			n_perturb = vec3(cos(ray_coord) * 0.12, 0.0, 0.0);
-			rough = 0.24;
+			// The flank photo is stretched at fin tips. Retain each model's fin pigment.
+			col = mix(col, primary_tint * 0.4, 0.68) * (0.78 + 0.27 * rays);
+			n_perturb = vec3(cos(ray_coord) * 0.055, 0.0, 0.0);
+			rough = 0.42;
 			metal = 0.08;
 		} else if (species_kind == 1) {
 			// Golden Carp overlapping metallic scale micro-bump
